@@ -1,0 +1,112 @@
+package com.harpoon.core;
+
+import io.netty.bootstrap.Bootstrap;
+import io.netty.buffer.ByteBuf;
+import io.netty.channel.*;
+import io.netty.channel.socket.SocketChannel;
+import io.netty.channel.socket.nio.NioSocketChannel;
+import io.netty.handler.codec.http.*;
+import io.netty.handler.proxy.ProxyHandler;
+import io.netty.handler.timeout.ReadTimeoutHandler;
+import io.netty.util.ReferenceCountUtil;
+import java.io.IOException;
+import java.util.concurrent.*;
+
+/** Dedicated HTTP/1.1 upstream streaming connection; downstream may be HTTP/1 or an HTTP/2 stream. */
+final class StreamingResponse {
+    interface Sink { CompletionStage<Void> write(HttpObject object); }
+    static CompletableFuture<BodyStore.Stored> send(EventLoopGroup group, ProxyHandler proxy, NetworkControls network, java.util.function.Function<SocketChannel, io.netty.handler.ssl.SslHandler> tlsHandler,
+            String host, int port, boolean tls, byte[] wire, BodyStore.Capture capture, Sink sink) {
+        CompletableFuture<BodyStore.Stored> result = new CompletableFuture<>();
+        var workers = Executors.newVirtualThreadPerTaskExecutor();
+        final class State {
+            CompletableFuture<Void> work = CompletableFuture.completedFuture(null);
+            CompletableFuture<Void> writes = CompletableFuture.completedFuture(null);
+            boolean terminal, interim;
+            void fail(ChannelHandlerContext ctx, Throwable error) { if (!terminal) { terminal = true; result.completeExceptionally(error); } ctx.close(); }
+        }
+        State state = new State();
+        Bootstrap bootstrap = new Bootstrap().group(group).channel(NioSocketChannel.class)
+            .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 15000).option(ChannelOption.AUTO_READ, false)
+            .option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(64 * 1024).maxMessagesPerRead(1))
+            .handler(new ChannelInitializer<SocketChannel>() {
+                @Override protected void initChannel(SocketChannel ch) {
+                    var pipe = ch.pipeline();
+                    network.shape(pipe);
+                    if (proxy != null) pipe.addLast(proxy);
+                    if (tls) {
+                        var handler = tlsHandler.apply(ch);
+                        var parameters = handler.engine().getSSLParameters();
+                        parameters.setApplicationProtocols(new String[]{"http/1.1"}); handler.engine().setSSLParameters(parameters);
+                        pipe.addLast(handler);
+                    }
+                    pipe.addLast(new ReadTimeoutHandler(60));
+                    pipe.addLast(new ChannelInboundHandlerAdapter() {
+                        @Override public void channelRead(ChannelHandlerContext ctx, Object value) {
+                            if (!(value instanceof ByteBuf buffer)) { ctx.fireChannelRead(value); return; }
+                            byte[] bytes = new byte[buffer.readableBytes()]; buffer.getBytes(buffer.readerIndex(), bytes);
+                            // At most one 64 KiB socket read is in flight. Disk and client flush both gate the next read.
+                            // A storage error only drops the spool: the client still gets every byte.
+                            state.work = state.work.thenRunAsync(() -> capture.appendOrAbandon(bytes), workers);
+                            state.work.whenComplete((ignored, error) -> ctx.executor().execute(() -> {
+                                if (error != null || result.isDone()) { buffer.release(); if (error != null) state.fail(ctx, error); return; }
+                                ctx.fireChannelRead(buffer);
+                                state.writes.whenComplete((sent, failure) -> ctx.executor().execute(() -> {
+                                    if (failure != null) state.fail(ctx, failure);
+                                    else if (!state.terminal && !result.isDone()) ctx.read();
+                                }));
+                            }));
+                        }
+                    });
+                    pipe.addLast(new HttpClientCodec(16384, 32768, 64 * 1024));
+                    pipe.addLast(new SimpleChannelInboundHandler<HttpObject>() {
+                        @Override protected void channelRead0(ChannelHandlerContext ctx, HttpObject object) {
+                            if (object.decoderResult().isFailure()) { state.fail(ctx, new IOException("Malformed upstream response")); return; }
+                            if (object instanceof HttpResponse response) state.interim = response.status().code() < 200 && response.status().code() != 101;
+                            if (state.interim) return;
+                            HttpObject retained = ReferenceCountUtil.retain(object);
+                            state.writes = state.writes.handle((ignored, failure) -> {
+                                if (failure != null) { ReferenceCountUtil.release(retained); throw new CompletionException(failure); }
+                                return (Void) null;
+                            }).thenCompose(ignored -> {
+                                try { return sink.write(retained).toCompletableFuture(); }
+                                catch (Throwable ex) { ReferenceCountUtil.release(retained); return CompletableFuture.failedFuture(ex); }
+                            });
+                            if (object instanceof LastHttpContent) {
+                                state.terminal = true;
+                                state.writes.thenRunAsync(() -> {
+                                    try { result.complete(capture.finishOrAbandon()); } catch (IOException ex) { result.completeExceptionally(ex); }
+                                }, workers).exceptionally(error -> { result.completeExceptionally(error); return null; });
+                            }
+                        }
+                        @Override public void channelInactive(ChannelHandlerContext ctx) {
+                            if (!state.terminal && !result.isDone()) state.fail(ctx, new IOException("Stream ended before the response completed"));
+                        }
+                        @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable error) { state.fail(ctx, error); }
+                    });
+                }
+            });
+        var connected = network.connect(bootstrap, host, port, proxy != null);
+        connected.addListener(f -> {
+            if (!f.isSuccess()) result.completeExceptionally(f.cause());
+            else {
+                var request = RawHttp.parseRequest(wire);
+                // Dedicated stream; no hidden automatic replay and no cross-request pooling. The request goes as the
+                // aggregate path sends it (no injected "Connection: close", which servers echo and which would then
+                // close the browser's keep-alive connection too); this connection is closed when the stream ends.
+                connected.channel().writeAndFlush(request).addListener(sent -> {
+                    if (!sent.isSuccess()) result.completeExceptionally(sent.cause());
+                    else connected.channel().read();
+                });
+            }
+        });
+        result.whenComplete((value, error) -> {
+            connected.channel().close();
+            Thread.ofVirtual().name("body-capture-close").start(() -> {
+                try { state.work.handle((v, ex) -> null).join(); capture.close(); }
+                catch (IOException ignored) { } finally { workers.shutdown(); }
+            });
+        });
+        return result;
+    }
+}

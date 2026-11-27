@@ -1,0 +1,318 @@
+{
+  "data": {
+    "__schema": {
+      "queryType": {
+        "name": "Query"
+      },
+      "mutationType": {
+        "name": "Mutation"
+      },
+      "subscriptionType": null,
+      "types": [
+        {
+          "name": "String",
+          "kind": "SCALAR",
+          "description": "Fixture String",
+          "fields": []
+        },
+        {
+          "name": "ID",
+          "kind": "SCALAR",
+          "description": "Fixture ID",
+          "fields": []
+        },
+        {
+          "name": "Int",
+          "kind": "SCALAR",
+          "description": "Fixture Int",
+          "fields": []
+        },
+        {
+          "name": "Float",
+          "kind": "SCALAR",
+          "description": "Fixture Float",
+          "fields": []
+        },
+        {
+          "name": "Boolean",
+          "kind": "SCALAR",
+          "description": "Fixture Boolean",
+          "fields": []
+        },
+        {
+          "name": "Role",
+          "kind": "ENUM",
+          "description": "Fixture Role",
+          "fields": [],
+          "enumValues": [
+            {
+              "name": "USER"
+            },
+            {
+              "name": "ADMIN"
+            }
+          ]
+        },
+        {
+          "name": "UserInput",
+          "kind": "INPUT_OBJECT",
+          "description": "Fixture UserInput",
+          "fields": [],
+          "inputFields": [
+            {
+              "name": "name",
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                }
+              },
+              "defaultValue": null
+            },
+            {
+              "name": "role",
+              "type": {
+                "kind": "ENUM",
+                "name": "Role",
+                "ofType": null
+              },
+              "defaultValue": "USER"
+            }
+          ]
+        },
+        {
+          "name": "Node",
+          "kind": "INTERFACE",
+          "description": "Fixture Node",
+          "fields": [
+            {
+              "name": "id",
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "ID",
+                  "ofType": null
+                }
+              },
+              "args": []
+            }
+          ],
+          "possibleTypes": [
+            {
+              "kind": "OBJECT",
+              "name": "User"
+            }
+          ]
+        },
+        {
+          "name": "SearchResult",
+          "kind": "UNION",
+          "description": "Fixture SearchResult",
+          "fields": [],
+          "possibleTypes": [
+            {
+              "kind": "OBJECT",
+              "name": "User"
+            }
+          ]
+        },
+        {
+          "name": "User",
+          "kind": "OBJECT",
+          "description": "Fixture User",
+          "fields": [
+            {
+              "name": "id",
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "ID",
+                  "ofType": null
+                }
+              },
+              "args": []
+            },
+            {
+              "name": "name",
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "args": []
+            },
+            {
+              "name": "role",
+              "type": {
+                "kind": "ENUM",
+                "name": "Role",
+                "ofType": null
+              },
+              "args": []
+            },
+            {
+              "name": "friends",
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "LIST",
+                  "name": null,
+                  "ofType": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {
+                      "kind": "OBJECT",
+                      "name": "User",
+                      "ofType": null
+                    }
+                  }
+                }
+              },
+              "args": [
+                {
+                  "name": "limit",
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "Int",
+                    "ofType": null
+                  },
+                  "defaultValue": "10"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Query",
+          "kind": "OBJECT",
+          "description": "Fixture Query",
+          "fields": [
+            {
+              "name": "user",
+              "type": {
+                "kind": "OBJECT",
+                "name": "User",
+                "ofType": null
+              },
+              "args": [
+                {
+                  "name": "id",
+                  "type": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {
+                      "kind": "SCALAR",
+                      "name": "ID",
+                      "ofType": null
+                    }
+                  },
+                  "defaultValue": null
+                }
+              ]
+            },
+            {
+              "name": "users",
+              "type": {
+                "kind": "LIST",
+                "name": null,
+                "ofType": {
+                  "kind": "OBJECT",
+                  "name": "User",
+                  "ofType": null
+                }
+              },
+              "args": [
+                {
+                  "name": "limit",
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "Int",
+                    "ofType": null
+                  },
+                  "defaultValue": "10"
+                }
+              ]
+            },
+            {
+              "name": "search",
+              "type": {
+                "kind": "LIST",
+                "name": null,
+                "ofType": {
+                  "kind": "UNION",
+                  "name": "SearchResult",
+                  "ofType": null
+                }
+              },
+              "args": [
+                {
+                  "name": "text",
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null
+                }
+              ]
+            },
+            {
+              "name": "version",
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "args": []
+            }
+          ]
+        },
+        {
+          "name": "Mutation",
+          "kind": "OBJECT",
+          "description": "Fixture Mutation",
+          "fields": [
+            {
+              "name": "createUser",
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "OBJECT",
+                  "name": "User",
+                  "ofType": null
+                }
+              },
+              "args": [
+                {
+                  "name": "input",
+                  "type": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {
+                      "kind": "INPUT_OBJECT",
+                      "name": "UserInput",
+                      "ofType": null
+                    }
+                  },
+                  "defaultValue": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "extensions": {
+    "neverPersist": "server-extension"
+  }
+}

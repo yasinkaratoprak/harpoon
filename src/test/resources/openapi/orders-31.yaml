@@ -1,0 +1,47 @@
+openapi: 3.1.1
+info:
+  title: Order service
+  version: 2.0.0
+servers:
+  - url: https://orders.example.test/api
+paths:
+  /orders:
+    post:
+      operationId: createOrder
+      summary: Create an order draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Order'
+            examples:
+              draft:
+                $ref: '#/components/examples/Draft'
+      responses:
+        '201':
+          description: Draft created
+components:
+  schemas:
+    Order:
+      type: object
+      required: [customer, lines]
+      properties:
+        customer:
+          type: string
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              sku:
+                type: string
+              quantity:
+                type: integer
+  examples:
+    Draft:
+      value:
+        customer: demo-customer
+        lines:
+          - sku: INERT-ITEM
+            quantity: 1

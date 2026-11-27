@@ -1,0 +1,8 @@
+{
+ "openapi":"3.1.0","info":{"title":"Account API","version":"1"},
+ "servers":[{"url":"https://{region}.example.test/v2","variables":{"region":{"default":"test","enum":["test","staging"]}}},{"url":"http://localhost:9000/api","description":"Local test service"}],
+ "paths":{
+  "/accounts/{name}":{"parameters":[{"name":"name","in":"path","required":true,"schema":{"type":"string"},"example":"old"}],"get":{"parameters":[{"name":"name","in":"path","required":true,"schema":{"type":"string"},"example":"alice/bob"},{"name":"X-Trace","in":"header","required":true,"schema":{"type":"string"}},{"name":"session","in":"cookie","schema":{"type":"string"},"example":"test-cookie"}],"responses":{"200":{"description":"Account"}}}},
+  "/health":{"servers":[{"url":"https://health.example.test"}],"get":{"servers":[{"url":"https://status.example.test"}],"responses":{"200":{"description":"Health"}}}}
+ }
+}

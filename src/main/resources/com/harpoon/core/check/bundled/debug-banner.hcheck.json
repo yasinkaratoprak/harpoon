@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "debug-banner",
+  "name": "Debug banner or stack trace exposed",
+  "severity": "medium",
+  "confidence": "firm",
+  "tags": ["passive", "info-leak", "debug"],
+  "type": "passive",
+  "safe": true,
+  "evidence": "The response reveals a development/debug surface (framework debugger or a stack trace), which leaks internals and may allow code execution in some frameworks.",
+  "passive": {
+    "match": {
+      "or": [
+        { "word": "Werkzeug Debugger", "in": "body" },
+        { "word": "Traceback (most recent call last)", "in": "body" },
+        { "word": "Whoops, looks like something went wrong", "in": "body" },
+        { "header": "X-Debug" }
+      ]
+    }
+  }
+}

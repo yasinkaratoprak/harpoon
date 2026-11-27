@@ -1,0 +1,22 @@
+# Sources: https://top10.owasp.org/2021/ and https://github.com/OWASP/Top10/blob/master/2025/docs/en/0x00_2025-Introduction.md
+# Retrieved 2026-11-02; CC-BY-3.0
+2021	A01	Broken Access Control
+2021	A02	Cryptographic Failures
+2021	A03	Injection
+2021	A04	Insecure Design
+2021	A05	Security Misconfiguration
+2021	A06	Vulnerable and Outdated Components
+2021	A07	Identification and Authentication Failures
+2021	A08	Software and Data Integrity Failures
+2021	A09	Security Logging and Monitoring Failures
+2021	A10	Server Side Request Forgery (SSRF)
+2025	A01	Broken Access Control
+2025	A02	Security Misconfiguration
+2025	A03	Software Supply Chain Failures
+2025	A04	Cryptographic Failures
+2025	A05	Injection
+2025	A06	Insecure Design
+2025	A07	Authentication Failures
+2025	A08	Software or Data Integrity Failures
+2025	A09	Security Logging & Alerting Failures
+2025	A10	Mishandling of Exceptional Conditions

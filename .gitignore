@@ -1,0 +1,20 @@
+# Build output
+build/
+.gradle/
+
+# IDE / editor
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs and local secrets
+*.log
+.env
+.env.*
+
+# Local agent workspaces
+.claude/

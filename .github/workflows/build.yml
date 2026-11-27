@@ -1,0 +1,56 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test (Linux, JDK 25)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up JDK 25 (Temurin)
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad  # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+
+      - name: Build and run tests
+        run: ./gradlew build --no-daemon
+
+      - name: Run headless UI smoke tests
+        run: ./gradlew uiTest --no-daemon
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: junit-test-results
+          path: |
+            build/test-results/test/**/*.xml
+            build/reports/tests/test/**
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload UI test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: junit-ui-test-results
+          path: |
+            build/test-results/uiTest/**
+            build/reports/tests/uiTest/**
+          retention-days: 14
+          if-no-files-found: ignore

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "open-redirect-reflection",
+  "name": "Open redirect (parameter reflected into Location)",
+  "severity": "medium",
+  "confidence": "firm",
+  "tags": ["active", "redirect"],
+  "type": "active",
+  "safe": true,
+  "evidence": "A query/form parameter became the host of the Location header, so the redirect target is attacker-controllable. The canary host harpoon.invalid never resolves, so the probe is inert.",
+  "rate": { "requestsPerSecond": 4, "maxRequests": 40 },
+  "active": {
+    "mutation": "https://canary.harpoon.invalid/hc",
+    "control": "{{value}}",
+    "repeat": 1,
+    "match": {
+      "header": "Location",
+      "matches": "(?i)^(?:https?:)?//canary\\.harpoon\\.invalid(?:[/?#]|$)"
+    }
+  }
+}

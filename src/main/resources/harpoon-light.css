@@ -1,0 +1,458 @@
+/* Mızrak — modern açık tema. Koyu temanın açık palet karşılığı. */
+
+.root {
+    -fx-base: #f3f4f6;
+    -fx-background: #ffffff;
+    -fx-control-inner-background: #ffffff;
+    -fx-control-inner-background-alt: #f6f7f9;
+    -fx-accent: #1f6feb;
+    -fx-focus-color: #1f6feb;
+    -fx-faint-focus-color: rgba(31, 111, 235, 0.13);
+    -fx-default-button: #1f6feb;
+    -fx-font-family: "Inter";
+    -fx-font-size: 13px;
+    -fx-text-base-color: #1f2328;
+    -fx-text-background-color: #1f2328;
+    -harpoon-accent: #1f6feb;
+    -harpoon-accent-strong: #0b5cd8;
+    -harpoon-border: #d6d9df;
+    -harpoon-surface: #ffffff;
+    -harpoon-surface-raised: #f6f7f9;
+}
+
+/* ---- Sekme çubuğu ---- */
+.tab-pane > .tab-header-area > .tab-header-background {
+    -fx-background-color: #e9ebee;
+}
+.tab-pane > .tab-header-area {
+    -fx-padding: 4 6 0 6;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab {
+    -fx-background-color: transparent;
+    -fx-background-radius: 8 8 0 0;
+    -fx-padding: 7 16 8 16;
+    -fx-border-width: 0 0 2 0;
+    -fx-border-color: transparent;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:hover {
+    -fx-background-color: #dfe2e6;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:selected {
+    -fx-background-color: #ffffff;
+    -fx-border-color: -harpoon-accent;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:selected .tab-label {
+    -fx-text-fill: -harpoon-accent-strong;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:hover .tab-label {
+    -fx-text-fill: #090a0b;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab .tab-label {
+    -fx-text-fill: #34373d;
+    -fx-font-weight: bold;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:selected:focused {
+    -fx-focus-color: transparent;
+    -fx-faint-focus-color: transparent;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab > .tab-container > .tab-label {
+    -fx-graphic-text-gap: 8;
+}
+
+/* ---- İç içe sekmeler (kategori sekmesi > alt sekmeler) ---- */
+.inner-tabs > .tab-header-area {
+    -fx-padding: 1 4 0 4;
+}
+.inner-tabs > .tab-header-area > .tab-header-background {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent -harpoon-border transparent;
+    -fx-border-width: 0 0 1 0;
+}
+.inner-tabs > .tab-header-area > .headers-region > .tab {
+    -fx-padding: 3 10 4 10;
+    -fx-background-radius: 6 6 0 0;
+}
+.inner-tabs > .tab-header-area > .headers-region > .tab .tab-label {
+    -fx-font-weight: normal;
+    -fx-font-size: 12px;
+}
+
+/* ---- Araç çubukları (alt-sekme barları, hint satırları üstü) ---- */
+.toolbar {
+    -fx-background-color: #f6f7f9;
+    -fx-border-color: transparent transparent -harpoon-border transparent;
+    -fx-border-width: 0 0 1 0;
+}
+
+/* ---- Butonlar ---- */
+.button {
+    -fx-background-color: #e7e9ed;
+    -fx-background-radius: 7;
+    -fx-text-fill: #26282d;
+    -fx-padding: 5 12 5 12;
+    -fx-cursor: hand;
+    -fx-border-color: transparent;
+}
+.button:hover {
+    -fx-background-color: #dcdfe4;
+}
+.button:pressed {
+    -fx-background-color: #ccd0d6;
+}
+.button:default, .button.button-primary {
+    -fx-background-color: -harpoon-accent;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
+.button:default:hover, .button.button-primary:hover {
+    -fx-background-color: -harpoon-accent-strong;
+}
+.button.button-danger {
+    -fx-background-color: rgba(207, 34, 46, 0.14);
+    -fx-text-fill: #cf222e;
+    -fx-border-color: rgba(207, 34, 46, 0.4);
+    -fx-border-radius: 7;
+}
+.button.button-danger:hover {
+    -fx-background-color: rgba(207, 34, 46, 0.24);
+}
+.button:disabled {
+    -fx-opacity: 0.5;
+}
+
+/* ---- Metin alanları / girişler ---- */
+.mono-area {
+    -fx-font-family: "JetBrains Mono";
+    -fx-font-size: 13px;
+    -fx-text-fill: #1f2328;
+}
+.mono-label {
+    -fx-font-family: "JetBrains Mono";
+    -fx-text-fill: #1f2328;
+}
+.text-field, .text-area {
+    -fx-text-fill: #1f2328;
+    -fx-background-radius: 7;
+    -fx-border-radius: 7;
+    -fx-border-color: -harpoon-border;
+    -fx-border-width: 1;
+    -fx-highlight-fill: #bcd4f5;
+}
+.text-area .content {
+    -fx-background-radius: 7;
+}
+.text-field:focused, .text-area:focused {
+    -fx-border-color: -harpoon-accent;
+    -fx-effect: dropshadow(gaussian, rgba(31, 111, 235, 0.25), 6, 0.2, 0, 0);
+}
+.text-field {
+    -fx-padding: 6 10 6 10;
+}
+
+/* İpucu (prompt) metni: Modena'nın türetilmiş rengi koyu zeminde zeminden bile koyu kalıp görünmez oluyordu. */
+.text-input {
+    -fx-prompt-text-fill: #6e7781;
+}
+
+/* ---- Tablolar / ağaç / liste ---- */
+.table-view, .tree-view, .list-view {
+    -fx-background-radius: 8;
+    -fx-border-color: -harpoon-border;
+    -fx-border-radius: 8;
+    -fx-border-width: 1;
+}
+.table-view .column-header-background {
+    -fx-background-color: #eef0f3;
+    -fx-background-radius: 8 8 0 0;
+}
+.table-view .column-header, .table-view .filler {
+    -fx-background-color: transparent;
+    -fx-size: 32px;
+}
+.table-view .column-header .label {
+    -fx-text-fill: #44474f;
+    -fx-font-weight: bold;
+    -fx-alignment: center-left;
+}
+.table-view .table-cell,
+.tree-table-view .tree-table-cell {
+    -fx-text-fill: #1f2328;
+    -fx-alignment: center-left;
+}
+.table-row-cell {
+    -fx-background-color: -fx-control-inner-background;
+    -fx-border-color: transparent transparent #eceef1 transparent;
+    -fx-table-cell-border-color: transparent;
+    -fx-cell-size: 30px;
+}
+.table-row-cell:odd {
+    -fx-background-color: #f6f7f9;
+}
+.table-row-cell:hover:filled {
+    -fx-background-color: #e9edf3;
+}
+.table-row-cell:selected,
+.tree-view:focused > .virtual-flow > .clipped-container .tree-cell:selected,
+.list-view:focused > .virtual-flow > .clipped-container .list-cell:selected {
+    -fx-background-color: #cfe0f7;
+    -fx-text-fill: #16181c;
+}
+.tree-cell, .list-cell {
+    -fx-background-color: -fx-control-inner-background;
+    -fx-padding: 5 8 5 8;
+}
+.tree-cell:hover, .list-cell:hover {
+    -fx-background-color: #edf0f4;
+}
+
+/* ---- ComboBox / CheckBox ---- */
+.combo-box {
+    -fx-background-radius: 7;
+}
+.combo-box .list-cell {
+    -fx-padding: 5 10 5 10;
+}
+.combo-box-popup .list-view {
+    -fx-background-color: #ffffff;
+    -fx-background-radius: 8;
+    -fx-border-color: -harpoon-border;
+    -fx-border-radius: 8;
+}
+.check-box .box {
+    -fx-background-radius: 4;
+    -fx-border-radius: 4;
+}
+.check-box:selected .mark {
+    -fx-background-color: white;
+}
+.check-box:selected .box {
+    -fx-background-color: -harpoon-accent;
+}
+
+/* ---- Bölme / kaydırma / menü ---- */
+.split-pane {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+.split-pane > .split-pane-divider {
+    -fx-background-color: #c5c9d2;
+    -fx-padding: 0 2 0 2;
+}
+.split-pane > .split-pane-divider:hover {
+    -fx-background-color: #9db7dc;
+}
+.scroll-pane, .scroll-pane > .viewport {
+    -fx-background-color: transparent;
+}
+.scroll-bar {
+    -fx-background-color: transparent;
+}
+.scroll-bar .thumb {
+    -fx-background-color: #c2c6cd;
+    -fx-background-radius: 6;
+}
+.scroll-bar .thumb:hover {
+    -fx-background-color: #adb2ba;
+}
+.scroll-bar .increment-button, .scroll-bar .decrement-button {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+.menu-bar {
+    -fx-background-color: -harpoon-bg-primary;
+    -fx-border-color: transparent transparent -harpoon-border transparent;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 1 4 1 4;
+}
+.menu-bar > .container > .menu-button {
+    -fx-background-color: transparent;
+    -fx-padding: 3 8 3 8;
+}
+.menu-bar > .container > .menu-button:hover,
+.menu-bar > .container > .menu-button:showing {
+    -fx-background-color: -harpoon-bg-tertiary;
+    -fx-background-radius: 4;
+}
+.context-menu {
+    -fx-background-color: #ffffff;
+    -fx-background-radius: 8;
+    -fx-border-color: -harpoon-border;
+    -fx-border-radius: 8;
+    -fx-padding: 4;
+    -fx-effect: dropshadow(gaussian, rgba(30, 32, 40, 0.18), 16, 0.1, 0, 4);
+}
+.menu-item {
+    -fx-background-radius: 6;
+    -fx-padding: 6 12 6 12;
+}
+.menu-item:focused {
+    -fx-background-color: #cfe0f7;
+}
+.separator *.line {
+    -fx-border-color: #dcdee2;
+}
+
+/* ---- Tooltip ---- */
+.tooltip {
+    -fx-background-color: #ffffff;
+    -fx-text-fill: #26282d;
+    -fx-background-radius: 6;
+    -fx-border-color: -harpoon-border;
+    -fx-border-radius: 6;
+    -fx-font-size: 12px;
+    -fx-padding: 6 10 6 10;
+    -fx-effect: dropshadow(gaussian, rgba(30, 32, 40, 0.18), 12, 0.1, 0, 3);
+}
+
+/* ---- Etiketler ---- */
+.label {
+    -fx-text-fill: #1f2328;
+}
+.hint-label {
+    -fx-text-fill: #59636e;
+    -fx-font-size: 12px;
+}
+.toggle-button {
+    -fx-background-color: #e7e9ed;
+    -fx-background-radius: 7;
+    -fx-text-fill: #26282d;
+    -fx-padding: 6 14 6 14;
+    -fx-cursor: hand;
+}
+.toggle-button:selected {
+    -fx-background-color: -harpoon-accent;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
+/* BodyPane araç çubuğu: dar panellere sığması için kompakt düğmeler */
+.body-pane-bar .toggle-button, .body-pane-bar .button {
+    -fx-padding: 3 8 3 8;
+}
+
+/* ---- Diyaloglar (Alert, TextInputDialog) ---- */
+.dialog-pane {
+    -fx-background-color: #ffffff;
+    -fx-border-color: -harpoon-border;
+}
+.dialog-pane > .content.label,
+.dialog-pane .header-panel .label {
+    -fx-text-fill: #26282d;
+}
+.dialog-pane:header .header-panel {
+    -fx-background-color: #f6f7f9;
+    -fx-border-color: transparent transparent -harpoon-border transparent;
+    -fx-border-width: 0 0 1 0;
+}
+
+/* ---- Semantik tablo satırları / hücreleri (:selected ezilmez) ---- */
+.table-row-cell.row-dropped,
+.table-row-cell:dropped {
+    -fx-background-color: rgba(110, 118, 129, 0.22);
+}
+.table-row-cell.row-high,
+.table-row-cell:high {
+    -fx-background-color: rgba(248, 81, 73, 0.22);
+}
+.table-row-cell.row-medium,
+.table-row-cell:medium {
+    -fx-background-color: rgba(219, 122, 40, 0.20);
+}
+.table-row-cell.row-low,
+.table-row-cell:low {
+    -fx-background-color: rgba(214, 166, 34, 0.18);
+}
+.table-row-cell.row-dropped:selected,
+.table-row-cell.row-high:selected,
+.table-row-cell.row-medium:selected,
+.table-row-cell.row-low:selected,
+.table-row-cell:dropped:selected,
+.table-row-cell:high:selected,
+.table-row-cell:medium:selected,
+.table-row-cell:low:selected {
+    -fx-background-color: #cfe0f7;
+    -fx-border-color: -harpoon-accent;
+    -fx-border-width: 1 0 1 0;
+}
+
+.table-cell.cell-suspicious-yes,
+.table-cell.cell-highlight-red {
+    -fx-background-color: rgba(248, 81, 73, 0.32);
+}
+.table-cell.cell-suspicious-review,
+.table-cell.cell-highlight-yellow {
+    -fx-background-color: rgba(214, 166, 34, 0.30);
+}
+.table-cell.cell-suspicious-no,
+.table-cell.cell-highlight-green {
+    -fx-background-color: rgba(46, 160, 67, 0.28);
+}
+.table-cell.cell-highlight-blue {
+    -fx-background-color: rgba(31, 111, 235, 0.26);
+}
+
+.list-cell.diff-added {
+    -fx-background-color: rgba(46, 160, 67, 0.18);
+}
+.list-cell.diff-removed {
+    -fx-background-color: rgba(248, 81, 73, 0.18);
+}
+.list-view:focused > .virtual-flow > .clipped-container .list-cell.diff-added:selected,
+.list-view:focused > .virtual-flow > .clipped-container .list-cell.diff-removed:selected {
+    -fx-background-color: #cfe0f7;
+    -fx-text-fill: #16181c;
+}
+
+/* ---- Yardımcı bileşen sınıfları (inline setStyle yerine) ---- */
+.line-gutter {
+    -fx-opacity: 0.65;
+}
+.section-title {
+    -fx-font-weight: bold;
+}
+.mono-label {
+    -fx-font-family: "JetBrains Mono";
+}
+.status-ok {
+    -fx-text-fill: #1a7f37;
+    -fx-font-weight: bold;
+}
+.status-warn {
+    -fx-text-fill: #9a6700;
+    -fx-font-weight: bold;
+}
+.status-err {
+    -fx-text-fill: #cf222e;
+    -fx-font-weight: bold;
+}
+.text-field.field-invalid {
+    -fx-border-color: #cf222e;
+    -fx-border-width: 1.5;
+}
+.verdict-label {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+}
+.verdict-high {
+    -fx-text-fill: #1a7f37;
+}
+.verdict-medium {
+    -fx-text-fill: #bc4c00;
+}
+.verdict-low {
+    -fx-text-fill: #cf222e;
+}
+.warning-banner {
+    -fx-text-fill: #cf222e;
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+}
+.step-box {
+    -fx-border-color: -harpoon-border;
+    -fx-border-width: 1;
+    -fx-border-radius: 6;
+}
+.dot-blue { -fx-fill: #58a6ff; }
+.dot-red { -fx-fill: #f85149; }
+.dot-green { -fx-fill: #3fb950; }
+.dot-amber { -fx-fill: #d6a622; }
+.dot-gray { -fx-fill: #9ea1aa; }

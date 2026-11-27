@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "id": "security-header-value-policy",
+  "name": "Weak Content-Security-Policy (unsafe-inline)",
+  "severity": "medium",
+  "confidence": "firm",
+  "tags": ["passive", "headers", "csp"],
+  "type": "passive",
+  "safe": true,
+  "evidence": "The Content-Security-Policy allows 'unsafe-inline', which defeats much of CSP's protection against injected scripts/styles.",
+  "passive": {
+    "match": {
+      "header": "Content-Security-Policy",
+      "matches": "(?i)unsafe-inline"
+    }
+  }
+}

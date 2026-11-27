@@ -1,0 +1,9 @@
+{
+ "openapi":"3.0.3", "info":{"title":"Pet inventory","version":"1.0.0"},
+ "servers":[{"url":"https://pets.example.test/v1"}],
+ "paths":{
+  "/pets":{"get":{"operationId":"listPets","summary":"List pets","parameters":[{"name":"tags","in":"query","schema":{"type":"array","items":{"type":"string"}},"example":["cat","small dog"]}],"responses":{"200":{"description":"Pet list"}}}},
+  "/pets/{petId}":{"parameters":[{"$ref":"#/components/parameters/PetId"}],"get":{"summary":"Find one pet","parameters":[{"name":"locale","in":"header","schema":{"type":"string","default":"en-US"}}],"responses":{"200":{"description":"Pet"}}}}
+ },
+ "components":{"parameters":{"PetId":{"name":"petId","in":"path","required":true,"schema":{"type":"integer"}}}}
+}

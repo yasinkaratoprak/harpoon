@@ -1,0 +1,7 @@
+This note describes how per-host TLS profiles, streamed response bodies and WebSocket replay work together. Streaming HTTP responses, normal Upstream sends, browser WebSocket tunnels and replay connections all use the same TlsContexts policy and client identity. Streaming and replay propagate the profile name and a sanitized failure reason. Viewing a cached certificate never connects to the target.
+
+The response streaming transport uses a dedicated HTTP/1.1 connection. A TLS profile that requires HTTP/2 selects the existing aggregate sender, as do response rewrite/extension/session/intercept consumers; that path retains the 64 MiB limit. Default traffic still streams, including TLS traffic with a compatible per-host client certificate. The dedicated raw HTTP/1.1 and HTTP/2 expert senders retain their own TLS implementations.
+
+CombinedTlsTransportTest runs a local mutual-TLS origin and proves that the same PKCS#12 identity works for streamed HTTP and binary WebSocket replay. It then turns validation on and proves both transports reject the self-signed origin with a profile-specific error. Feature-specific tests cover the rest of the behavior; all three new workspaces/settings are registered in the combined 960×600 and both-theme smoke tests.
+
+Run `./gradlew test uiTest streamingTest --offline` with JDK 25. No external target, browser, new dependency or display is needed. See tls-profiles.md, streaming-bodies.md and websocket-replay.md for storage formats, controls and bounds.

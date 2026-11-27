@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Assessment &lt;demo&gt;</title>
+<style>
+:root{color-scheme:light}body{font:16px/1.5 system-ui,sans-serif;color:#182230;background:#fff;max-width:960px;margin:40px auto;padding:0 24px}
+h1,h2,h3,h4{line-height:1.2}h2{border-bottom:2px solid #cbd5e1;padding-bottom:8px}article{margin-top:40px}
+table{border-collapse:collapse;width:100%;margin:16px 0}th,td{text-align:left;border:1px solid #cbd5e1;padding:8px;overflow-wrap:anywhere}
+pre,.prose{white-space:pre-wrap;overflow-wrap:anywhere}pre{background:#f1f5f9;border:1px solid #cbd5e1;padding:12px;font:13px/1.5 monospace}
+.muted{color:#475569}article{break-before:auto}pre,tr{break-inside:avoid}@media print{body{margin:0;max-width:none;padding:0}h2,h3,h4{break-after:avoid}}
+</style>
+</head>
+<body>
+<h1>Assessment &lt;demo&gt;</h1>
+<p>As of: 2026-11-03</p>
+<h2>Executive summary</h2>
+<p>This assessment includes 2 finding(s) across 2 host(s). Counts include all selected lifecycle statuses.</p>
+<table>
+<thead><tr><th>Severity</th><th>Findings</th></tr></thead>
+<tbody>
+<tr><td>High</td><td>1</td></tr>
+<tr><td>Medium</td><td>0</td></tr>
+<tr><td>Low</td><td>0</td></tr>
+<tr><td>Info</td><td>1</td></tr>
+</tbody>
+</table>
+<p class="muted">Masked report: credential fields and query values are redacted; evidence bodies are omitted. Excerpts are limited to 4096 characters per message.</p>
+<article>
+<h2>Finding 7: Reflected &lt;input&gt; &amp; &quot;quotes&quot;</h2>
+<p class="prose">Severity: High | Confidence: CERTAIN | Status: CONFIRMED
+Rule: reflected-input</p>
+<h3>Description</h3>
+<p class="prose">Untrusted &lt;script&gt;alert(&#39;description&#39;)&lt;/script&gt; is reflected.
+Verify the output context.</p>
+<h3>Affected instances</h3>
+<ul>
+<li>api.example/search | History #13</li>
+<li>app.example/search?q=[REDACTED] | Insertion point: query | Parameter: q | History #12</li>
+</ul>
+<h3>Evidence</h3>
+<h4>finding/7/evidence/3</h4>
+<p class="prose">Captured: 2026-11-03T00:00:00Z | Duration: 15 ms</p>
+<p>Request:</p>
+<pre>GET /search?q=[REDACTED] HTTP/1.1
+Host: app.example
+Authorization: [REDACTED]
+Cookie: [REDACTED]
+X-API-Key: [REDACTED]
+
+[Body omitted in masked report]</pre>
+<p>Response:</p>
+<pre>HTTP/1.1 200 OK
+X-Proof: &lt;script&gt;alert(&#39;header&#39;)&lt;/script&gt;
+Content-Type: text/html
+
+[Body omitted in masked report]</pre>
+<h3>Remediation</h3>
+<p class="prose">Encode &lt; and &gt;; avoid document.write().</p>
+</article>
+<article>
+<h2>Finding 2: Review headers</h2>
+<p class="prose">Severity: Info | Confidence: FIRM | Status: ACCEPTED
+Rule: manual-note</p>
+<h3>Description</h3>
+<p class="prose">Not provided.</p>
+<h3>Affected instances</h3>
+<ul>
+<li>app.example/</li>
+</ul>
+<h3>Evidence</h3>
+<p>No evidence captured.</p>
+<h3>Remediation</h3>
+<p class="prose">Not provided.</p>
+</article>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# gitleaks configuration: default rules, plus an allowlist for test fixtures.
+# Every match under src/test/ is a deliberately fake credential (RFC 6455 sample
+# WebSocket key, jwt.io sample token, "abcdef..." placeholders) used to test
+# Harpoon's own secret scanner and redaction code.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials in unit-test fixtures"
+paths = ['''^src/test/''']

@@ -44,7 +44,7 @@ final class ScopeTab extends Tab {
                 field.getStyleClass().add("field-invalid");
             }
             field.setTooltip(invalid ? new javafx.scene.control.Tooltip(
-                    "Invalid rule. Use a domain (example.com, .example.com, *.example.com), an IPv4 address or an IPv4 CIDR (10.0.0.0/24).") : null);
+                    "Invalid rule. Use a domain (example.com, .example.com, *.example.com), an IPv4 or IPv6 address, or a CIDR (10.0.0.0/24, 2001:db8::/32).") : null);
         });
         Button add = new Button("Add");
         add.getStyleClass().add("button-primary");

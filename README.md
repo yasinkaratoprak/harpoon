@@ -44,7 +44,7 @@ If your default `java` is older than 25, point Gradle at a JDK 25 installation, 
 
 - **`./gradlew run`**: Opens the project picker dialog to create or open a project folder (or launch a temporary in-memory session), initializes background services, binds the proxy listener, and displays the main desktop interface.
 - **`./gradlew core`**: Executes the proxy engine in headless mode without loading JavaFX (ideal for scripting, headless integration testing, or background pipelines). Pass an optional port argument (e.g. `./gradlew core --args="8888"`).
-- **Default Listener**: The desktop proxy binds to `127.0.0.1:8080` by default (configurable under **Config → Settings**). Export the root CA certificate from **Settings** or the **Setup Wizard** to configure browser and system trust.
+- **Default Listener**: The desktop proxy binds to `127.0.0.1:8080` by default. The port can be changed under **Config → Settings**; the listener always binds to the loopback interface. Export the root CA certificate from **Settings** or the **Setup Wizard** to configure browser and system trust.
 
 ---
 
@@ -79,7 +79,7 @@ Shared across all projects on your local workstation (POSIX directory permission
 Selected per assessment in the startup project picker:
 - `history.db` — SQLite request and response transaction history in WAL mode (`HistoryStore`).
 - `bodies/` — Spooled large message bodies exceeding the threshold (default 1 MiB) with chunk metadata (`BodyStore`).
-- `scope.txt` — Target scope definitions (domains, `*.wildcards`, IPv4, CIDRs, exclusions) (`Scope`).
+- `scope.txt` — Target scope definitions (domains, `*.wildcards`, IPv4/IPv6 addresses, CIDRs, exclusions) (`Scope`).
 - `rewrite.txt` — Rewrite Rules regex and literal substitution rules (`RewriteRules`).
 - `session.txt` — Macro request sequences and session handling rules (`SessionRules`).
 - `annotations.txt` — Color-coded highlights and audit notes attached to transaction IDs (`Annotations`).
@@ -171,7 +171,7 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
   - *Cartesian*: One list per position; every combination of payloads is sent (capped at 60,000 requests).
   - *Payload Transforms*: Chain prefix, suffix, hash (MD5, SHA-1, SHA-256), and encoding rules.
   - *Attack Management*: Save attack definitions to disk and export attack results.
-- **Token Analyzer**: Statistical randomness and entropy analysis of session IDs, CSRF tokens, and nonces. Calculates Shannon entropy, bit distribution, and standard randomness tests.
+- **Token Analyzer**: Entropy analysis of session IDs, CSRF tokens, and nonces. Calculates per-character-position Shannon entropy across a captured sample and gives a LOW / MEDIUM / HIGH verdict for the estimated effective bits.
 - **Access Control**: Automated privilege escalation and IDOR auditor. Replays baseline authenticated requests across different user sessions to detect authorization bypasses.
 - **Identity Matrix**: Role-based access control (RBAC) matrix that maps user privileges across endpoints to uncover horizontal and vertical access violations.
 - **Collections**: Saved, ordered collections of Requester requests. Run collections sequentially or with bounded concurrency, and verify step assertions.
@@ -215,7 +215,7 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
 
 ### 5. Config (Gray)
 
-- **Scope**: Define target scope boundaries using domains, wildcard prefixes (`*.example.com`), IPv4 addresses, and CIDR blocks (`10.0.0.0/24`). Explicitly exclude out-of-scope targets.
+- **Scope**: Define target scope boundaries using domains, wildcard prefixes (`*.example.com`), IPv4 and IPv6 addresses, and CIDR blocks (`10.0.0.0/24`, `2001:db8::/32`). Explicitly exclude out-of-scope targets.
 - **Scope Guard**: Centralized safety gate enforcing scope boundaries across all manual and automated tools. Out-of-scope requests are blocked or require explicit user confirmation.
 - **Rewrite Rules**: Live regex and literal replacement rules applied to proxied HTTP request/response headers, bodies, and WebSocket frames.
 - **Map Rules**: Advanced request interception and diversion:
@@ -230,14 +230,14 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
   - Compiled in-memory on the fly via `ScriptCompiler`.
   - Not sandboxed: extension code runs with all of the application's privileges, so only load code you trust. Hooks run on bounded worker threads with a per-hook deadline (250 ms by default, fail-open), with error logging and automatic quarantine on repeated failures.
 - **Out-of-Band (OOB)**: Out-of-band interaction testing for SSRF, Blind SQLi, and blind command execution:
-  - *Local OOB Server*: Integrated DNS (UDP 53) and HTTP (TCP 8080) listener for local labs.
+  - *Local OOB Server*: Integrated DNS (UDP 8853 by default) and HTTP (TCP 8888 by default) listener for local labs. Ports, base domain and answer IP are editable in the OOB tab; the listener is started from that tab, not at application start.
   - *Remote OOB Client*: Connect to your standalone VPS collector (`OobServerMain`) via Bearer token authentication.
 - **TLS Profiles** (opened from **Settings → Manage TLS profiles**): Per-host TLS settings stored in `tls-profiles.json`:
   - Set TLS versions (TLS 1.2, TLS 1.3), ordered ALPN protocols, and custom SNI.
   - Configure PKCS#12 client certificates for mutual TLS (mTLS) authentication.
   - Opt-in target certificate validation (disabled globally by default).
 - **Settings**:
-  - Configure proxy listen port and interface.
+  - Configure the proxy listen port (the listener always binds to `127.0.0.1`).
   - *Isolated Browser Launcher*: Launch an installed Chromium-family browser or Firefox with a disposable profile and the local proxy. Firefox attempts a profile-local CA import with `certutil` and provides manual instructions if unavailable. Chromium's optional CA SPKI error bypass is off by default and weakens certificate verification; without it, CA trust must be configured separately.
   - *Capture Policy*: Toggle between recording all traffic or in-scope traffic only.
   - *SOCKS5 Listener & PAC Endpoint*: Opt-in local SOCKS5 proxy listener with optional authentication and dynamic `/proxy.pac` endpoint.

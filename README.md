@@ -177,7 +177,7 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
   - *Cartesian*: One list per position; every combination of payloads is sent (capped at 60,000 requests).
   - *Payload Transforms*: Chain prefix, suffix, hash (MD5, SHA-1, SHA-256), and encoding rules.
   - *Attack Management*: Save attack definitions to disk and export attack results.
-- **Token Analyzer**: Entropy analysis of session IDs, CSRF tokens, and nonces. Calculates per-character-position Shannon entropy across a captured sample and gives a LOW / MEDIUM / HIGH verdict for the estimated effective bits.
+- **Token Analyzer**: Entropy analysis of session IDs, CSRF tokens, and nonces. Calculates per-character-position Shannon entropy across a captured sample and gives a LOW / MEDIUM / HIGH verdict for the estimated effective bits. Also runs the FIPS 140-2 monobit, poker, runs and long-run tests on the first 20,000 bits taken from the changing character positions (decimal, hex, alphanumeric and Base64 tokens); with too few samples it says how many are needed. Passing is evidence, not proof: a hashed counter passes too.
 - **Access Control**: Automated privilege escalation and IDOR auditor. Replays baseline authenticated requests across different user sessions to detect authorization bypasses.
 - **Identity Matrix**: Role-based access control (RBAC) matrix that maps user privileges across endpoints to uncover horizontal and vertical access violations.
 - **Collections**: Saved, ordered collections of Requester requests. Run collections sequentially or with bounded concurrency, and verify step assertions.

@@ -182,6 +182,28 @@ class InterceptThreadingTest {
     }
 
     @Test
+    void aHeavyMatchNeverHoldsOnTheCallingThreadEvenWhenTheRuleFinishesFirst() throws Exception {
+        InterceptManager im = new InterceptManager();
+        im.setEnabled(true);
+        im.setHoldAllRequests(false);
+        im.setRules(List.of(new Rule(true, RuleDirection.REQUEST, "req.body:secret")));
+        Thread caller = Thread.currentThread();
+        AtomicReference<Thread> onCaller = new AtomicReference<>();
+        im.setListener(h -> {
+            if (Thread.currentThread() == caller) {
+                onCaller.set(caller);
+            }
+            h.forward(h.wire);
+        });
+        // The rule is cheap, so it often finishes before submit() returns: the old code then ran the hold on the
+        // caller (the proxy's event loop) instead of a delivery thread.
+        for (int i = 0; i < 300 && onCaller.get() == null; i++) {
+            assertSame(POST, im.submit("example.com", 80, false, POST).get(5, TimeUnit.SECONDS));
+        }
+        assertNull(onCaller.get(), "the intercept listener ran on the calling thread");
+    }
+
+    @Test
     void heavyRulesAreEvaluatedOffTheTimerThreadAndABusyContinuationDoesNotDelayTimeouts() throws Exception {
         InterceptManager im = new InterceptManager();
         im.setEnabled(true);

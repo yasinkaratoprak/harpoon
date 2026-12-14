@@ -1,7 +1,9 @@
 plugins {
     application
     id("org.openjfx.javafxplugin") version "0.1.0"
-    id("com.gradleup.shadow") version "8.3.5"
+    jacoco
+    id("com.gradleup.shadow") version "9.6.1"
+    id("org.cyclonedx.bom") version "3.6.1"
 }
 
 // jpackage requires a numeric x.y.z version for --app-version; the default
@@ -45,13 +47,28 @@ tasks.withType<JavaCompile> {
 val jdk25JvmArgs = listOf("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow")
 
 tasks.test {
-    // Başsız JavaFX duman testleri (uiTest) ve performans testleri (perfTest) ayrı görevlerde çalışır.
+    // Headless JavaFX smoke tests (uiTest), performance tests (perfTest) and the 1 GiB streaming
+    // test (streamingTest) run in their own tasks.
     useJUnitPlatform { excludeTags("ui", "perf", "large-body") }
     jvmArgs(jdk25JvmArgs)
+    finalizedBy(tasks.jacocoTestReport)
 }
 
-// Arayüz duman testleri: gerçek JavaFX'i yerleşik başsız platformda çalıştırır (ekran gerekmez).
-// user.home yalıtılır; böylece testler gerçek ~/.harpoon klasörüne ve kullanıcı Preferences'ına dokunmaz.
+jacoco {
+    toolVersion = "0.8.16"
+}
+
+tasks.jacocoTestReport {
+    dependsOn(tasks.test)
+    reports {
+        xml.required = true
+        html.required = true
+        csv.required = true
+    }
+}
+
+// UI smoke tests: run real JavaFX on the built-in headless Glass platform (no display needed).
+// user.home is isolated so the tests never touch the real ~/.harpoon folder or the user's Preferences.
 val uiTestHome = layout.buildDirectory.dir("ui-test-home").get().asFile
 val uiTest by tasks.registering(Test::class) {
     description = "Runs the headless JavaFX UI smoke tests."
@@ -72,8 +89,8 @@ val uiTest by tasks.registering(Test::class) {
     )
 }
 
-// Büyük projeler için performans ve UI takılma (stall) duman/kıyaslama testleri.
-// Çıktılar build/reports/perf.txt dosyasına yazılır.
+// Performance and UI-stall smoke/benchmark tests for large projects.
+// Results are written to build/reports/perf.txt.
 val perfTestHome = layout.buildDirectory.dir("perf-test-home").get().asFile
 val perfTest by tasks.registering(Test::class) {
     description = "Runs the performance benchmark and UI-stall tests for large projects."
@@ -89,18 +106,6 @@ val perfTest by tasks.registering(Test::class) {
             "-Dprism.order=sw",
         )
     )
-}
-
-// Shadow 8.3.5'in ShadowApplicationPlugin'i Gradle 9'da kaldırılan mainClassName özelliğini
-// startShadowScripts/shadowDistTar/shadowDistZip içinde aradığı için `./gradlew build` / `assemble`
-// görev grafiği kurulurken (archives konfigürasyonundaki shadow dağıtım artefaktları üzerinden)
-// çöküyordu. Harpoon yalnızca `shadowJar` (ve `jpackage`) kullandığından bozuk shadow dağıtım
-// artefaktlarını `archives`'tan çıkarıp `assemble`'a doğrudan `shadowJar`'ı bağlıyoruz.
-configurations.named("archives") {
-    artifacts.removeIf { it.name.endsWith("-shadow") || it.classifier == "shadow" }
-}
-tasks.named("assemble") {
-    dependsOn(tasks.shadowJar)
 }
 
 application {
@@ -119,7 +124,7 @@ tasks.shadowJar {
 
 tasks.register<JavaExec>("core") {
     group = "application"
-    description = "Arayüzsüz proxy çalıştırır"
+    description = "Runs the proxy without the UI (127.0.0.1:18080)"
     classpath = sourceSets["main"].runtimeClasspath
     mainClass = "com.harpoon.CoreMain"
     args = listOf("18080")
@@ -137,10 +142,9 @@ tasks.register<JavaExec>("cli") {
 // --- Native installer packaging (jpackage, bundled with JDK 25 — no extra plugin needed) ---
 //
 // Stages the shadow (fat) jar into its own directory, then feeds that to jpackage to build a
-// native installer. The Linux .deb path is the one this was actually built and verified against
-// (Ubuntu dev box, dpkg-deb + fakeroot present). The Windows (msi) and macOS (dmg) branches are
-// included for completeness but are BEST-EFFORT / UNVERIFIED: they were never run on a Windows or
-// macOS host, so treat them as a starting point to debug on those platforms, not a tested path.
+// native installer for the host OS: .deb on Linux, .dmg on macOS, .msi on Windows (the .msi needs
+// the WiX Toolset on PATH). The release workflow builds all three on GitHub-hosted runners; the
+// installers are unsigned, so Gatekeeper and SmartScreen warn on first launch.
 val jpackageInputDir = layout.buildDirectory.dir("jpackage-input")
 val jpackageOutputDir = layout.buildDirectory.dir("jpackage")
 
@@ -161,9 +165,9 @@ tasks.register<Exec>("jpackage") {
     val osName = System.getProperty("os.name").lowercase()
     val isWin = osName.contains("win")
     val packageType = when {
-        isWin -> "msi"                                           // best-effort on Windows
-        osName.contains("mac") || osName.contains("darwin") -> "dmg" // verified on macOS
-        else -> "deb"                                            // verified on Linux
+        isWin -> "msi"
+        osName.contains("mac") || osName.contains("darwin") -> "dmg"
+        else -> "deb"
     }
     val javaHomeJpackage = file("${System.getProperty("java.home")}/bin/${if (isWin) "jpackage.exe" else "jpackage"}")
     val jpackageExecutable = if (javaHomeJpackage.canExecute()) javaHomeJpackage.absolutePath else "jpackage"
@@ -187,14 +191,22 @@ tasks.register<Exec>("jpackage") {
         "--java-options", "--enable-native-access=ALL-UNNAMED",
         "--java-options", "--sun-misc-unsafe-memory-access=allow"
     )
-    // These flags are Linux/.deb-specific (jpackage rejects them on other package types),
-    // which is the only path verified on this Ubuntu box.
-    if (packageType == "deb") {
-        baseArgs += listOf(
+    // Platform-specific flags: jpackage rejects the options of other package types. Only Linux takes
+    // a PNG icon; macOS needs .icns and Windows .ico, which are not in the repository yet.
+    when (packageType) {
+        "deb" -> baseArgs += listOf(
+            "--icon", file("src/main/resources/icon.png").absolutePath,
             "--linux-shortcut",
             "--linux-menu-group", "Network",
             "--linux-deb-maintainer", "48492511+yasinkaratoprak@users.noreply.github.com"
         )
+        "msi" -> baseArgs += listOf(
+            "--win-menu",
+            "--win-menu-group", "Harpoon",
+            "--win-shortcut",
+            "--win-dir-chooser"
+        )
+        "dmg" -> baseArgs += listOf("--mac-package-identifier", "com.harpoon")
     }
     commandLine(baseArgs)
 }
@@ -207,4 +219,12 @@ tasks.register<Test>("streamingTest") {
     useJUnitPlatform { includeTags("large-body") }
     maxHeapSize = "128m"
     jvmArgs(jdk25JvmArgs + "-Dio.netty.leakDetection.level=paranoid")
+}
+
+// Prints the project version; the release workflow checks it against the pushed tag.
+tasks.register("printVersion") {
+    group = "help"
+    description = "Prints the project version"
+    val v = project.version.toString()
+    doLast { println(v) }
 }

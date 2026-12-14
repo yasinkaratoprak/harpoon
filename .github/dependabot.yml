@@ -1,4 +1,5 @@
-# Dependabot proposes update pull requests for the commit-SHA-pinned GitHub Actions (SR-12).
+# Dependabot proposes update pull requests for the commit-SHA-pinned GitHub Actions (SR-12)
+# and for the Gradle libraries and plugins in build.gradle.kts.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,3 +8,18 @@ updates:
       interval: weekly
     commit-message:
       prefix: ci
+
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 10
+    groups:
+      netty:
+        patterns: ['io.netty:*']
+      jackson:
+        patterns: ['com.fasterxml.jackson*']
+      test:
+        patterns: ['org.junit*']

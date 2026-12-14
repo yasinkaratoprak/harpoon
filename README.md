@@ -1,5 +1,10 @@
 # Harpoon
 
+[![Build and Test](https://github.com/yasinkaratoprak/harpoon/actions/workflows/build.yml/badge.svg)](https://github.com/yasinkaratoprak/harpoon/actions/workflows/build.yml)
+[![Security](https://github.com/yasinkaratoprak/harpoon/actions/workflows/security.yml/badge.svg)](https://github.com/yasinkaratoprak/harpoon/actions/workflows/security.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Java 25](https://img.shields.io/badge/Java-25-orange.svg)
+
 A local-first, single-user web pentesting proxy written in **Java 25**, **JavaFX 27**, and **Netty 4.2**, designed for authorized security assessments and manual penetration testing.
 
 Harpoon intercepts, decrypts, logs, modifies, replays, and fuzzes HTTP/1.1, HTTP/2, and WebSocket traffic between your browser or HTTP client and the target server using its own locally generated Certificate Authority (CA). It organizes 37 top-level tools into five color-coded functional categories (plus on-demand Mutation Matrix and WebSocket Replay workspaces), backed by SQLite, asynchronous workers, and byte-exact protocol decoders.
@@ -50,7 +55,7 @@ If your default `java` is older than 25, point Gradle at a JDK 25 installation, 
 
 ## Packaging Native Installers
 
-No prebuilt installers are published. You can build one locally for your own platform with the JDK's bundled `jpackage` utility (via Shadow Jar); the installer is unsigned, so macOS Gatekeeper and Windows SmartScreen will warn when you open it:
+Pushing a version tag (`vX.Y.Z`) runs the [release workflow](.github/workflows/release.yml), which builds the fat jar, a `.deb`, `.dmg` and `.msi`, an SBOM and a `SHA256SUMS.txt`, and attaches them to a draft GitHub release. You can also build an installer locally for your own platform with the JDK's bundled `jpackage` utility (via Shadow Jar). Installers are unsigned, so macOS Gatekeeper and Windows SmartScreen will warn when you open them:
 
 ```bash
 ./gradlew jpackage
@@ -58,8 +63,8 @@ No prebuilt installers are published. You can build one locally for your own pla
 
 Installers are generated under `build/jpackage/`:
 - **Linux**: Produces a `.deb` package (installs to `/opt/harpoon`, bundles a dedicated runtime, registers a `.desktop` menu launcher under Network).
-- **macOS**: Produces a `.dmg` disk image (`Harpoon-0.1.0.dmg`).
-- **Windows**: Produces a `.msi` Windows installer package.
+- **macOS**: Produces a `.dmg` disk image (`Harpoon-<version>.dmg`).
+- **Windows**: Produces a `.msi` Windows installer package with Start-menu and desktop shortcuts (needs the [WiX Toolset](https://wixtoolset.org/) on `PATH`).
 
 ---
 

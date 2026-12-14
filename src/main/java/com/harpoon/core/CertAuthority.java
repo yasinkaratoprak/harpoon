@@ -102,7 +102,7 @@ public final class CertAuthority {
             this.map = new LinkedHashMap<>(64, 0.75f, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<String, SslContext> eldest) {
-                    return size() > max;
+                    return this.size() > max; // the map's own size, not LeafCache.size()
                 }
             };
         }
@@ -471,7 +471,7 @@ public final class CertAuthority {
      */
     static String rootCommonName(java.time.Instant created) {
         byte[] tag = new byte[2];
-        new SecureRandom().nextBytes(tag);
+        RANDOM.nextBytes(tag);
         return "Harpoon CA " + java.time.LocalDate.ofInstant(created, java.time.ZoneOffset.UTC)
                 + " " + java.util.HexFormat.of().formatHex(tag);
     }

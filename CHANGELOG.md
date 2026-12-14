@@ -6,7 +6,14 @@ All notable changes to Harpoon are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
 ### Added
+- First public version: intercepting proxy (HTTP/1.1, HTTP/2, WebSocket), history, Requester,
+  Fuzzer, Token Analyzer, Decoder, Diff, Scope and Scope Guard, rewrite and map rules, site map,
+  crawler, passive and active scanner with `.hcheck.json` custom checks, extensions, OOB
+  (local and remote collector), session macros, access-control matrix, JWT, GraphQL, OpenAPI,
+  HAR, SARIF and DefectDojo export, reports, headless plan runner and AI assistant.
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and pull request templates.
 - `.editorconfig` and `.gitattributes` (LF everywhere, CRLF for `.bat`).
 - CI: Linux, macOS and Windows matrix, Gradle wrapper validation, JaCoCo coverage summary.
@@ -44,13 +51,5 @@ All notable changes to Harpoon are listed here. The format follows
 - README and Scope tab: scope rules accept IPv6 addresses and IPv6 CIDRs, not only IPv4.
 - Security review: SR-12 notes the later `setup-java` bump.
 
-## [0.1.0] - 2026-11-28
-
-### Added
-- First public version: intercepting proxy (HTTP/1.1, HTTP/2, WebSocket), history, Requester,
-  Fuzzer, Token Analyzer, Decoder, Diff, Scope and Scope Guard, rewrite and map rules, site map,
-  crawler, passive and active scanner with `.hcheck.json` custom checks, extensions, OOB
-  (local and remote collector), session macros, access-control matrix, JWT, GraphQL, OpenAPI,
-  HAR, SARIF and DefectDojo export, reports, headless plan runner and AI assistant.
-
-[Unreleased]: https://github.com/yasinkaratoprak/harpoon/compare/6d5d01e...HEAD
+[Unreleased]: https://github.com/yasinkaratoprak/harpoon/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/yasinkaratoprak/harpoon/releases/tag/v0.1.0

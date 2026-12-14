@@ -46,6 +46,8 @@ import java.util.function.Supplier;
  */
 public final class ScopeGuard {
 
+    private static final System.Logger LOG = System.getLogger(ScopeGuard.class.getName());
+
     public enum Source { PROXY, REQUESTER, FUZZER, TOKEN_ANALYZER, SCANNER, CRAWLER, ACCESS_CHECK, MACRO, OTHER }
 
     public enum Mode { OFF, WARN, BLOCK }
@@ -456,8 +458,9 @@ public final class ScopeGuard {
         for (Runnable r : listeners) {
             try {
                 r.run();
-            } catch (RuntimeException ignored) {
-                // bozuk bir dinleyici trafiği durdurmamalı
+            } catch (RuntimeException ex) {
+                // a broken listener must not stop traffic
+                LOG.log(System.Logger.Level.WARNING, "Scope listener failed", ex);
             }
         }
     }

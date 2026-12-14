@@ -41,6 +41,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * asks for it explicitly ({@link #apply}; Requester's opt-in "Apply cookie jar").
  */
 public final class CookieJar {
+
+    private static final System.Logger LOG = System.getLogger(CookieJar.class.getName());
+
     public static final String FILE_NAME = "cookiejar.db";
     public static final long MAX_LIFETIME_SECONDS = 400L * 24 * 3600;
     public static final int MAX_COOKIES = 3000;
@@ -537,8 +540,11 @@ public final class CookieJar {
         try {
             Future<?> f = worker.submit(this::saveNow);
             f.get(10, TimeUnit.SECONDS);
-        } catch (Exception ignored) {
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ex) {
             // persistence must not break the caller
+            LOG.log(System.Logger.Level.WARNING, "Could not save the cookie jar", ex);
         }
     }
 

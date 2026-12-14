@@ -24,6 +24,9 @@ import java.util.regex.Pattern;
  * Responses a rule produced or rerouted carry {@value #RULE_HEADER} so the browser and History both show it.
  */
 public final class MapRules {
+
+    private static final System.Logger LOG = System.getLogger(MapRules.class.getName());
+
     public static final String FILE_NAME = "maplocal.txt";
     public static final String RULE_HEADER = "X-Harpoon-Rule";
     public static final long MAX_LOCAL_FILE = Upstream.MAX_BODY;
@@ -109,12 +112,14 @@ public final class MapRules {
                     if (line.isBlank() || line.startsWith("#")) continue;
                     try {
                         m.rules.add(parseLine(line));
-                    } catch (RuntimeException ignored) {
+                    } catch (RuntimeException ex) {
                         // a damaged line is skipped, the rest still loads
+                        LOG.log(System.Logger.Level.WARNING, "Skipped a damaged map rule line in " + file, ex);
                     }
                 }
-            } catch (IOException ignored) {
+            } catch (IOException ex) {
                 // unreadable file: no rules, traffic flows unchanged
+                LOG.log(System.Logger.Level.WARNING, "Could not read map rules from " + file, ex);
             }
         }
         return m;
@@ -262,8 +267,9 @@ public final class MapRules {
         }
         try {
             Files.write(file, lines, StandardCharsets.UTF_8);
-        } catch (IOException ignored) {
+        } catch (IOException ex) {
             // persistence must not break the proxy
+            LOG.log(System.Logger.Level.WARNING, "Could not save map rules to " + file, ex);
         }
     }
 

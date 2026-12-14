@@ -58,6 +58,19 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # Also lists every finding in one notice on this job, so the results can be read without downloading the artifact.
+      - name: List findings
+        if: always()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(codeql-results/*.sarif)
+          [ ${#files[@]} -eq 0 ] && exit 0
+          list=$(jq -r '.runs[].results[] | "\(.level // "warning") \(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.message.text | split("\n")[0] | .[0:160])"' "${files[@]}" | sort)
+          count=$(printf '%s' "$list" | grep -c . || true)
+          body=$(printf '%s\n' "$list" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          echo "::notice title=CodeQL findings: ${count}::${body}"
+
   dependencies:
     name: Dependency vulnerabilities (OSV)
     runs-on: ubuntu-latest

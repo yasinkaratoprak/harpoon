@@ -31,6 +31,7 @@ If your default `java` is older, point Gradle at JDK 25: `JAVA_HOME=/path/to/jdk
 | `./gradlew uiTest` | JavaFX UI tests on the headless Glass platform |
 | `./gradlew perfTest` | Performance and UI-stall checks, report in `build/reports/perf.txt` |
 | `./gradlew streamingTest` | 1 GiB streaming test with a small heap and leak detection |
+| `./gradlew jacocoTestReport` | Coverage report in `build/reports/jacoco/test/html` (also runs after `test`) |
 
 Every change should keep `test` and `uiTest` green. Add a test with each bug fix that fails
 without the fix. Prefer waiting on a condition (latch, future, polling with a deadline) over a
@@ -50,7 +51,10 @@ fixed `Thread.sleep`, which makes tests slow and flaky.
   `fix(scanner): use single-shot time-based SQLi payloads` or `docs: correct OOB default ports`.
 - Keep a pull request to one topic. Fill in the pull request template, link the issue it closes,
   and add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md).
-- CI must pass before merge.
+- CI must pass before merge. CI builds and tests on Linux, macOS and Windows, and runs CodeQL,
+  an OSV dependency scan of the SBOM and a gitleaks secret scan. The Windows job does not block
+  a merge yet: many tests leave files open under `@TempDir`, which Windows refuses to delete, so
+  about 100 tests fail there. Fixes for that are welcome.
 
 ## Reporting bugs and requesting features
 

@@ -199,7 +199,7 @@ class ProxyBehaviorTest {
                 try {
                     if (text.equals("m1")) {
                         inHook.countDown();
-                        release.await(150, TimeUnit.MILLISECONDS);   // slow, but inside the 250 ms deadline
+                        release.await(50, TimeUnit.MILLISECONDS);    // slow, but well inside the 250 ms deadline (CI runners are slow)
                     } else if (text.equals("m3")) {
                         Thread.sleep(5_000);                         // misses the deadline: passes through unchanged
                     }

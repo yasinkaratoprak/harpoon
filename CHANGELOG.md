@@ -9,6 +9,15 @@ All notable changes to Harpoon are listed here. The format follows
 ### Added
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and pull request templates.
 - `.editorconfig` and `.gitattributes` (LF everywhere, CRLF for `.bat`).
+- CI: Linux, macOS and Windows matrix, Gradle wrapper validation, JaCoCo coverage summary.
+- Security workflow: CodeQL, OSV-Scanner on a CycloneDX SBOM, gitleaks.
+- Weekly `perfTest` and `streamingTest` runs.
+- Release workflow: tag push builds the jar, `.deb`/`.dmg`/`.msi`, SBOM and checksums into a draft release.
+- Dependabot now also updates Gradle dependencies.
+- `jpackage`: Linux icon, Windows menu/shortcut/directory-chooser options.
+
+### Changed
+- Shadow plugin 8.3.5 → 9.6.1; the Gradle 9 `archives` workaround is gone.
 
 ### Fixed
 - README: local OOB listener defaults are UDP 8853 / TCP 8888, not 53 / 8080.

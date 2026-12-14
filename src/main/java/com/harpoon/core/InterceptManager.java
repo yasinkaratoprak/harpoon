@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
@@ -314,7 +315,7 @@ public final class InterceptManager {
             return CompletableFuture.completedFuture(new RequestDecision(wire, false));
         }
         Entry e = new Entry(0, System.currentTimeMillis(), tls, host, port, methodOf(wire), pathOf(wire), 0, wire, null, 0);
-        return evaluate(c, e).thenCompose(match -> match
+        return evaluate(c, e, match -> match
                 ? holdRequest(host, port, tls, wire, client)
                 : CompletableFuture.completedFuture(new RequestDecision(wire, false)));
     }
@@ -349,7 +350,7 @@ public final class InterceptManager {
         int status = RawHttp.responseStatus(response);
         Entry e = new Entry(0, System.currentTimeMillis(), tls, host, port, methodOf(request), pathOf(request), status,
                 request, response, 0);
-        return evaluate(c, e).thenCompose(match -> match
+        return evaluate(c, e, match -> match
                 ? hold(new Held(ids.incrementAndGet(), host, port, tls, response, Direction.RESPONSE, request, status), client)
                 : CompletableFuture.completedFuture(response));
     }
@@ -535,19 +536,25 @@ public final class InterceptManager {
      * Light rules are checked on the calling thread. Rules that read headers/bodies run on the rule pool (never on
      * the timer thread) and the answer is handed to another thread, so the pool only ever runs rule work. After
      * {@link #shutdown()}, or when the pool refuses or discards the work, the answer is "no match".
+     *
+     * <p>{@code then} is attached before the rule work is queued, so after a heavy evaluation it runs on the delivery
+     * thread. Attaching it to a returned future instead would race: when the evaluation finished first, the
+     * continuation (and the intercept listener) ran on the calling proxy thread.
      */
-    private CompletableFuture<Boolean> evaluate(List<Compiled> rules, Entry e) {
+    private <T> CompletableFuture<T> evaluate(List<Compiled> rules, Entry e,
+                                              Function<Boolean, CompletableFuture<T>> then) {
         boolean heavy = rules.stream().anyMatch(Compiled::heavy);
         if (!heavy) {
-            return CompletableFuture.completedFuture(matches(rules, e));
+            return then.apply(matches(rules, e));
         }
         CompletableFuture<Boolean> f = new CompletableFuture<>();
         evaluating.add(f);
         f.whenComplete((v, err) -> evaluating.remove(f));
+        CompletableFuture<T> result = f.thenCompose(then);
         ExecutorService pool = rulePool();
         if (pool == null) {
             f.complete(false);
-            return f;
+            return result;
         }
         try {
             pool.execute(() -> {
@@ -566,7 +573,7 @@ public final class InterceptManager {
         if (shutDown) {
             f.complete(false); // shutdown() may have looked at "evaluating" before this one was added
         }
-        return f;
+        return result;
     }
 
     private static boolean matches(List<Compiled> rules, Entry e) {

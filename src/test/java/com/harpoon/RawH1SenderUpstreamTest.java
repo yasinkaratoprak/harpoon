@@ -69,7 +69,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link Upstream} (C), refuses a huge write plan without building it (E) and reports a write plan the server cut
  * short (F). Every server is a loopback one on an ephemeral port.
  */
-class RawH1FixSenderTest {
+class RawH1SenderUpstreamTest {
 
     private static TestCert.SelfSigned serverCert;
     private static TestCert.SelfSigned clientCert;

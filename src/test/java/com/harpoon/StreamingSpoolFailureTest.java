@@ -1,7 +1,7 @@
 package com.harpoon;
 
-import com.harpoon.StreamingFixKeepAliveTest.Origin;
-import com.harpoon.StreamingFixKeepAliveTest.Response;
+import com.harpoon.StreamingKeepAliveTest.Origin;
+import com.harpoon.StreamingKeepAliveTest.Response;
 import com.harpoon.core.*;
 import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.util.ResourceLeakDetector;
@@ -19,7 +19,7 @@ import java.util.logging.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** A storage problem never damages proxied traffic; History records what it could, flagged incomplete. */
-class StreamingFixSpoolFailureTest {
+class StreamingSpoolFailureTest {
     @TempDir Path dir;
     private Engine engine;
     private final List<Entry> recorded = new CopyOnWriteArrayList<>();
@@ -46,7 +46,7 @@ class StreamingFixSpoolFailureTest {
         engine.startProxy("127.0.0.1", proxy);
         origin = new Origin(new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")), (head, out) -> {
             String path = head.split(" ", 3)[1];
-            byte[] body = StreamingFixKeepAliveTest.pattern(MIB);
+            byte[] body = StreamingKeepAliveTest.pattern(MIB);
             if (path.equals("/truncated")) {
                 out.write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
                 out.write(body, 0, 1000);
@@ -91,7 +91,7 @@ class StreamingFixSpoolFailureTest {
             browser.setSoTimeout(15_000);
             browser.getOutputStream().write(("GET http://127.0.0.1:" + origin.server.getLocalPort() + path
                     + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
-            return StreamingFixKeepAliveTest.read(new BufferedInputStream(browser.getInputStream()));
+            return StreamingKeepAliveTest.read(new BufferedInputStream(browser.getInputStream()));
         }
     }
 
@@ -115,7 +115,7 @@ class StreamingFixSpoolFailureTest {
         engine.history.bodies.configure(65536, 200_000);
         Response r = download("/quota");
         assertTrue(r.head().contains("Content-Length: " + MIB), r.head());
-        assertArrayEquals(StreamingFixKeepAliveTest.pattern(MIB), r.body(), "byte-exact download");
+        assertArrayEquals(StreamingKeepAliveTest.pattern(MIB), r.body(), "byte-exact download");
         Entry e = awaitEntry("/quota");
         assertEquals(200, e.status());
         assertNull(e.responseBody(), "nothing spooled");
@@ -140,7 +140,7 @@ class StreamingFixSpoolFailureTest {
             Files.delete(bodies());
             Files.createDirectory(bodies());
         }
-        assertArrayEquals(StreamingFixKeepAliveTest.pattern(MIB), r.body());
+        assertArrayEquals(StreamingKeepAliveTest.pattern(MIB), r.body());
         Entry e = awaitEntry("/readonly");
         assertEquals(200, e.status());
         assertTrue(text(e.response()).contains(BodyStore.INCOMPLETE_HEADER + ": storage error"), text(e.response()).substring(0, 200));
@@ -160,7 +160,7 @@ class StreamingFixSpoolFailureTest {
         assertTrue(engine.history.bodies.used() > 0, "the stream is spooling");
         engine.history.bodies.clear();
         resume.countDown();
-        assertArrayEquals(StreamingFixKeepAliveTest.pattern(MIB), r.get(15, TimeUnit.SECONDS).body());
+        assertArrayEquals(StreamingKeepAliveTest.pattern(MIB), r.get(15, TimeUnit.SECONDS).body());
         Thread.sleep(500);
         assertTrue(recorded.stream().noneMatch(e -> e.path().equals("/paused")), "a clear cannot bring the exchange back");
         assertNothingLeftBehind();

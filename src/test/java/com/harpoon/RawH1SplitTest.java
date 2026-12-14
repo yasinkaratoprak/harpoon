@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * throw (a throw used to leave Requester's Raw view stuck in "Sending…"), must say what was wrong, and must never change
  * the bytes it is given.
  */
-class RawH1FixSplitTest {
+class RawH1SplitTest {
 
     private static final String CHUNKED_HEAD = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
     /** {@code RawH1Split.MAX_MESSAGES} (package-private): past it the rest of the bytes is not split any more. */

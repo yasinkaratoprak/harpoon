@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (upstream proxy zincirleme bozuk, HTTP/1.1-only hedeflere HTTPS başarısız, TLS handshake hatası
  * h2 havuzunu kalıcı zehirliyor) artık gerçek ağ trafiğiyle düzeltilmiş olmalı.
  */
-class UpstreamCriticalFixesTest {
+class UpstreamRoutingTest {
 
     /** "\r\n\r\n"'e kadar ham baytları okur (BufferedReader'ın fazladan buffer'lama riskini önler). */
     private static byte[] readRawHeaders(InputStream in) throws IOException {

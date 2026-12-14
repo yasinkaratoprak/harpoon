@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** WebSocket Replay tab: notice rows, the 1005 label, honest save wording, the managed-header hint, and a corrupt sessions file. */
 @Tag("ui")
-class WsReplayFixUiTest {
+class WsReplayWorkspaceUiTest {
     @TempDir Path tmp;
     private Engine engine;
 

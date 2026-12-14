@@ -23,10 +23,12 @@ public final class TokenAnalysis {
     /**
      * Analizin sonucu. {@code estimatedTotalBits}, pozisyonların birbirinden BAĞIMSIZ olduğu
      * varsayımıyla yapılan KABA bir toplam tahmindir; pozisyonlar arası gerçek bağımlılıkları
-     * hesaba katmaz ve kriptografik bir kanıt değildir.
+     * hesaba katmaz ve kriptografik bir kanıt değildir. {@code fips}, aynı örneklerin FIPS 140-2 istatistik
+     * testleridir (bkz. {@link FipsTests}).
      */
     public record Result(int sampleCount, int tokenLength, List<PositionStat> perPosition,
-                          double overallEntropyBitsPerChar, double estimatedTotalBits, Verdict verdict) {
+                          double overallEntropyBitsPerChar, double estimatedTotalBits, Verdict verdict,
+                          FipsTests.Report fips) {
     }
 
     /** Kaba rastgelelik göstergesi; kriptografik bir kanıt değildir, yalnızca bir işarettir. */
@@ -76,7 +78,8 @@ public final class TokenAnalysis {
                 : estimatedTotalBits < MEDIUM_THRESHOLD_BITS ? Verdict.MEDIUM
                 : Verdict.HIGH;
 
-        return new Result(tokens.size(), tokenLength, perPosition, overall, estimatedTotalBits, verdict);
+        return new Result(tokens.size(), tokenLength, perPosition, overall, estimatedTotalBits, verdict,
+                FipsTests.run(tokens));
     }
 
     /**

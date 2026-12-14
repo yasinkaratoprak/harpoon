@@ -54,6 +54,7 @@ final class TokenAnalyzerTab extends Tab {
     private javafx.animation.Timeline progressTimer;
     private final Label verdictLabel = new Label();
     private final Label statsLabel = new Label();
+    private final Label fipsLabel = new Label();
     private final ObservableList<TokenAnalysis.PositionStat> rows = FXCollections.observableArrayList();
     private final TableView<TokenAnalysis.PositionStat> table = new TableView<>(rows);
 
@@ -108,7 +109,8 @@ final class TokenAnalyzerTab extends Tab {
         HBox sampleRow = new HBox(8, new Label("Sample count:"), sampleCountField, analyzeButton, stopButton, progress);
         sampleRow.setAlignment(Pos.CENTER_LEFT);
 
-        VBox resultBox = new VBox(6, verdictLabel, statsLabel, table);
+        fipsLabel.setWrapText(true);
+        VBox resultBox = new VBox(6, verdictLabel, statsLabel, fipsLabel, table);
         VBox.setVgrow(table, Priority.ALWAYS);
         VBox.setVgrow(resultBox, Priority.ALWAYS);
 
@@ -202,13 +204,33 @@ final class TokenAnalyzerTab extends Tab {
                 "Average entropy: %.3f bits/char   |   Estimated total entropy: %.1f bits   |   "
                         + "Sample count: %d   |   Token length: %d",
                 r.overallEntropyBitsPerChar(), r.estimatedTotalBits(), r.sampleCount(), r.tokenLength()));
+        fipsLabel.setText(fipsText(r.fips()));
         rows.setAll(r.perPosition());
+    }
+
+    /** FIPS 140-2 test summary shown under the entropy figures: one line per test, or why they did not run. */
+    static String fipsText(com.harpoon.core.FipsTests.Report f) {
+        if (f == null) {
+            return "";
+        }
+        if (!f.ran()) {
+            return "FIPS 140-2 tests not run: " + f.note();
+        }
+        StringBuilder sb = new StringBuilder(String.format(Locale.ROOT,
+                "FIPS 140-2 tests (%s alphabet, first %,d of %,d bits): %s",
+                f.alphabet(), com.harpoon.core.FipsTests.BLOCK_BITS, f.bitsAvailable(),
+                f.allPassed() ? "all passed" : "FAILED"));
+        for (com.harpoon.core.FipsTests.TestResult t : f.results()) {
+            sb.append('\n').append(t.passed() ? "PASS  " : "FAIL  ").append(t.name()).append(": ").append(t.detail());
+        }
+        return sb.toString();
     }
 
     private void clearResult() {
         verdictLabel.setText("");
         verdictLabel.getStyleClass().removeAll("verdict-high", "verdict-medium", "verdict-low");
         statsLabel.setText("");
+        fipsLabel.setText("");
         rows.clear();
     }
 

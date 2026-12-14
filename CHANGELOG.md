@@ -16,6 +16,7 @@ All notable changes to Harpoon are listed here. The format follows
 - Dependabot now also updates Gradle dependencies.
 - `jpackage`: Linux icon, Windows menu/shortcut/directory-chooser options.
 - `harpoon-oob-collector.jar` (`./gradlew oobCollectorJar`): the remote OOB collector without JavaFX or Netty, attached to releases.
+- CLI: `import` with `"format": "openapi"` now loads the operations (it was skipped with a warning); an optional `server` field picks the base URL.
 - OOB tab: certificate fingerprint field and an explicit "Allow plain HTTP" option for the remote collector.
 
 ### Changed

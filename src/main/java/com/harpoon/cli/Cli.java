@@ -27,6 +27,8 @@ import com.harpoon.core.action.HeadlessApprovalGate;
 import com.harpoon.core.action.NoteAction;
 import com.harpoon.core.scan.ScanProfile;
 import com.harpoon.interop.HarImporter;
+import com.harpoon.interop.OpenApiImporter;
+import com.harpoon.interop.OpenApiResolver;
 import com.harpoon.report.SarifExporter;
 
 import java.io.PrintStream;
@@ -475,9 +477,8 @@ public final class Cli {
         }
 
         private String runImport(Engine engine, Plan.Import s) {
-            if (!s.format().equals("har")) {
-                err.println("  OpenAPI import is not wired into the CLI yet; skipping " + s.file());
-                return "skipped (openapi import not available in CLI)";
+            if (s.format().equals("openapi")) {
+                return runOpenApiImport(s);
             }
             List<Entry> entries;
             try {
@@ -487,6 +488,48 @@ public final class Cli {
             }
             collected.addAll(entries);
             return "imported " + entries.size() + " request(s) from " + s.file();
+        }
+
+        /**
+         * Turns every operation of an OpenAPI document into one request (no response) for the later scan steps.
+         * Parameters use the document's examples; required ones without an example get a visible placeholder.
+         * Nothing is sent here: the scan steps send, through the scope guard.
+         */
+        private String runOpenApiImport(Plan.Import s) {
+            OpenApiImporter.Document doc;
+            try {
+                doc = OpenApiImporter.read(Path.of(s.file()));
+            } catch (Exception e) {
+                throw new RuntimeException("OpenAPI import failed: " + e.getMessage());
+            }
+            String server = s.server();
+            if (server == null) {
+                server = doc.servers().stream().map(OpenApiImporter.Server::url)
+                        .filter(u -> u.startsWith("http://") || u.startsWith("https://"))
+                        .findFirst()
+                        .orElseThrow(() -> new RuntimeException("OpenAPI import: " + s.file()
+                                + " has no absolute http(s) server URL; add \"server\" to the import step"));
+            }
+            int imported = 0;
+            int needValues = 0;
+            int failed = 0;
+            for (OpenApiImporter.Operation op : doc.operations()) {
+                try {
+                    OpenApiImporter.RequestBody body = op.bodies().isEmpty() ? null : op.bodies().get(0);
+                    OpenApiResolver.Request r = OpenApiResolver.resolve(op, server, Map.of(), body, null);
+                    collected.add(r.entry());
+                    imported++;
+                    if (r.warnings().stream().anyMatch(w -> w.startsWith("Fill required"))) {
+                        needValues++;
+                    }
+                } catch (RuntimeException e) {
+                    failed++;
+                    err.println("  skipped " + op.method() + " " + op.pathTemplate() + ": " + e.getMessage());
+                }
+            }
+            return "imported " + imported + " operation(s) from " + s.file() + " for " + server
+                    + (needValues > 0 ? "; " + needValues + " use placeholders for required values without examples" : "")
+                    + (failed > 0 ? "; " + failed + " skipped" : "");
         }
 
         private String runCrawl(Engine engine, Plan.Crawl s) {
@@ -693,6 +736,9 @@ public final class Cli {
                 case Plan.Import imp -> {
                     step.put("format", imp.format());
                     step.put("file", imp.file());
+                    if (imp.server() != null) {
+                        step.put("server", imp.server());
+                    }
                 }
                 case Plan.Crawl crawl -> {
                     step.put("url", crawl.url());

@@ -225,7 +225,8 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
 - **Rewrite Rules**: Live regex and literal replacement rules applied to proxied HTTP request/response headers, bodies, and WebSocket frames.
 - **Map Rules**: Advanced request interception and diversion:
   - *Map Local*: Intercept remote requests and serve responses from local files or directories.
-  - *Map Remote*: Redirect requests matching specific patterns to an alternate remote destination.
+  - *Map Remote*: Redirect requests matching specific patterns to an alternate remote destination. Map rules apply to
+    traffic through the proxy; requests sent from Requester, Fuzzer and the scanners go to the target you give them.
   - *Mock Responses*: Synthesize custom HTTP status codes, headers, and bodies without reaching the network.
 - **Session Rules & Macros**: Automated session maintenance. Define macros (ordered request sequences with variable extraction) that trigger on session expiration (e.g. 401/403 or login redirect) to re-authenticate and automatically retry the failed request.
 - **Cookie Jar**: Observed cookie vault automatically populated from `Set-Cookie` and `Cookie` headers across proxied traffic. View and edit cookies per domain/path, and optionally synchronize the jar with Requester sends.
@@ -383,7 +384,10 @@ plan error (exit `2`), never a silent default.
 }
 ```
 
-- `import` supports `har` today; `openapi` is recognised and skipped with a warning.
+- `import` supports `har` and `openapi` (3.0/3.1, JSON or YAML). An OpenAPI import turns each operation into one
+  request for the scan steps, using the document's examples; required values without an example get a visible
+  placeholder. The target is the document's first absolute `http(s)` server URL, or `"server": "https://…"` on the
+  step. Nothing is sent by the import itself, and `safe-active` still scans only `GET`/`HEAD`.
 - `export` supports `json`, `csv` and `sarif` (SARIF 2.1.0). `active-scan` takes a built-in scan `profile`.
   A **relative** `file` is resolved against the project folder and must stay inside it; `../escape` is a step error.
   An **absolute** `file` is allowed and written as-is (CI often wants a fixed path). With `--temp-project` a relative

@@ -25,10 +25,10 @@ dependencies {
     // Display-only decoding of Content-Encoding br / zstd, pure Java (Netty's codecs need brotli4j / zstd-jni natives)
     implementation("org.brotli:dec:0.1.2")
     implementation("io.airlift:aircompressor-v3:3.14")
-    implementation("io.netty:netty-codec-http:4.2.19.Final")
-    implementation("io.netty:netty-codec-http2:4.2.19.Final")
+    implementation("io.netty:netty-codec-http:4.2.22.Final")
+    implementation("io.netty:netty-codec-http2:4.2.22.Final")
     // HttpProxyHandler / Socks5ProxyHandler (upstream proxy chaining) + netty-codec-socks transitively
-    implementation("io.netty:netty-handler-proxy:4.2.19.Final")
+    implementation("io.netty:netty-handler-proxy:4.2.22.Final")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.86")
     implementation("org.xerial:sqlite-jdbc:3.53.4.0")
     implementation("org.slf4j:slf4j-jdk14:2.0.17")

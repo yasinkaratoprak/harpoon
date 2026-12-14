@@ -66,10 +66,19 @@ jobs:
           shopt -s nullglob
           files=(codeql-results/*.sarif)
           [ ${#files[@]} -eq 0 ] && exit 0
-          list=$(jq -r '.runs[].results[] | "\(.level // "warning") \(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.message.text | split("\n")[0] | .[0:160])"' "${files[@]}" | sort)
-          count=$(printf '%s' "$list" | grep -c . || true)
-          body=$(printf '%s\n' "$list" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"} {print}')
-          echo "::notice title=CodeQL findings: ${count}::${body}"
+          # Rules tagged "security" are listed in full; the rest only as counts per rule.
+          # A notice holds about 4 KB, so the list is split over several notices.
+          jq -r '
+            .runs[] | ([.tool.driver.rules[]?, .tool.extensions[]?.rules[]?] | map({key: .id, value: ((.properties.tags // []) | index("security") != null)}) | from_entries) as $sec
+            | .results[] | "\(if $sec[.ruleId] then "SEC" else "QUAL" end) \(.level // "warning") \(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.message.text | split("\n")[0] | .[0:140])"' "${files[@]}" | sort > findings.txt
+          total=$(grep -c . findings.txt || true)
+          counts=$(cut -d' ' -f1,3 findings.txt | sort | uniq -c | sort -rn | awk '{printf "%s %s %s%%0A", $1, $2, $3}')
+          echo "::notice title=CodeQL findings: ${total} by rule::${counts}"
+          grep '^SEC ' findings.txt | sed -e 's/%/%25/g' -e 's/\r//g' | awk -v max=3800 '
+            { line = $0 "%0A"; if (length(buf) + length(line) > max) { print buf; buf = "" } buf = buf line }
+            END { if (buf != "") print buf }' | while IFS= read -r chunk; do
+              echo "::notice title=CodeQL security findings::${chunk}"
+            done
 
   dependencies:
     name: Dependency vulnerabilities (OSV)

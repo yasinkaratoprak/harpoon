@@ -2,6 +2,8 @@ package com.harpoon.core;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 
 import java.io.Closeable;
 import java.io.IOException;
@@ -59,8 +61,12 @@ public final class OobServer implements OobBackend, Closeable {
     private DatagramSocket dnsSocket;
     private Thread dnsThread;
     private HttpServer httpServer;
+    private HttpsServer apiServer;
     private volatile boolean running;
     private volatile String remoteApiKey;
+    /** When set, {@code /api/*} is served only over HTTPS on {@link #apiTlsPort} (SR-02). */
+    private javax.net.ssl.SSLContext apiTlsContext;
+    private int apiTlsPort = -1;
     /** Kimden gelen olaylar kaydedilir (SR-10); varsayılan herkes. Dışındakiler sayılır, kaydedilmez. */
     private volatile OobAcceptFrom acceptFrom = OobAcceptFrom.ANYONE;
     private final java.util.concurrent.atomic.AtomicLong dropped = new java.util.concurrent.atomic.AtomicLong();
@@ -112,6 +118,31 @@ public final class OobServer implements OobBackend, Closeable {
         this.remoteApiKey = apiKey;
     }
 
+    /**
+     * Serves the remote API over HTTPS on its own port instead of on the plain HTTP callback port
+     * (SR-02). The callback port keeps answering {@code /oob/<token>} over plain HTTP, because that
+     * is what targets call. Must be called before {@link #start()}, together with
+     * {@link #enableRemoteApi(String)}.
+     *
+     * @param port    TCP port for the HTTPS API (0 picks a free port; see {@link #apiPort()})
+     * @param context server TLS context, for example from {@link OobTls#loadOrCreateServerIdentity}
+     */
+    public synchronized void enableApiTls(int port, javax.net.ssl.SSLContext context) {
+        if (running) {
+            throw new IllegalStateException("enableApiTls() must be called before start()");
+        }
+        if (port < 0 || port > 65535) {
+            throw new IllegalArgumentException("API port out of range: " + port);
+        }
+        this.apiTlsContext = java.util.Objects.requireNonNull(context, "context");
+        this.apiTlsPort = port;
+    }
+
+    /** Port of the HTTPS API while running (useful when started with port 0), or -1 if there is none. */
+    public synchronized int apiPort() {
+        return apiServer != null ? apiServer.getAddress().getPort() : -1;
+    }
+
     @Override
     public synchronized void start() throws IOException {
         if (running) {
@@ -142,19 +173,46 @@ public final class OobServer implements OobBackend, Closeable {
                     : new InetSocketAddress(bindAddr, httpPort);
             httpServer = HttpServer.create(httpBind, 0);
             httpServer.createContext(HTTP_CONTEXT, this::handleHttp);
-            if (remoteApiKey != null) {
+            if (remoteApiKey != null && apiTlsContext == null) {
                 httpServer.createContext(API_CONTEXT, this::handleApi);
             }
             httpServer.setExecutor(null);
+            if (remoteApiKey != null && apiTlsContext != null) {
+                InetSocketAddress apiBind = bindAddr == null
+                        ? new InetSocketAddress(apiTlsPort)
+                        : new InetSocketAddress(bindAddr, apiTlsPort);
+                apiServer = HttpsServer.create(apiBind, 0);
+                apiServer.setHttpsConfigurator(new HttpsConfigurator(apiTlsContext));
+                apiServer.createContext(API_CONTEXT, this::handleApi);
+                apiServer.setExecutor(null);
+            }
             httpServer.start();
+            if (apiServer != null) {
+                apiServer.start();
+            }
         } catch (IOException | RuntimeException e) {
             // HTTP tarafı başlamadıysa (ör. port meşgul) DNS tarafını da kapat; yarım-açık bir
             // soket/thread sızıntısıyla kalmayalım.
             dnsSocket.close();
             dnsThread.interrupt();
+            if (httpServer != null) {
+                try {
+                    httpServer.stop(0);
+                } catch (RuntimeException stopFailure) {
+                    e.addSuppressed(stopFailure);
+                }
+            }
+            if (apiServer != null) {
+                try {
+                    apiServer.stop(0);
+                } catch (RuntimeException stopFailure) {
+                    e.addSuppressed(stopFailure);
+                }
+            }
             dnsSocket = null;
             dnsThread = null;
             httpServer = null;
+            apiServer = null;
             if (e instanceof IOException io) {
                 throw io;
             }
@@ -235,9 +293,13 @@ public final class OobServer implements OobBackend, Closeable {
         if (httpServer != null) {
             httpServer.stop(0);
         }
+        if (apiServer != null) {
+            apiServer.stop(0);
+        }
         dnsSocket = null;
         dnsThread = null;
         httpServer = null;
+        apiServer = null;
     }
 
     @Override
@@ -615,7 +677,14 @@ public final class OobServer implements OobBackend, Closeable {
             String path = exchange.getRequestURI().getPath();
             String method = exchange.getRequestMethod();
             if ("/api/health".equals(path) && "GET".equals(method)) {
-                writeBody(exchange, 200, ("ok " + baseDomain).getBytes(StandardCharsets.UTF_8));
+                // With the API on its own HTTPS port, tell the client where callbacks go: targets
+                // still call the plain HTTP port, which the client cannot derive from the API URL.
+                String health = "ok " + baseDomain;
+                HttpServer callbacks = httpServer;
+                if (apiServer != null && callbacks != null) {
+                    health += "\nhttp-port " + callbacks.getAddress().getPort();
+                }
+                writeBody(exchange, 200, health.getBytes(StandardCharsets.UTF_8));
             } else if ("/api/events".equals(path) && "GET".equals(method)) {
                 String token = queryParam(exchange.getRequestURI().getRawQuery(), "token");
                 List<OobEvent> evs = (token == null || token.isEmpty()) ? allEvents() : events(token);

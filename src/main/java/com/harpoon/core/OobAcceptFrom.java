@@ -120,7 +120,7 @@ public final class OobAcceptFrom {
         p.setProperty(KEY, toString());
         java.io.StringWriter text = new java.io.StringWriter();
         p.store(text, "Harpoon: source addresses that may add events to the local OOB listener (empty: anyone)");
-        CertAuthority.writePrivate(projectDir.resolve(FILE_NAME), text.toString().getBytes(StandardCharsets.UTF_8));
+        PrivateFiles.writePrivate(projectDir.resolve(FILE_NAME), text.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private static List<String> split(String text) {

@@ -38,7 +38,11 @@ public final class RemoteOobClient implements OobBackend {
     private final String baseDomain;
     private final URI apiBase;
     private final String apiKey;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
+    private final boolean allowPlainHttp;
+    private final String pinnedFingerprint;
+    private final HttpClient http;
+    /** Callback port the collector reported in its health check, or -1 (derive it from the API URL). */
+    private volatile int reportedHttpPort = -1;
 
     /** Tek referans olarak atomik değiştirilir; okuyucular hiçbir zaman yarı boşalmış liste görmez. */
     private volatile List<OobEvent> cache = List.of();
@@ -53,15 +57,58 @@ public final class RemoteOobClient implements OobBackend {
      * @param apiKey     koleksiyoncuda {@code enableRemoteApi} ile açılmış anahtarla birebir aynı olmalı.
      */
     public RemoteOobClient(String baseDomain, String apiBaseUrl, String apiKey) {
+        this(baseDomain, apiBaseUrl, apiKey, null, false);
+    }
+
+    /**
+     * @param pinnedFingerprint SHA-256 fingerprint of the collector's API certificate, as printed
+     *                          by {@code OobServerMain} (SR-02). When set, the API URL must be
+     *                          {@code https} and only that certificate is trusted. When
+     *                          {@code null} or blank, an {@code https} URL is checked against the
+     *                          system's trusted CAs (for a collector behind a reverse proxy with a
+     *                          public certificate).
+     * @param allowPlainHttp    allow a plain {@code http} URL to a non-loopback collector, which
+     *                          sends the API key and the interactions in clear text; loopback
+     *                          addresses are always allowed
+     */
+    public RemoteOobClient(String baseDomain, String apiBaseUrl, String apiKey,
+                           String pinnedFingerprint, boolean allowPlainHttp) {
         this.baseDomain = Objects.requireNonNull(baseDomain, "baseDomain");
         this.apiBase = URI.create(stripTrailingSlash(Objects.requireNonNull(apiBaseUrl, "apiBaseUrl")));
         this.apiKey = Objects.requireNonNull(apiKey, "apiKey");
+        this.allowPlainHttp = allowPlainHttp;
+        String scheme = apiBase.getScheme() == null ? "" : apiBase.getScheme().toLowerCase(java.util.Locale.ROOT);
+        if (!scheme.equals("http") && !scheme.equals("https")) {
+            throw new IllegalArgumentException("Collector API URL must start with https:// or http://");
+        }
+        HttpClient.Builder b = HttpClient.newBuilder().connectTimeout(TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NEVER);
+        if (pinnedFingerprint != null && !pinnedFingerprint.isBlank()) {
+            if (!scheme.equals("https")) {
+                throw new IllegalArgumentException("A certificate fingerprint needs an https:// collector API URL");
+            }
+            this.pinnedFingerprint = OobTls.normalizeFingerprint(pinnedFingerprint);
+            b.sslContext(OobTls.pinnedClientContext(this.pinnedFingerprint));
+        } else {
+            this.pinnedFingerprint = null;
+        }
+        this.http = b.build();
+    }
+
+    /** Whether the client trusts exactly one pinned certificate instead of the system CAs. */
+    public boolean isPinned() {
+        return pinnedFingerprint != null;
     }
 
     @Override
     public synchronized void start() throws IOException {
         if (running.get()) {
             throw new IllegalStateException("Remote OOB client is already running");
+        }
+        if (isPlainHttpToNonLoopback() && !allowPlainHttp) {
+            throw new IOException("Refusing to send the API key over plain HTTP to " + apiBase.getHost()
+                    + ". Use the collector's https:// API address with its certificate fingerprint,"
+                    + " or explicitly allow plain HTTP.");
         }
         HttpResponse<String> resp;
         try {
@@ -78,6 +125,7 @@ public final class RemoteOobClient implements OobBackend {
         if (resp.statusCode() != 200) {
             throw new IOException("Collector health check failed: HTTP " + resp.statusCode());
         }
+        reportedHttpPort = parseReportedHttpPort(resp.body());
 
         refreshQuietly();
         poller = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -114,8 +162,34 @@ public final class RemoteOobClient implements OobBackend {
         return 53;
     }
 
+    /**
+     * Reads the {@code http-port <n>} line that a collector serving its API over its own HTTPS port
+     * adds to {@code /api/health}; older collectors and reverse-proxy setups send none.
+     */
+    static int parseReportedHttpPort(String body) {
+        if (body == null) {
+            return -1;
+        }
+        for (String line : body.split("\\R")) {
+            String l = line.trim();
+            if (l.startsWith("http-port ")) {
+                try {
+                    int p = Integer.parseInt(l.substring("http-port ".length()).trim());
+                    return p > 0 && p <= 65535 ? p : -1;
+                } catch (NumberFormatException e) {
+                    return -1;
+                }
+            }
+        }
+        return -1;
+    }
+
     @Override
     public int httpPort() {
+        int reported = reportedHttpPort;
+        if (reported > 0) {
+            return reported;
+        }
         int p = apiBase.getPort();
         if (p != -1) {
             return p;
@@ -136,7 +210,8 @@ public final class RemoteOobClient implements OobBackend {
     /** {@code bindHost} yok sayılır — bu arka uç kendi genel adresini ({@code baseDomain}) zaten bilir. */
     @Override
     public String httpUrl(String bindHost, String token) {
-        String scheme = "https".equals(apiBase.getScheme()) ? "https" : "http";
+        // Callbacks on a port the collector reported are plain HTTP; otherwise they share the API URL's scheme.
+        String scheme = reportedHttpPort > 0 ? "http" : ("https".equals(apiBase.getScheme()) ? "https" : "http");
         int port = httpPort();
         boolean defaultPort = ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
         String hostPart = dnsHost(token) + (defaultPort ? "" : ":" + port);

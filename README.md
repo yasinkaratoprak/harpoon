@@ -236,7 +236,7 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
   - Not sandboxed: extension code runs with all of the application's privileges, so only load code you trust. Hooks run on bounded worker threads with a per-hook deadline (250 ms by default, fail-open), with error logging and automatic quarantine on repeated failures.
 - **Out-of-Band (OOB)**: Out-of-band interaction testing for SSRF, Blind SQLi, and blind command execution:
   - *Local OOB Server*: Integrated DNS (UDP 8853 by default) and HTTP (TCP 8888 by default) listener for local labs. Ports, base domain and answer IP are editable in the OOB tab; the listener is started from that tab, not at application start.
-  - *Remote OOB Client*: Connect to your standalone VPS collector (`OobServerMain`) via Bearer token authentication.
+  - *Remote OOB Client*: Connect to your standalone VPS collector (`harpoon-oob-collector.jar`) over HTTPS with a pinned certificate and a Bearer API key.
 - **TLS Profiles** (opened from **Settings → Manage TLS profiles**): Per-host TLS settings stored in `tls-profiles.json`:
   - Set TLS versions (TLS 1.2, TLS 1.3), ordered ALPN protocols, and custom SNI.
   - Configure PKCS#12 client certificates for mutual TLS (mTLS) authentication.
@@ -479,25 +479,31 @@ Generate professional vulnerability assessment reports directly from **Issues �
 
 ## Standalone Remote OOB Collector (VPS Deployment)
 
-For targets that cannot reach your testing workstation's local IP address, deploy Harpoon's zero-dependency OOB collector (`OobServerMain`) on an external VPS:
+For targets that cannot reach your testing workstation's local IP address, run Harpoon's OOB collector on an external VPS. It is a separate jar (`harpoon-oob-collector.jar`, built by `./gradlew oobCollectorJar` and attached to each release) that needs only Java 25: no JavaFX, no Netty.
 
-1. **DNS Delegation**:
-   Create DNS records pointing a dedicated subdomain to your VPS:
+1. **DNS delegation**:
+   Point a dedicated subdomain at your VPS:
    - `NS` record: `oob.yourdomain.tld` -> `ns1.yourdomain.tld`
    - `A` record: `ns1.yourdomain.tld` -> `<VPS_PUBLIC_IP>`
-2. **Run `OobServerMain` on the VPS**:
+2. **Run the collector on the VPS**:
    ```bash
-   java -cp harpoon.jar com.harpoon.OobServerMain \
-     oob.yourdomain.tld 53 8080 <VPS_PUBLIC_IP> "<STRONG_SECRET_API_KEY>"
+   umask 077
+   openssl rand -hex 24 > ~/.harpoon-oob-key
+   java -jar harpoon-oob-collector.jar oob.yourdomain.tld 53 8080 <VPS_PUBLIC_IP> \
+     --api-key-file ~/.harpoon-oob-key
    ```
-   - Listens on UDP port 53 for DNS queries matching `*.oob.yourdomain.tld`.
-   - Listens on TCP port 8080 for HTTP callbacks matching `/oob/<token>`.
-   - Polls interactions via `GET /api/events` requiring `Authorization: Bearer <STRONG_SECRET_API_KEY>`.
+   - UDP 53 answers DNS queries for `*.oob.yourdomain.tld`.
+   - TCP 8080 takes plain HTTP callbacks on `/oob/<token>` (that is what targets call).
+   - TCP 8443 serves the bearer-protected `/api/*` over **HTTPS** with a self-signed certificate that the collector creates on first start and keeps in `~/.harpoon-oob/` (change with `--api-port` and `--tls-dir`).
+   - The key can also come from the `HARPOON_OOB_API_KEY` environment variable. Passing it as a fifth argument still works but prints a warning, because other users can read it with `ps`.
+   - On start the collector prints the **Collector API URL** and the certificate's **SHA-256 fingerprint**.
 3. **Connect from Harpoon**:
-   In **Config → OOB**, switch to the **Remote Collector** tab, enter the collector's API address and your secret token, and click **Connect**. Scanners will automatically incorporate the remote domain into injection payloads.
+   In **Config → OOB → Remote Collector**, enter the printed API URL (`https://<VPS_PUBLIC_IP>:8443`), the API key and the certificate fingerprint, then click **Connect**. Harpoon trusts exactly that certificate, so no domain or public CA is needed, and a machine in the middle cannot read the key or the collected interactions. Scanners then use the remote domain in their payloads.
 
-> [!WARNING]
-> The collector speaks **plain HTTP only**; it has no built-in TLS yet (tracked as SR-02 in the [security review](docs/security-review-2026-11-03.md)). Connecting to `http://<VPS_PUBLIC_IP>:8080` sends the API key and the collected interactions in clear text. Put a TLS-terminating reverse proxy (for example Caddy or nginx with a certificate) in front of the API and connect to its `https://` address, or restrict the API port to your own IP with a firewall.
+Allow inbound UDP 53 and TCP 8080 from anywhere, and TCP 8443 only from your own address if you can.
+
+> [!NOTE]
+> Behind a TLS-terminating reverse proxy with a public certificate, start the collector with `--plain-api` (API on the plain HTTP port, bound where only the proxy reaches it) and connect to the proxy's `https://` address with the fingerprint field empty. Harpoon refuses a plain `http://` API address on another machine unless you tick **Allow plain HTTP**, because that sends the API key in clear text.
 
 ---
 

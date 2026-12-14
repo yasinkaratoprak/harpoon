@@ -53,6 +53,27 @@ class ActiveScannerTest {
                 os.write(b);
             }
         });
+        // A PostgreSQL-backed search with a string parameter: only the quoted pg_sleep payload delays it,
+        // and a double quote (not a single one) breaks its query.
+        server.createContext("/pg", ex -> {
+            String q = param(ex.getRequestURI().getRawQuery(), "q");
+            String body = "<html>found nothing</html>";
+            if (q != null && q.contains("' AND 1=(SELECT 1 FROM PG_SLEEP(5))-- -")) {
+                try {
+                    Thread.sleep(4_300);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            } else if (q != null && q.endsWith("\"")) {
+                body = "ERROR: unterminated quoted identifier; syntax error at or near \"\"\"";
+            }
+            byte[] b = body.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) {
+                os.write(b);
+            }
+        });
+        server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
         server.start();
         port = server.getAddress().getPort();
         group = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
@@ -125,11 +146,32 @@ class ActiveScannerTest {
                 "expected a reflection finding: " + issues);
     }
 
+    @Test
+    void findsAPostgresTimeDelayAndADoubleQuoteErrorInAStringParameter() throws Exception {
+        Scope scope = new Scope();
+        scope.add("127.0.0.1");
+        ActiveScanner scanner = new ActiveScanner(upstream, scope);
+        Entry entry = getEntry("/pg", "q=books");
+
+        List<Issue> issues = scanner.scan(entry).get(90, TimeUnit.SECONDS);
+
+        Issue timing = issues.stream().filter(i -> i.title().equals("Time-based injection indicator: q"))
+                .findFirst().orElseThrow(() -> new AssertionError("expected a time-based finding: " + issues));
+        assertTrue(timing.detail().contains("PostgreSQL delay (string context)"), timing.detail());
+        Issue error = issues.stream().filter(i -> i.title().equals("Error-based injection indicator: q"))
+                .findFirst().orElseThrow(() -> new AssertionError("expected an error finding: " + issues));
+        assertTrue(error.detail().contains("a double quote"), error.detail());
+    }
+
     private Entry getEntry(String query) {
-        byte[] req = ("GET /test?" + query + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        return getEntry("/test", query);
+    }
+
+    private Entry getEntry(String path, String query) {
+        byte[] req = ("GET " + path + "?" + query + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
                 .getBytes(StandardCharsets.ISO_8859_1);
         return new Entry(1, System.currentTimeMillis(), false, "127.0.0.1", port,
-                "GET", "/test?" + query, 0, req, null, 0);
+                "GET", path + "?" + query, 0, req, null, 0);
     }
 
     private static String param(String rawQuery, String name) {

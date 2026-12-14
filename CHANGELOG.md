@@ -25,6 +25,9 @@ All notable changes to Harpoon are listed here. The format follows
 - SR-02: the remote OOB collector serves its API over HTTPS with a self-signed certificate whose fingerprint the client pins; plain HTTP to a remote collector needs an explicit opt-in. The API key is read from `HARPOON_OOB_API_KEY` or `--api-key-file` instead of the command line.
 
 ### Fixed
+- Active scan, time-based SQLi: the single `OR SLEEP(5)` payload (MySQL only, ran once per row and widened the result set) is replaced by single-shot `AND` payloads for MySQL, PostgreSQL and SQL Server, in string and numeric contexts. The finding names the engine and context.
+- Active scan, error-based SQLi: also tries a double quote, and knows more database error messages.
+- Passive scan: a CSP `frame-ancestors` directive counts as clickjacking protection; cookies without `SameSite` (info) or with `SameSite=None` (low) are reported; cookies being deleted are not reported.
 - README: local OOB listener defaults are UDP 8853 / TCP 8888, not 53 / 8080.
 - README: the proxy listener port is configurable, the interface is not (always `127.0.0.1`).
 - README: Token Analyzer description now matches what it computes.

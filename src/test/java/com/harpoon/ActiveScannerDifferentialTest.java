@@ -116,9 +116,10 @@ class ActiveScannerDifferentialTest {
     void aTargetWithNothingToFindCostsTheDocumentedMinimum() throws Exception {
         List<Issue> issues = scan("/quiet?x=1");
         assertTrue(issues.isEmpty(), "nothing to find: " + issues);
-        // baseline 1 + reflection 2 + error 1 + timing 2 + CORS 2 + Host 2: each differential check stops after its
-        // first control/treatment round when there is no signal.
-        assertEquals(10, quietHits.get(), "request budget for one quiet parameter");
+        // baseline 1 + reflection 2 + error 2 (single and double quote) + timing 12 (x=1 is numeric: three engines,
+        // unquoted and quoted) + CORS 2 + Host 2: each differential check stops after its first control/treatment
+        // round when there is no signal.
+        assertEquals(21, quietHits.get(), "request budget for one quiet numeric parameter");
     }
 
     @Test

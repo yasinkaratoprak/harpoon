@@ -32,7 +32,7 @@ class PassiveScannerTest {
                 + "X-Content-Type-Options: nosniff\r\n"
                 + "X-Frame-Options: DENY\r\n"
                 + "Strict-Transport-Security: max-age=31536000\r\n"
-                + "Set-Cookie: sid=abc; Path=/; Secure; HttpOnly\r\n"
+                + "Set-Cookie: sid=abc; Path=/; Secure; HttpOnly; SameSite=Lax\r\n"
                 + "\r\n"
                 + "<html></html>";
         List<Issue> issues = PassiveScanner.scan(entry(true, wire));
@@ -62,6 +62,53 @@ class PassiveScannerTest {
         assertTrue(has(issues, "Secure"), issues.toString());
         assertTrue(has(issues, "HttpOnly"), issues.toString());
         assertTrue(issues.stream().anyMatch(i -> i.detail().contains("sid")), issues.toString());
+    }
+
+    @Test
+    void cspFrameAncestorsReplacesXFrameOptions() {
+        String wire = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: text/html\r\n"
+                + "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n"
+                + "X-Content-Type-Options: nosniff\r\n"
+                + "\r\n<html></html>";
+        assertFalse(has(PassiveScanner.scan(entry(false, wire)), "X-Frame-Options"));
+
+        String reportOnly = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: text/html\r\n"
+                + "Content-Security-Policy-Report-Only: frame-ancestors 'none'\r\n"
+                + "\r\n<html></html>";
+        assertTrue(has(PassiveScanner.scan(entry(false, reportOnly)), "X-Frame-Options"),
+                "a report-only policy does not block framing");
+    }
+
+    @Test
+    void sameSiteIsChecked() {
+        String wire = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: application/json\r\n"
+                + "Set-Cookie: a=1; Secure; HttpOnly\r\n"
+                + "Set-Cookie: b=2; Secure; HttpOnly; SameSite=None\r\n"
+                + "Set-Cookie: c=3; HttpOnly; samesite=none\r\n"
+                + "Set-Cookie: d=4; Secure; HttpOnly; SameSite=Strict\r\n"
+                + "\r\n{}";
+        List<Issue> issues = PassiveScanner.scan(entry(false, wire));
+        assertTrue(issues.stream().anyMatch(i -> i.title().equals("Cookie without SameSite attribute")
+                && i.severity() == Severity.INFO && i.detail().contains("\"a\"")), issues.toString());
+        assertTrue(issues.stream().anyMatch(i -> i.title().equals("Cookie with SameSite=None")
+                && i.detail().contains("\"b\"") && i.detail().endsWith("(CSRF exposure).")), issues.toString());
+        assertTrue(issues.stream().anyMatch(i -> i.title().equals("Cookie with SameSite=None")
+                && i.detail().contains("\"c\"") && i.detail().contains("browsers reject it")), issues.toString());
+        assertFalse(issues.stream().anyMatch(i -> i.detail().contains("\"d\"")), issues.toString());
+    }
+
+    @Test
+    void deletedCookiesAreNotReported() {
+        String wire = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: application/json\r\n"
+                + "Set-Cookie: sid=; Path=/; Max-Age=0\r\n"
+                + "Set-Cookie: old=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT\r\n"
+                + "\r\n{}";
+        List<Issue> issues = PassiveScanner.scan(entry(true, wire));
+        assertFalse(issues.stream().anyMatch(i -> i.title().toLowerCase().contains("cookie")), issues.toString());
     }
 
     @Test

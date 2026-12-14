@@ -123,7 +123,7 @@ public final class SessionAwareSender implements RequestSender, AutoCloseable {
                         return CompletableFuture.completedFuture(retryWithMacro(rule, source, carried, host, port,
                                 tls, requestWire, response, arrived.at()));
                     } catch (RuntimeException e) {
-                        LOGGER.error("SessionAwareSender: rule evaluation failed for host=" + host + " (tls=" + tls + "): " + e.getMessage(), e);
+                        LOGGER.error("SessionAwareSender: rule evaluation failed for host=" + LogSafe.of(host) + " (tls=" + tls + "): " + LogSafe.of(e.getMessage()), e);
                         return CompletableFuture.completedFuture(response);
                     }
                 }, worker);
@@ -152,7 +152,7 @@ public final class SessionAwareSender implements RequestSender, AutoCloseable {
             SessionAction macro = rules.findAction(rule.macroName()).orElse(null);
             if (macro == null) {
                 LOGGER.warn("SessionAwareSender: macro not found: \"{}\" (host={}:{})",
-                        rule.macroName(), host, port);
+                        LogSafe.of(rule.macroName()), LogSafe.of(host), port);
                 return originalResponse;
             }
             String extracted = freshValue(rule, macro, host, port, tls, triggeredAtNanos);
@@ -162,7 +162,7 @@ public final class SessionAwareSender implements RequestSender, AutoCloseable {
         } catch (RuntimeException e) {
             // macro/yeniden-deneme başarısız: orijinal yanıta düş, proxy'yi çökertme
             LOGGER.error("SessionAwareSender: macro \"{}\" retry failed for host={}:{} (tls={}): {}",
-                    rule.macroName(), host, port, tls, e.getMessage(), e);
+                    LogSafe.of(rule.macroName()), LogSafe.of(host), port, tls, LogSafe.of(e.getMessage()), e);
             return originalResponse;
         }
     }
@@ -205,7 +205,7 @@ public final class SessionAwareSender implements RequestSender, AutoCloseable {
             String extracted = variables.getOrDefault(rule.extractedVariableName(), "");
             if (extracted.isEmpty() && rule.extractedVariableName() != null && !rule.extractedVariableName().isEmpty()) {
                 LOGGER.warn("SessionAwareSender: macro \"{}\" extracted empty value for variable \"{}\" (host={}:{})",
-                        macro.name(), rule.extractedVariableName(), host, port);
+                        LogSafe.of(macro.name()), LogSafe.of(rule.extractedVariableName()), LogSafe.of(host), port);
             }
             mine.endedAt = System.nanoTime();   // tamamlanmadan ÖNCE: bekleyen herkes tutarlı bir durum görür
             mine.value.complete(extracted);

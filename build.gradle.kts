@@ -20,20 +20,20 @@ javafx {
 }
 
 dependencies {
-    implementation("com.fasterxml.jackson.core:jackson-databind:2.22.4")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.23.0")
     implementation("org.yaml:snakeyaml:2.7")
     // Display-only decoding of Content-Encoding br / zstd, pure Java (Netty's codecs need brotli4j / zstd-jni natives)
     implementation("org.brotli:dec:0.1.2")
-    implementation("io.airlift:aircompressor-v3:3.14")
-    implementation("io.netty:netty-codec-http:4.2.19.Final")
-    implementation("io.netty:netty-codec-http2:4.2.19.Final")
+    implementation("io.airlift:aircompressor-v3:3.17")
+    implementation("io.netty:netty-codec-http:4.2.22.Final")
+    implementation("io.netty:netty-codec-http2:4.2.22.Final")
     // HttpProxyHandler / Socks5ProxyHandler (upstream proxy chaining) + netty-codec-socks transitively
-    implementation("io.netty:netty-handler-proxy:4.2.19.Final")
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.86")
-    implementation("org.xerial:sqlite-jdbc:3.53.4.0")
-    implementation("org.slf4j:slf4j-jdk14:2.0.17")
+    implementation("io.netty:netty-handler-proxy:4.2.22.Final")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
+    implementation("org.xerial:sqlite-jdbc:3.55.0.0")
+    implementation("org.slf4j:slf4j-jdk14:2.0.20")
 
-    testImplementation(platform("org.junit:junit-bom:5.13.4"))
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

@@ -52,7 +52,9 @@ fixed `Thread.sleep`, which makes tests slow and flaky.
 - Keep a pull request to one topic. Fill in the pull request template, link the issue it closes,
   and add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md).
 - CI must pass before merge. CI builds and tests on Linux, macOS and Windows, and runs CodeQL,
-  an OSV dependency scan of the SBOM and a gitleaks secret scan.
+  an OSV dependency scan of the SBOM and a gitleaks secret scan. The Windows job does not block
+  a merge yet: many tests leave files open under `@TempDir`, which Windows refuses to delete, so
+  about 100 tests fail there. Fixes for that are welcome.
 
 ## Reporting bugs and requesting features
 

@@ -735,9 +735,16 @@ public final class ExtensionManager implements AutoCloseable {
             LOGGER.warn("Extension \"" + s.name + "\" " + hook.label() + " failed after " + millis + " ms (flow "
                     + flowId + "): " + t, t);
         }
-        if (s.health.recordFailure(hook, t, autoDisableThreshold, millis, flowId)) {
-            s.enabled = false;
-            LOGGER.warn("Extension \"{}\" quarantined: {}", s.name, s.health.snapshot().autoDisableReason());
+        String quarantineReason = null;
+        // One lock over both calls, so a reset between them cannot clear the reason being logged.
+        synchronized (s.health) {
+            if (s.health.recordFailure(hook, t, autoDisableThreshold, millis, flowId)) {
+                s.enabled = false;
+                quarantineReason = s.health.snapshot().autoDisableReason();
+            }
+        }
+        if (quarantineReason != null) {
+            LOGGER.warn("Extension \"{}\" quarantined: {}", LogSafe.of(s.name), LogSafe.of(quarantineReason));
             persist();
         }
     }

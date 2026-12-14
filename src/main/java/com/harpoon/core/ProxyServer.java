@@ -500,8 +500,8 @@ public final class ProxyServer implements AutoCloseable {
                     .whenComplete((ignored, err) -> {
                         if (err != null) {
                             // Önceden channelRead'de fırlayıp exceptionCaught'a giden hata artık burada yakalanır.
-                            LOGGER.error("ProxyServer: request processing failed for " + h + ":" + p + ": "
-                                    + rootMessage(err), err);
+                            LOGGER.error("ProxyServer: request processing failed for " + LogSafe.of(h) + ":" + p + ": "
+                                    + LogSafe.of(rootMessage(err)), err);
                             ctx.close();
                         }
                     });

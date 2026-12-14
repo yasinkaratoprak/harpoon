@@ -371,7 +371,7 @@ public final class RequesterCollections {
                 if (version < 2) {
                     // v2: the Requester tab's pipeline toggles (off for everything saved before)
                     java.util.Set<String> columns = new java.util.HashSet<>();
-                    try (ResultSet cols = db.createStatement().executeQuery("PRAGMA table_info(tabs)")) {
+                    try (java.sql.Statement info = db.createStatement(); ResultSet cols = info.executeQuery("PRAGMA table_info(tabs)")) {
                         while (cols.next()) {
                             columns.add(cols.getString("name"));
                         }

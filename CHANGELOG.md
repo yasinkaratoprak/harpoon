@@ -31,6 +31,8 @@ All notable changes to Harpoon are listed here. The format follows
 
 ### Security
 - SR-02: the remote OOB collector serves its API over HTTPS with a self-signed certificate whose fingerprint the client pins; plain HTTP to a remote collector needs an explicit opt-in. The API key is read from `HARPOON_OOB_API_KEY` or `--api-key-file` instead of the command line.
+- Values taken from traffic (host names, macro names, error text) are escaped before they are logged, so a crafted request cannot add fake log lines (CodeQL `java/log-injection`).
+- An extension's quarantine and the reason logged for it are now read under one lock (CodeQL `java/toctou-race-condition`).
 
 ### Fixed
 - Active scan, time-based SQLi: the single `OR SLEEP(5)` payload (MySQL only, ran once per row and widened the result set) is replaced by single-shot `AND` payloads for MySQL, PostgreSQL and SQL Server, in string and numeric contexts. The finding names the engine and context.

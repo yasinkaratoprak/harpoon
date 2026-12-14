@@ -32,14 +32,9 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFileAttributeView;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
@@ -50,7 +45,6 @@ import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -76,13 +70,6 @@ public final class CertAuthority {
     private static final String PASS_FILE = "ca.pass";
     private static final int MAX_CACHED_CONTEXTS = 2048;
     private static final SecureRandom RANDOM = new SecureRandom();
-
-    /** Dosya izinleri: yalnızca sahibi okur/yazar (600). */
-    private static final Set<PosixFilePermission> OWNER_FILE = PosixFilePermissions.fromString("rw-------");
-    /** Klasör izinleri: yalnızca sahibi okur/yazar/girer (700). */
-    private static final Set<PosixFilePermission> OWNER_DIR = PosixFilePermissions.fromString("rwx------");
-    /** Windows'ta POSIX izin modeli yoktur; orada kullanıcı profili klasörünün kendi ACL'lerine güvenilir. */
-    private static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
 
     /** Yeni bir kök bu kadar gün geçerlidir: sızmış bir {@code ca.p12} en fazla bu süre işe yarar. */
     static final int ROOT_VALIDITY_DAYS = 730;
@@ -202,8 +189,8 @@ public final class CertAuthority {
                 }
                 if (loadedWithPassFile) {
                     // Eski kurulumlardan kalmış gevşek izinleri de burada sıkılaştır.
-                    restrict(store, OWNER_FILE);
-                    restrict(passFile, OWNER_FILE);
+                    PrivateFiles.restrictToOwner(store);
+                    PrivateFiles.restrictToOwner(passFile);
                     return new CertAuthority(dir, (X509Certificate) ks.getCertificate(ALIAS),
                             (PrivateKey) ks.getKey(ALIAS, pw));
                 }
@@ -362,89 +349,19 @@ public final class CertAuthority {
         writePrivate(store, buf.toByteArray());
     }
 
-    /**
-     * Dosyayı yalnızca sahibin okuyabileceği şekilde ATOMİK olarak yazar: aynı klasörde baştan
-     * 600 izinli bir geçici dosya oluşturur, içeriği tamamıyla yazar ve hedef dosyanın üzerine
-     * taşır. Böylece:
-     * <ul>
-     *   <li>Dosya bir an için bile 644 (başkalarınca okunabilir) durumda kalmaz.</li>
-     *   <li>Disk dolması / yazma kesilmesi durumunda mevcut hedef dosya bozulmaz (yarım dosya kalmaz).</li>
-     * </ul>
-     */
+    /** Atomic owner-only write; see {@link PrivateFiles#writePrivate}. */
     static void writePrivate(Path file, byte[] data) throws IOException {
-        Path parent = file.toAbsolutePath().getParent();
-        if (parent != null) {
-            createPrivateDir(parent);
-        }
-        Path tmp = createTempPrivateFile(parent != null ? parent : Path.of("."), file.getFileName().toString());
-        boolean moved = false;
-        try {
-            restrict(tmp, OWNER_FILE);
-            Files.write(tmp, data);
-            try {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException e) {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-            }
-            moved = true;
-            restrict(file, OWNER_FILE);
-        } finally {
-            if (!moved) {
-                try {
-                    Files.deleteIfExists(tmp);
-                } catch (IOException ignored) {
-                }
-            }
-        }
+        PrivateFiles.writePrivate(file, data);
     }
 
-    private static Path createTempPrivateFile(Path dir, String prefix) throws IOException {
-        if (POSIX) {
-            try {
-                return Files.createTempFile(dir, prefix + ".", ".tmp", PosixFilePermissions.asFileAttribute(OWNER_FILE));
-            } catch (UnsupportedOperationException ignored) {
-                // POSIX desteklenmeyen dosya sistemi: standart geçici dosyaya düş
-            }
-        }
-        return Files.createTempFile(dir, prefix + ".", ".tmp");
-    }
-
-    /** Klasörü oluşturur; yeni oluşuyorsa izinleri baştan 700 olur, zaten varsa da 700'e sıkılaştırılır. */
+    /** Creates or tightens a 700 directory; see {@link PrivateFiles#createPrivateDir}. */
     static void createPrivateDir(Path dir) throws IOException {
-        if (Files.isDirectory(dir)) {
-            restrict(dir, OWNER_DIR);
-            return;
-        }
-        if (POSIX) {
-            try {
-                Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(OWNER_DIR));
-                restrict(dir, OWNER_DIR);
-                return;
-            } catch (UnsupportedOperationException ignored) {
-                // POSIX desteklenmiyormuş; aşağıdaki sade yola düş.
-            }
-        }
-        Files.createDirectories(dir);
+        PrivateFiles.createPrivateDir(dir);
     }
 
-    /** POSIX destekleyen dosya sistemlerinde izinleri uygular; Windows'ta sessizce atlanır. */
     /** Owner read/write only (600) where POSIX permissions exist; e.g. re-tightens a secret file before reading it. */
     static void restrictToOwner(Path file) {
-        restrict(file, OWNER_FILE);
-    }
-
-    private static void restrict(Path path, Set<PosixFilePermission> perms) {
-        if (!POSIX) {
-            return;
-        }
-        try {
-            PosixFileAttributeView view = Files.getFileAttributeView(path, PosixFileAttributeView.class);
-            if (view != null) {
-                view.setPermissions(perms);
-            }
-        } catch (UnsupportedOperationException | IOException ignored) {
-            // İzin sıkılaştırılamadıysa (ör. egzotik dosya sistemi) uygulamayı durdurmaya değmez.
-        }
+        PrivateFiles.restrictToOwner(file);
     }
 
     /** Tarayıcıya aktarılacak kök sertifikayı PEM olarak yazar. */

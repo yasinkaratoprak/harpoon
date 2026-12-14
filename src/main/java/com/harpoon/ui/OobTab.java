@@ -19,6 +19,7 @@ import javafx.geometry.Pos;
 import javafx.geometry.VPos;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.Separator;
@@ -97,6 +98,8 @@ final class OobTab extends Tab {
     private final TextField remoteBaseDomainField = new TextField();
     private final TextField remoteApiUrlField = new TextField();
     private final PasswordField remoteApiKeyField = new PasswordField();
+    private final TextField remoteFingerprintField = new TextField();
+    private final CheckBox remoteAllowPlainHttp = new CheckBox("Allow plain HTTP (sends the key in clear text)");
 
     private final ObservableList<OobEvent> rows = FXCollections.observableArrayList();
     private final TableView<OobEvent> table = new TableView<>(rows);
@@ -134,7 +137,11 @@ final class OobTab extends Tab {
         remoteBaseDomainField.setText(PREFS.get("oobRemoteBaseDomain", ""));
         remoteBaseDomainField.setPromptText("oob.example.com");
         remoteApiUrlField.setText(PREFS.get("oobRemoteApiBaseUrl", ""));
-        remoteApiUrlField.setPromptText("http://203.0.113.9:8888");
+        remoteApiUrlField.setPromptText("https://203.0.113.9:8443");
+        remoteFingerprintField.setText(PREFS.get("oobRemoteFingerprint", ""));
+        remoteFingerprintField.setPromptText("SHA-256 fingerprint printed by the collector");
+        remoteFingerprintField.setPrefColumnCount(30);
+        remoteAllowPlainHttp.setSelected(false);
         remoteApiKeyField.setText(OobApiKeyStore.load(Engine.defaultDataDir()));
         remoteApiKeyField.setPromptText("API key (set on the VPS with OobServerMain)");
         remoteBaseDomainField.setPrefColumnCount(18);
@@ -184,6 +191,8 @@ final class OobTab extends Tab {
                 Ui.labeled("Remote (your own VPS) —  base domain:", remoteBaseDomainField),
                 Ui.labeled("Collector API URL:", remoteApiUrlField),
                 Ui.labeled("API key:", remoteApiKeyField),
+                Ui.labeled("Certificate fingerprint:", remoteFingerprintField),
+                remoteAllowPlainHttp,
                 connectRemoteButton);
         remoteRow.setAlignment(Pos.CENTER_LEFT);
         remoteRow.setRowValignment(VPos.CENTER);
@@ -191,8 +200,9 @@ final class OobTab extends Tab {
 
         Label remoteHint = new Label(
                 "Remote mode talks to a headless collector you run on your own VPS (java -cp harpoon.jar "
-                        + "com.harpoon.OobServerMain ...). Delegate the base domain's NS records to a nameserver "
-                        + "A-recorded to that VPS's IP — see README › \"Remote OOB collector\".");
+                        + "com.harpoon.OobServerMain ...). Use the https:// API address and the certificate "
+                        + "fingerprint that the collector prints at start-up. Delegate the base domain's NS records "
+                        + "to a nameserver A-recorded to that VPS's IP — see README › \"Remote OOB collector\".");
         remoteHint.setWrapText(true);
         remoteHint.setPadding(new Insets(0, 8, 8, 8));
         remoteHint.getStyleClass().add("hint-label");
@@ -353,7 +363,8 @@ final class OobTab extends Tab {
 
         RemoteOobClient client;
         try {
-            client = new RemoteOobClient(domain, apiUrl, apiKey);
+            client = new RemoteOobClient(domain, apiUrl, apiKey, remoteFingerprintField.getText().trim(),
+                    remoteAllowPlainHttp.isSelected());
         } catch (RuntimeException e) {
             warn("Invalid configuration: " + e.getMessage());
             return;
@@ -379,6 +390,7 @@ final class OobTab extends Tab {
 
                 PREFS.put("oobRemoteBaseDomain", domain);
                 PREFS.put("oobRemoteApiBaseUrl", apiUrl);
+                PREFS.put("oobRemoteFingerprint", remoteFingerprintField.getText().trim());
                 OobApiKeyStore.save(Engine.defaultDataDir(), apiKey);
 
                 rows.clear();
@@ -403,7 +415,7 @@ final class OobTab extends Tab {
         String kind = oob instanceof RemoteOobClient ? "Remote" : "Local";
         String state = running ? "Running" : "Stopped";
         String warn = (oob instanceof RemoteOobClient rc && rc.isPlainHttpToNonLoopback())
-                ? "  ⚠ plain HTTP (HTTPS recommended)"
+                ? "  ⚠ plain HTTP: the API key is sent in clear text"
                 : "";
         statusLabel.setText(kind + " (" + oob.baseDomain() + ") — " + state + warn);
         boundLabel.setText(boundText(oob));

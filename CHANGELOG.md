@@ -15,9 +15,14 @@ All notable changes to Harpoon are listed here. The format follows
 - Release workflow: tag push builds the jar, `.deb`/`.dmg`/`.msi`, SBOM and checksums into a draft release.
 - Dependabot now also updates Gradle dependencies.
 - `jpackage`: Linux icon, Windows menu/shortcut/directory-chooser options.
+- `harpoon-oob-collector.jar` (`./gradlew oobCollectorJar`): the remote OOB collector without JavaFX or Netty, attached to releases.
+- OOB tab: certificate fingerprint field and an explicit "Allow plain HTTP" option for the remote collector.
 
 ### Changed
 - Shadow plugin 8.3.5 → 9.6.1; the Gradle 9 `archives` workaround is gone.
+
+### Security
+- SR-02: the remote OOB collector serves its API over HTTPS with a self-signed certificate whose fingerprint the client pins; plain HTTP to a remote collector needs an explicit opt-in. The API key is read from `HARPOON_OOB_API_KEY` or `--api-key-file` instead of the command line.
 
 ### Fixed
 - README: local OOB listener defaults are UDP 8853 / TCP 8888, not 53 / 8080.

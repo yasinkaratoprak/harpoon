@@ -78,7 +78,7 @@ jobs:
       - name: Collect release files and checksums
         shell: bash
         run: |
-          cp build/libs/harpoon.jar dist/
+          cp build/libs/harpoon.jar build/libs/harpoon-oob-collector.jar dist/
           cp build/reports/cyclonedx/bom.json "dist/harpoon-${GITHUB_REF_NAME}-sbom.cdx.json"
           cd dist
           sha256sum * > SHA256SUMS.txt

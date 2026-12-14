@@ -21,7 +21,7 @@ of that day.
 | ID | Status | What changed |
 |----|--------|--------------|
 | SR-01 | Fixed | Approvals live in `~/.harpoon/extension-approvals.txt` (owner-only), keyed by path + SHA-256. A manifest entry without a local approval is listed as "Needs approval" and is never compiled. Since 2026-11-11 a locally approved but disabled (or quarantined) entry is also listed without being compiled; Enable / Re-enable reads the file once, re-checks hash and approval, and compiles those bytes. |
-| SR-02 | Open | The collector still has no TLS; the API key travels in clear text over plain HTTP. |
+| SR-02 | Fixed (2026-12-14) | The collector serves `/api/*` over HTTPS (TLS 1.3) on its own port with a self-signed EC certificate kept owner-only on the VPS, and prints its SHA-256 fingerprint; the client pins that fingerprint and does not follow redirects. Plain `http://` to a non-loopback collector is refused unless the user ticks "Allow plain HTTP" (for a reverse-proxy setup, `--plain-api`). The key comes from `HARPOON_OOB_API_KEY` or `--api-key-file`; a key on the command line still works with a warning. |
 | SR-03 | Fixed | The CSP `<meta>` is always at offset 0; external `href` / `xlink:href` on non-link elements and URLs hidden behind character references are blanked. WebView network behaviour is still not verified on a display. |
 | SR-04 | Fixed earlier | History is paged (`HistoryStore.page` / `pageNewest`); `MainApp` no longer calls `loadAll()` on the JavaFX thread. |
 | SR-05 | Fixed | Rewrite Rules runs on a step-budgeted `CharSequence`; a runaway pattern leaves the message unchanged. The stage still runs on the event loop, now bounded. |

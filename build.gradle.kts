@@ -122,6 +122,39 @@ tasks.shadowJar {
     }
 }
 
+// Standalone remote OOB collector for a VPS: only the collector's classes and BouncyCastle,
+// no JavaFX or Netty, so it runs on a headless server with a plain `java -jar`.
+val oobCollectorJar by tasks.registering(com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar::class) {
+    group = "build"
+    description = "Builds build/libs/harpoon-oob-collector.jar (java -jar, no UI dependencies)"
+    archiveBaseName.set("harpoon-oob-collector")
+    archiveClassifier.set("")
+    archiveVersion.set("")
+    from(sourceSets["main"].output) {
+        include(
+            "com/harpoon/OobServerMain*.class",
+            "com/harpoon/core/Oob*.class",
+            "com/harpoon/core/PrivateFiles*.class",
+            "com/harpoon/core/Scope.class",
+            "com/harpoon/core/Scope$*.class",
+        )
+        exclude("com/harpoon/core/OobApiKeyStore*.class")
+    }
+    configurations = listOf(project.configurations.runtimeClasspath.get())
+    dependencies {
+        include { it.moduleGroup == "org.bouncycastle" }
+    }
+    exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/*.EC", "module-info.class",
+        "META-INF/versions/*/module-info.class")
+    manifest {
+        attributes("Main-Class" to "com.harpoon.OobServerMain")
+    }
+}
+
+tasks.assemble {
+    dependsOn(oobCollectorJar)
+}
+
 tasks.register<JavaExec>("core") {
     group = "application"
     description = "Runs the proxy without the UI (127.0.0.1:18080)"

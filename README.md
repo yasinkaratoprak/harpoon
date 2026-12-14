@@ -49,7 +49,8 @@ If your default `java` is older than 25, point Gradle at a JDK 25 installation, 
 
 - **`./gradlew run`**: Opens the project picker dialog to create or open a project folder (or launch a temporary in-memory session), initializes background services, binds the proxy listener, and displays the main desktop interface.
 - **`./gradlew core`**: Executes the proxy engine in headless mode without loading JavaFX (ideal for scripting, headless integration testing, or background pipelines). Pass an optional port argument (e.g. `./gradlew core --args="8888"`).
-- **Default Listener**: The desktop proxy binds to `127.0.0.1:8080` by default. The port can be changed under **Config → Settings**; the listener always binds to the loopback interface. Export the root CA certificate from **Settings** or the **Setup Wizard** to configure browser and system trust.
+- **Default Listener**: The desktop proxy binds to `127.0.0.1:8080` by default. The port can be changed under **Config → Settings**.
+- **Testing a phone, tablet or VM**: In **Settings → Proxy listener**, choose *All network interfaces (0.0.0.0)* and press Apply. Harpoon asks you to confirm, then accepts connections only from the listed client addresses (by default private networks: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `fe80::/10`; loopback is always allowed). Other clients are disconnected before anything is read. A warning bar stays at the top of the window while the proxy is reachable from the network, and Harpoon goes back to loopback on the next start. Install the exported CA on the device to see its HTTPS traffic; the PAC file names the address the device connected to. Export the root CA certificate from **Settings** or the **Setup Wizard** to configure browser and system trust.
 
 ---
 
@@ -243,7 +244,7 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
   - Configure PKCS#12 client certificates for mutual TLS (mTLS) authentication.
   - Opt-in target certificate validation (disabled globally by default).
 - **Settings**:
-  - Configure the proxy listen port (the listener always binds to `127.0.0.1`).
+  - Configure the proxy listen port and address (`127.0.0.1` by default; all interfaces only after you confirm, limited to an allowed client list).
   - *Isolated Browser Launcher*: Launch an installed Chromium-family browser or Firefox with a disposable profile and the local proxy. Firefox attempts a profile-local CA import with `certutil` and provides manual instructions if unavailable. Chromium's optional CA SPKI error bypass is off by default and weakens certificate verification; without it, CA trust must be configured separately.
   - *Capture Policy*: Toggle between recording all traffic or in-scope traffic only.
   - *SOCKS5 Listener & PAC Endpoint*: Opt-in local SOCKS5 proxy listener with optional authentication and dynamic `/proxy.pac` endpoint.

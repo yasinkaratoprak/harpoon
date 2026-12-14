@@ -39,6 +39,9 @@ final class SettingsTab extends Tab {
     // ~/.harpoon/upstream-proxy.pass dosyasında, sahibine özel izinlerle saklanır.
 
     private final Label proxyStatus = new Label();
+    /** Shown while the proxy listens beyond loopback: who can reach it and how to point a device at it. */
+    private final Label exposureBanner = new Label();
+    private Consumer<Boolean> onExposureChange = exposed -> { };
     private final BrowserLauncherPane browserLauncher;
     /** The CA in use: its fingerprint (selectable, to compare with the browser), validity and any warning. */
     private final TextField caFingerprint = new TextField();
@@ -120,22 +123,48 @@ final class SettingsTab extends Tab {
 
         TextField port = new TextField(Integer.toString(initialPort));
         port.setPrefColumnCount(6);
+        ComboBox<String> listenOn = new ComboBox<>(FXCollections.observableArrayList(
+                LISTEN_LOCAL, LISTEN_ALL));
+        listenOn.getSelectionModel().select(0);
+        TextField allowedClients = new TextField(com.harpoon.core.ProxyClientFilter.PRIVATE_NETWORKS.text());
+        allowedClients.setPrefColumnCount(40);
+        allowedClients.setPromptText("addresses or CIDRs, e.g. 192.168.1.0/24 10.0.0.7");
+        HBox clientsRow = new HBox(8, new Label("Allow clients from:"), allowedClients);
+        clientsRow.setAlignment(Pos.CENTER_LEFT);
+        clientsRow.visibleProperty().bind(listenOn.getSelectionModel().selectedIndexProperty().isEqualTo(1));
+        clientsRow.managedProperty().bind(clientsRow.visibleProperty());
+        exposureBanner.setWrapText(true);
+        exposureBanner.getStyleClass().add("warning-banner");
+        exposureBanner.setPadding(new Insets(6));
+        exposureBanner.setVisible(false);
+        exposureBanner.managedProperty().bind(exposureBanner.visibleProperty());
         Button apply = new Button("Apply");
         apply.setOnAction(a -> {
+            boolean expose = listenOn.getSelectionModel().getSelectedIndex() == 1;
+            String bind = expose ? com.harpoon.core.ListenAddress.ALL_INTERFACES : com.harpoon.core.ListenAddress.LOOPBACK;
             try {
                 int targetPort = Integer.parseInt(port.getText().trim());
-                engine.startProxy("127.0.0.1", targetPort);
-                proxyStatus.setText("Proxy listening on 127.0.0.1:" + targetPort);
+                com.harpoon.core.ProxyClientFilter clients = com.harpoon.core.ProxyClientFilter.parse(
+                        expose ? allowedClients.getText() : "");
+                if (expose && !engine.proxyExposed() && !confirmExposure(targetPort, clients)) {
+                    return;
+                }
+                engine.startProxy(bind, targetPort, clients);
+                if (expose) {
+                    allowedClients.setText(clients.text());
+                }
+                proxyStatus.setText(listeningText(bind, targetPort));
                 browserLauncher.proxyChanged();
             } catch (Exception e) {
                 int active = engine.listeningPort();
                 if (active > 0) {
-                    proxyStatus.setText("Failed to switch port (" + e.getMessage()
-                            + "); still listening on 127.0.0.1:" + active);
+                    proxyStatus.setText("Failed to apply (" + e.getMessage() + "). Unchanged: "
+                            + listeningText(engine.listenAddress(), active));
                 } else {
                     proxyStatus.setText("Failed to start: " + e.getMessage());
                 }
             }
+            refreshExposure(engine);
         });
 
         Label caInfo = new Label();
@@ -297,9 +326,14 @@ final class SettingsTab extends Tab {
                 new HBox(10, new Label("Theme:"), theme),
                 fontRow,
                 new Separator(),
-                new Label("Proxy listening port (127.0.0.1 only):"),
-                new HBox(8, port, apply),
+                new Label("Proxy listener:"),
+                new HBox(8, new Label("Listen on:"), listenOn, new Label("Port:"), port, apply),
+                clientsRow,
+                Ui.hint("\"All network interfaces\" is for testing a phone, tablet or VM through Harpoon. Other "
+                        + "machines on the network can then reach the proxy, so only the addresses above may "
+                        + "connect. It goes back to this computer only when Harpoon restarts."),
                 proxyStatus,
+                exposureBanner,
                 new Label("Point your browser's proxy settings to 127.0.0.1 and this port. To see HTTPS traffic, trust the root certificate:"),
                 caButtons(export, regenerate, setupWizard),
                 Ui.labeled("CA fingerprint (SHA-256):", caFingerprint),
@@ -507,6 +541,53 @@ final class SettingsTab extends Tab {
 
     void setStatus(String text) {
         proxyStatus.setText(text);
+    }
+
+    static final String LISTEN_LOCAL = "This computer only (127.0.0.1)";
+    static final String LISTEN_ALL = "All network interfaces (0.0.0.0)";
+
+    /** Called with {@code true} while the proxy listens beyond loopback, {@code false} once it is back on loopback. */
+    void setOnExposureChange(Consumer<Boolean> listener) {
+        this.onExposureChange = listener == null ? exposed -> { } : listener;
+    }
+
+    static String listeningText(String bindAddress, int port) {
+        return com.harpoon.core.ListenAddress.isLoopback(bindAddress)
+                ? "Proxy listening on " + bindAddress + ":" + port
+                : "Proxy listening on all network interfaces, port " + port;
+    }
+
+    /**
+     * The warning shown while the proxy is reachable from the network: the addresses a device can use, who may
+     * connect and that intercepted HTTPS from that device needs Harpoon's CA installed there.
+     */
+    static String exposureWarning(int port, java.util.List<String> lanAddresses,
+                                  com.harpoon.core.ProxyClientFilter clients) {
+        String where = lanAddresses.isEmpty() ? "this computer's network address"
+                : String.join(", ", lanAddresses.stream().map(a -> a + ":" + port).toList());
+        return "The proxy is reachable from the network on port " + port + ". Devices can use " + where
+                + ". Only clients from " + clients.text() + " (and this computer) may connect. Anyone who can "
+                + "use it sees their traffic recorded here. Switch back to \"" + LISTEN_LOCAL + "\" when you are done.";
+    }
+
+    private boolean confirmExposure(int port, com.harpoon.core.ProxyClientFilter clients) {
+        javafx.scene.control.Alert confirm = Ui.alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
+                "Harpoon will accept proxy connections on every network interface, port " + port + ", from "
+                        + clients.text() + ". Use this only on a network you trust, for devices you are testing.",
+                javafx.scene.control.ButtonType.OK, javafx.scene.control.ButtonType.CANCEL);
+        confirm.setHeaderText("Make the proxy reachable from the network?");
+        return confirm.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL) == javafx.scene.control.ButtonType.OK;
+    }
+
+    /** Shows or hides the exposure warning to match the running proxy and tells the main window. */
+    void refreshExposure(Engine engine) {
+        boolean exposed = engine.proxyExposed();
+        if (exposed) {
+            exposureBanner.setText(exposureWarning(engine.listeningPort(),
+                    com.harpoon.core.ListenAddress.lanAddresses(), engine.proxyClients()));
+        }
+        exposureBanner.setVisible(exposed);
+        onExposureChange.accept(exposed);
     }
 
     /** Shows the CA's fingerprint and validity, and why regenerating it is recommended when it is. */

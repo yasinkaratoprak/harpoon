@@ -308,6 +308,70 @@ class CliTest {
         assertTrue(s.contains("\"profile\":\"safe-active\""), s);
     }
 
+    // ---- OpenAPI import ----
+
+    private static Path writeOpenApi(Path dir, String servers) throws IOException {
+        Path spec = dir.resolve("api.json");
+        Files.writeString(spec, """
+                { "openapi":"3.0.3", "info":{"title":"t","version":"1"}, %s
+                  "paths": {
+                    "/items/{id}": { "get": { "parameters":[ {"name":"id","in":"path","required":true,
+                                                              "schema":{"type":"integer"},"example":7} ] } },
+                    "/items": { "post": { "requestBody": { "content": { "application/json":
+                                  { "example": {"name":"x"} } } } } } } }
+                """.formatted(servers));
+        return spec;
+    }
+
+    @Test
+    void openApiImportFeedsTheActiveScan(@TempDir Path dir) throws Exception {
+        List<String> seen = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", ex -> {
+            seen.add(ex.getRequestMethod() + " " + ex.getRequestURI().getPath());
+            respond(ex, "{}");
+        });
+        server.start();
+        int port = server.getAddress().getPort();
+        try {
+            Path spec = writeOpenApi(dir, "\"servers\":[{\"url\":\"http://127.0.0.1:%d\"}],".formatted(port));
+            Path plan = writePlan(dir, """
+                    { "requestBudget": 40, "steps": [
+                        { "type":"scope", "rules":["127.0.0.1"] },
+                        { "type":"import", "format":"openapi", "file":"%s" },
+                        { "type":"active-scan", "profile":"safe-active" } ] }
+                    """.formatted(spec.toString().replace("\\", "\\\\")));
+            assertEquals(0, run("run", "--plan", plan.toString(), "--temp-project"), stdout());
+            assertTrue(stdout().contains("imported 2 operation(s)"), stdout());
+            assertTrue(seen.stream().anyMatch(s -> s.startsWith("GET /items/")), seen.toString());
+            // safe-active scans only GET/HEAD, so the imported POST must not be sent
+            assertFalse(seen.stream().anyMatch(s -> s.startsWith("POST")), seen.toString());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void openApiImportWithoutAnAbsoluteServerNeedsOneInThePlan(@TempDir Path dir) throws Exception {
+        Path spec = writeOpenApi(dir, "\"servers\":[{\"url\":\"/v1\"}],");
+        String file = spec.toString().replace("\\", "\\\\");
+        Path plan = writePlan(dir, """
+                { "steps": [ { "type":"import", "format":"openapi", "file":"%s" } ] }
+                """.formatted(file));
+        assertEquals(3, run("run", "--plan", plan.toString(), "--temp-project"));
+
+        out.reset();
+        Path plan2 = writePlan(dir, """
+                { "steps": [ { "type":"import", "format":"openapi", "file":"%s", "server":"http://api.test" } ] }
+                """.formatted(file));
+        assertEquals(0, run("run", "--plan", plan2.toString(), "--temp-project"), stdout());
+        assertTrue(stdout().contains("imported 2 operation(s)") && stdout().contains("http://api.test"), stdout());
+
+        out.reset();
+        assertEquals(0, run("run", "--plan", plan2.toString(), "--dry-run"));
+        assertTrue(stdout().contains("\"server\":\"http://api.test\""), stdout());
+    }
+
     // ---- the CLI path must not load JavaFX ----
 
     @Test

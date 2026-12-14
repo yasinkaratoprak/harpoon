@@ -47,7 +47,11 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
         }
     }
 
-    public record Import(long timeoutMs, String format, String file) implements Step {
+    /**
+     * @param server for {@code openapi}: the base URL to send the operations to; {@code null} uses the document's
+     *               first absolute server URL
+     */
+    public record Import(long timeoutMs, String format, String file, String server) implements Step {
         public String type() {
             return "import";
         }
@@ -151,7 +155,8 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
         String type = node.get("type").asText().trim().toLowerCase(Locale.ROOT);
         return switch (type) {
             case "scope" -> new Scope(timeout, strings(node, "rules", path));
-            case "import" -> new Import(timeout, importFormat(node, path), required(node, "file", path));
+            case "import" -> new Import(timeout, importFormat(node, path), required(node, "file", path),
+                    optional(node, "server", path));
             case "crawl" -> new Crawl(timeout, required(node, "url", path),
                     requireInt(node, "maxPages", 20, false, path),
                     requireInt(node, "maxDepth", 3, false, path));

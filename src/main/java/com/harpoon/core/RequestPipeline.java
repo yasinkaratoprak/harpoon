@@ -58,8 +58,9 @@ public final class RequestPipeline {
     }
 
     /**
-     * Hook point for re-routing (Map Remote); not implemented here. The default keeps the destination the caller
-     * chose, so rewriting a Host header still does not re-route.
+     * Optional re-routing step for tool traffic. Map Remote itself is applied by {@code ProxyServer} to proxied
+     * traffic only; nothing in the application installs an override, so Requester, Fuzzer and scanner requests go to
+     * the destination the caller chose. Rewriting a Host header therefore never re-routes a request.
      */
     @FunctionalInterface
     public interface DestinationOverride {

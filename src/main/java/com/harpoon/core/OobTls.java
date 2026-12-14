@@ -57,6 +57,8 @@ public final class OobTls {
     static final String KEYSTORE_FILE = "oob-api-tls.p12";
     static final String PASSWORD_FILE = "oob-api-tls.pass";
     private static final String ALIAS = "oob-api";
+    /** One shared generator; SecureRandom is thread-safe and seeding a new one per call adds nothing. */
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final Duration VALIDITY = Duration.ofDays(825);
 
     private OobTls() {
@@ -100,12 +102,12 @@ public final class OobTls {
     private static ServerIdentity createServerIdentity(Path ks, Path pw, List<String> sans)
             throws IOException, GeneralSecurityException {
         KeyPairGenerator gen = KeyPairGenerator.getInstance("EC");
-        gen.initialize(new ECGenParameterSpec("secp256r1"), new SecureRandom());
+        gen.initialize(new ECGenParameterSpec("secp256r1"), RANDOM);
         KeyPair kp = gen.generateKeyPair();
         X509Certificate cert = selfSigned(kp, sans);
 
         byte[] raw = new byte[24];
-        new SecureRandom().nextBytes(raw);
+        RANDOM.nextBytes(raw);
         char[] password = HexFormat.of().formatHex(raw).toCharArray();
         KeyStore store = KeyStore.getInstance("PKCS12");
         store.load(null, null);
@@ -120,7 +122,7 @@ public final class OobTls {
     private static X509Certificate selfSigned(KeyPair kp, List<String> sans) throws GeneralSecurityException {
         X500Name name = new X500Name("CN=Harpoon OOB collector API");
         Instant now = Instant.now();
-        BigInteger serial = new BigInteger(64, new SecureRandom()).abs().add(BigInteger.ONE);
+        BigInteger serial = new BigInteger(64, RANDOM).abs().add(BigInteger.ONE);
         X509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(name, serial,
                 Date.from(now.minus(Duration.ofMinutes(5))), Date.from(now.plus(VALIDITY)), name, kp.getPublic());
         try {
@@ -151,7 +153,7 @@ public final class OobTls {
         KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         kmf.init(store, password);
         SSLContext ctx = SSLContext.getInstance("TLSv1.3");
-        ctx.init(kmf.getKeyManagers(), null, new SecureRandom());
+        ctx.init(kmf.getKeyManagers(), null, RANDOM);
         return ctx;
     }
 
@@ -200,7 +202,7 @@ public final class OobTls {
         String want = normalizeFingerprint(fingerprint);
         try {
             SSLContext ctx = SSLContext.getInstance("TLS");
-            ctx.init(null, new javax.net.ssl.TrustManager[] {new PinningTrustManager(want)}, new SecureRandom());
+            ctx.init(null, new javax.net.ssl.TrustManager[] {new PinningTrustManager(want)}, RANDOM);
             return ctx;
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);

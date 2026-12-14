@@ -18,6 +18,7 @@ All notable changes to Harpoon are listed here. The format follows
 - `harpoon-oob-collector.jar` (`./gradlew oobCollectorJar`): the remote OOB collector without JavaFX or Netty, attached to releases.
 - CLI: `import` with `"format": "openapi"` now loads the operations (it was skipped with a warning); an optional `server` field picks the base URL.
 - OOB tab: certificate fingerprint field and an explicit "Allow plain HTTP" option for the remote collector.
+- Settings: the proxy can listen on all network interfaces for testing a phone, tablet or VM. It is off by default, needs a confirmation, admits only an allowed client list (private networks by default) and shows a warning bar while on; it resets to loopback on restart.
 
 ### Changed
 - Each new local CA gets its own name, `Harpoon CA <date> <tag>`, so roots can be told apart in a trust store. Existing roots keep theirs.

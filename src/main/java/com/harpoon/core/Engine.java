@@ -74,6 +74,8 @@ public final class Engine implements AutoCloseable {
     private ProxyServer proxy;
     private String activeBindAddress;
     private int activePort = -1;
+    /** Who may use a proxy bound beyond loopback; {@code null} while it listens on loopback. */
+    private ProxyClientFilter activeClients;
 
     /** Proxy'den geçen WebSocket çerçevelerinin bildirileceği dinleyiciyi ayarlar (UI tarafı, WebSocket
      *  sekmesi hazır olduğunda çağırır; {@code null} verilirse çerçeveler sessizce yok sayılır). */
@@ -239,12 +241,30 @@ public final class Engine implements AutoCloseable {
         sessionRules.save(projectDir.resolve("session.txt"));
     }
 
-    /** Proxy'yi (yeniden) başlatır. Yeni port bağlanamazsa mevcut çalışan dinleyici korunur. */
+    /**
+     * (Re)starts the proxy on {@code bindAddress:port}. A bind beyond loopback only lets in
+     * {@link ProxyClientFilter#PRIVATE_NETWORKS}; use {@link #startProxy(String, int, ProxyClientFilter)} to choose.
+     * If the new address cannot be bound, the listener that is running keeps running.
+     */
     public synchronized void startProxy(String bindAddress, int port) throws InterruptedException {
+        startProxy(bindAddress, port, ProxyClientFilter.PRIVATE_NETWORKS);
+    }
+
+    /**
+     * (Re)starts the proxy on {@code bindAddress} (an IP literal; {@link ListenAddress#LOOPBACK} by default in the
+     * app). {@code clients} limits who may connect when the address is not loopback, and is ignored on loopback.
+     * Changing only {@code clients} keeps the listener and applies to new connections.
+     */
+    public synchronized void startProxy(String bindAddress, int port, ProxyClientFilter clients) throws InterruptedException {
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException("Port must be between 1 and 65535: " + port);
         }
+        bindAddress = ListenAddress.requireLiteral(bindAddress);
+        ProxyClientFilter filter = ListenAddress.isLoopback(bindAddress) ? null
+                : java.util.Objects.requireNonNull(clients, "clients");
         if (proxy != null && port == activePort && java.util.Objects.equals(bindAddress, activeBindAddress)) {
+            proxy.setClientFilter(filter);
+            activeClients = filter;
             return;
         }
         ProxyServer candidate = new ProxyServer(group, ca, sender, intercept, wsIntercept, wsSessionRules,
@@ -252,10 +272,19 @@ public final class Engine implements AutoCloseable {
         candidate.setStreaming(history.bodies, liveStreams);
         candidate.setMapRules(mapRules);
         candidate.setOnFlowEntry(this::record);
+        candidate.setClientFilter(filter);
+        // Same port, other address (loopback <-> all interfaces): the old listener must let go of the port first.
+        boolean samePort = proxy != null && port == activePort;
+        if (samePort) {
+            proxy.stopListening();
+        }
         try {
             candidate.start(bindAddress, port);
         } catch (InterruptedException | RuntimeException | Error ex) {
             candidate.close();
+            if (samePort) {
+                restoreListener();
+            }
             throw ex;
         }
         if (proxy != null) {
@@ -264,8 +293,9 @@ public final class Engine implements AutoCloseable {
         proxy = candidate;
         activeBindAddress = bindAddress;
         activePort = port;
+        activeClients = filter;
         // Opt-in listeners follow the proxy to its new port/instance.
-        if (pacEnabled) proxy.setPac(PacEndpoint.script(bindAddress, port));
+        proxy.setPac(pacEnabled);
         if (socksConfig != null) {
             try {
                 socksBound = proxy.startSocks(SOCKS_BIND, socksConfig.port(), socksConfig.username(), socksConfig.password());
@@ -273,6 +303,17 @@ public final class Engine implements AutoCloseable {
                 socksConfig = null;
                 socksBound = -1;
             }
+        }
+    }
+
+    /** Binds the running proxy to its previous address again after a failed switch; stops it if that fails too. */
+    private void restoreListener() {
+        try {
+            proxy.start(activeBindAddress, activePort);
+        } catch (Exception | Error e) {
+            System.getLogger(Engine.class.getName()).log(System.Logger.Level.WARNING,
+                    "Could not listen on " + activeBindAddress + ":" + activePort + " again; the proxy is stopped", e);
+            stopProxy();
         }
     }
 
@@ -316,7 +357,7 @@ public final class Engine implements AutoCloseable {
     /** Serves (or stops serving) the PAC file at {@link PacEndpoint#PATH} on the proxy port. Off by default. */
     public synchronized void setPacEnabled(boolean on) {
         pacEnabled = on;
-        if (proxy != null) proxy.setPac(on ? PacEndpoint.script(activeBindAddress, activePort) : null);
+        if (proxy != null) proxy.setPac(on);
     }
 
     public synchronized boolean pacEnabled() {
@@ -325,7 +366,24 @@ public final class Engine implements AutoCloseable {
 
     /** Where the PAC file is served, or {@code null} while the proxy is stopped. */
     public synchronized String pacUrl() {
-        return proxy == null ? null : PacEndpoint.url(activeBindAddress, activePort);
+        if (proxy == null) return null;
+        String host = ListenAddress.localHostFor(activeBindAddress);
+        return PacEndpoint.url(host.contains(":") ? "[" + host + "]" : host, activePort);
+    }
+
+    /** The address the proxy is bound to, or {@code null} while it is stopped. */
+    public synchronized String listenAddress() {
+        return proxy == null ? null : activeBindAddress;
+    }
+
+    /** True while the proxy listens beyond loopback, so other machines on the network can reach it. */
+    public synchronized boolean proxyExposed() {
+        return proxy != null && !ListenAddress.isLoopback(activeBindAddress);
+    }
+
+    /** Who may connect while the proxy is exposed; {@code null} while it listens on loopback or is stopped. */
+    public synchronized ProxyClientFilter proxyClients() {
+        return proxy == null ? null : activeClients;
     }
 
     /**
@@ -366,6 +424,7 @@ public final class Engine implements AutoCloseable {
         socksBound = -1;
         activeBindAddress = null;
         activePort = -1;
+        activeClients = null;
     }
 
     @Override

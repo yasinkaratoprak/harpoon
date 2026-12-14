@@ -58,8 +58,10 @@ public final class ProxyServer implements AutoCloseable {
     private volatile java.util.function.ObjLongConsumer<Entry> onFlowEntry;
     private Channel serverChannel;
     private Channel socksChannel;
-    /** PAC script served at {@link PacEndpoint#PATH} on the proxy port; {@code null} = endpoint off (default). */
-    private volatile String pac;
+    /** Whether {@link PacEndpoint#PATH} is served on the proxy port (off by default). */
+    private volatile boolean pac;
+    /** Who may connect; {@code null} = anyone who can reach the socket (the loopback default). */
+    private volatile ProxyClientFilter clientFilter;
     /** A ClientHandler that never sees a request: it only owns the shared tunnel-intercept steps for SOCKS5. */
     private final ClientHandler tunnels = new ClientHandler(null, 0, false);
     private BodyStore bodies;
@@ -130,6 +132,9 @@ public final class ProxyServer implements AutoCloseable {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel ch) {
+                        if (!admitted(ch)) {
+                            return;
+                        }
                         var p = ch.pipeline();
                         p.addLast("codec", new HttpServerCodec(16384, 32768, 8192));
                         p.addLast("agg", new HttpObjectAggregator(Upstream.MAX_BODY));
@@ -141,9 +146,32 @@ public final class ProxyServer implements AutoCloseable {
                 .channel();
     }
 
-    /** Serves {@code script} at {@link PacEndpoint#PATH}; {@code null} switches the endpoint off. */
-    public void setPac(String script) {
-        this.pac = script;
+    /**
+     * Serves a PAC script at {@link PacEndpoint#PATH} while {@code on}. The script names the address and port the
+     * client itself connected to, so it is right for this computer and for a device on the network alike.
+     */
+    public void setPac(boolean on) {
+        this.pac = on;
+    }
+
+    /** Limits who may connect; {@code null} lets anyone who can reach the socket in. Applies to new connections. */
+    public void setClientFilter(ProxyClientFilter filter) {
+        this.clientFilter = filter;
+    }
+
+    /** Closes a connection from a client the filter does not accept, before any handler sees its bytes. */
+    private boolean admitted(SocketChannel ch) {
+        ProxyClientFilter filter = clientFilter;
+        if (filter == null) {
+            return true;
+        }
+        java.net.InetSocketAddress remote = ch.remoteAddress();
+        if (remote != null && filter.accepts(remote.getAddress())) {
+            return true;
+        }
+        LOGGER.warn("Refused proxy connection from {}: not in the allowed client list", remote);
+        ch.close();
+        return false;
     }
 
     /**
@@ -158,6 +186,9 @@ public final class ProxyServer implements AutoCloseable {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel ch) {
+                        if (!admitted(ch)) {
+                            return;
+                        }
                         Socks5Listener.install(ch.pipeline(), username, password, (pipe, host, targetPort) ->
                                 pipe.addLast("sniff", new Socks5Listener.Sniff(
                                         tls -> tunnels.interceptTls(pipe, host, targetPort),
@@ -174,6 +205,17 @@ public final class ProxyServer implements AutoCloseable {
         if (socksChannel != null) {
             socksChannel.close().syncUninterruptibly();
             socksChannel = null;
+        }
+    }
+
+    /**
+     * Stops accepting HTTP proxy connections and waits until the port is free; open connections and the SOCKS5
+     * listener are left alone. {@link #start} can bind again afterwards.
+     */
+    public synchronized void stopListening() {
+        if (serverChannel != null) {
+            serverChannel.close().syncUninterruptibly();
+            serverChannel = null;
         }
     }
 
@@ -260,11 +302,12 @@ public final class ProxyServer implements AutoCloseable {
             boolean t = tls;
             if (h == null) {
                 ParsedProxyTarget parsed = parseAbsoluteProxyUri(req.uri());
-                String pacScript = pac;
-                if (parsed == null && pacScript != null && PacEndpoint.PATH.equals(req.uri().split("\\?", 2)[0])
+                if (parsed == null && pac && PacEndpoint.PATH.equals(req.uri().split("\\?", 2)[0])
                         && (HttpMethod.GET.equals(req.method()) || HttpMethod.HEAD.equals(req.method()))) {
                     // Harpoon's own endpoint, not proxied traffic: nothing goes to History.
-                    PacEndpoint.respond(ctx, pacScript, HttpMethod.HEAD.equals(req.method()));
+                    java.net.InetSocketAddress local = (java.net.InetSocketAddress) ctx.channel().localAddress();
+                    PacEndpoint.respond(ctx, PacEndpoint.script(PacEndpoint.hostLiteral(local.getAddress()),
+                            local.getPort()), HttpMethod.HEAD.equals(req.method()));
                     return;
                 }
                 if (parsed == null) {

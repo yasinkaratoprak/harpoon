@@ -551,7 +551,15 @@ public final class MainApp extends Application {
         MenuItem restoreBackup = new MenuItem("Restore from backup…"); restoreBackup.setOnAction(e -> ProjectArchiveUi.importProject(stage, engine, true));
         MenuItem retention = new MenuItem("Backup retention…"); retention.setOnAction(e -> ProjectArchiveUi.retention(stage, engine));
         fileMenu.getItems().addAll(exportProject, importProject, restoreBackup, retention); menus.getMenus().addFirst(fileMenu);
-        appRoot.setTop(menus);
+        Label exposedBanner = new Label("Harpoon's proxy is reachable from the network. See Settings, Proxy listener.");
+        exposedBanner.getStyleClass().add("warning-banner");
+        exposedBanner.setPadding(new javafx.geometry.Insets(4, 8, 4, 8));
+        exposedBanner.setMaxWidth(Double.MAX_VALUE);
+        exposedBanner.setVisible(false);
+        exposedBanner.managedProperty().bind(exposedBanner.visibleProperty());
+        exposedBanner.setOnMouseClicked(e -> focus(tabs, settings));
+        settings.setOnExposureChange(exposedBanner::setVisible);
+        appRoot.setTop(new javafx.scene.layout.VBox(menus, exposedBanner));
         appRoot.setBottom(captureIndicator);
         Scene scene = new Scene(appRoot, 1280, 820);
         scene.addEventFilter(KeyEvent.KEY_PRESSED, ev -> {

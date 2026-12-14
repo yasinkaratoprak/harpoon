@@ -31,6 +31,16 @@ public final class PacEndpoint {
                 + "}\n";
     }
 
+    /** {@code address} as it goes in a PAC line or URL: IPv6 in brackets, without a zone id. */
+    public static String hostLiteral(java.net.InetAddress address) {
+        String a = address.getHostAddress();
+        int zone = a.indexOf('%');
+        if (zone >= 0) {
+            a = a.substring(0, zone);
+        }
+        return a.contains(":") ? "[" + a + "]" : a;
+    }
+
     public static String url(String proxyHost, int proxyPort) {
         return "http://" + proxyHost + ":" + proxyPort + PATH;
     }

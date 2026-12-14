@@ -126,7 +126,7 @@ public final class FipsTests {
 
     static TestResult poker(boolean[] b) {
         int[] f = new int[16];
-        for (int i = 0; i < b.length; i += 4) {
+        for (int i = 0; i + 3 < b.length; i += 4) {     // whole 4-bit segments only
             int v = (b[i] ? 8 : 0) | (b[i + 1] ? 4 : 0) | (b[i + 2] ? 2 : 0) | (b[i + 3] ? 1 : 0);
             f[v]++;
         }

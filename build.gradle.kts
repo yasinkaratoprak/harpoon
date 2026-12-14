@@ -24,7 +24,7 @@ dependencies {
     implementation("org.yaml:snakeyaml:2.7")
     // Display-only decoding of Content-Encoding br / zstd, pure Java (Netty's codecs need brotli4j / zstd-jni natives)
     implementation("org.brotli:dec:0.1.2")
-    implementation("io.airlift:aircompressor-v3:3.14")
+    implementation("io.airlift:aircompressor-v3:3.17")
     implementation("io.netty:netty-codec-http:4.2.19.Final")
     implementation("io.netty:netty-codec-http2:4.2.19.Final")
     // HttpProxyHandler / Socks5ProxyHandler (upstream proxy chaining) + netty-codec-socks transitively

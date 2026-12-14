@@ -51,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * engine lives in a {@link TempDir}.
  */
 @Tag("ui")
-class RawH1FixUiTest {
+class RawH1RequesterUiTest {
 
     private static final char CR = WireText.CR_MARK;
     private static final char LF = WireText.LF_MARK;

@@ -20,6 +20,11 @@ All notable changes to Harpoon are listed here. The format follows
 - OOB tab: certificate fingerprint field and an explicit "Allow plain HTTP" option for the remote collector.
 
 ### Changed
+- Each new local CA gets its own name, `Harpoon CA <date> <tag>`, so roots can be told apart in a trust store. Existing roots keep theirs.
+- The per-host certificate cache drops the least recently used host when full, instead of emptying itself.
+- Exports and project archives take the version from the build instead of a literal in the code.
+- Failed listeners, broken intercept rules and failed saves of map rules, cookies and secrets are now logged instead of silently ignored.
+- Test classes named after old fix rounds are renamed or split by behaviour; the short TLS, streaming and WebSocket notes are now part of `docs/ARCHITECTURE.md`.
 - Shadow plugin 8.3.5 → 9.6.1; the Gradle 9 `archives` workaround is gone.
 
 ### Security

@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Regression tests for the WebSocket replay workspace fixes (protocol-error notices, saved-session redaction and tolerance, Origin, sequence rate). */
-class WsReplayFixTest {
+class WsReplayWorkspaceTest {
     @TempDir Path dir;
     static EventLoopGroup group;
     @BeforeAll static void start() { group = new MultiThreadIoEventLoopGroup(2, NioIoHandler.newFactory()); }

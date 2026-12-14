@@ -56,6 +56,8 @@ import java.util.regex.Pattern;
  */
 public final class ScanScheduler implements AutoCloseable {
 
+    private static final System.Logger LOG = System.getLogger(ScanScheduler.class.getName());
+
     public static final int DEFAULT_WORKERS = 2;
     private static final long PAUSE_POLL_MS = 250;
     private static final long RATE_POLL_MAX_MS = 100;
@@ -585,8 +587,9 @@ public final class ScanScheduler implements AutoCloseable {
         for (Consumer<ScanJob> l : listeners) {
             try {
                 l.accept(s);
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException ex) {
                 // a broken listener must not stop a scan
+                LOG.log(System.Logger.Level.WARNING, "Scan listener failed", ex);
             }
         }
     }

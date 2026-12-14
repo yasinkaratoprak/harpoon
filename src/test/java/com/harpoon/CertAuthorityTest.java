@@ -65,6 +65,25 @@ class CertAuthorityTest {
             FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
 
     @Test
+    void eachNewRootHasItsOwnName(@TempDir Path one, @TempDir Path two) throws Exception {
+        String a = subjectOf(one);
+        String b = subjectOf(two);
+        assertTrue(a.matches("CN=Harpoon CA \\d{4}-\\d{2}-\\d{2} [0-9a-f]{4},O=Harpoon"), a);
+        assertTrue(b.startsWith("CN=Harpoon CA "), b);
+        assertTrue(!a.equals(b), "two installs can be told apart in a trust store");
+    }
+
+    private static String subjectOf(Path dir) throws Exception {
+        Path pem = dir.resolve("root.pem");
+        CertAuthority.loadOrCreate(dir).exportPem(pem);
+        try (InputStream in = Files.newInputStream(pem)) {
+            java.security.cert.X509Certificate c = (java.security.cert.X509Certificate)
+                    java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(in);
+            return c.getSubjectX500Principal().getName();
+        }
+    }
+
+    @Test
     void createsStoreAndPassFileOnFirstRun(@TempDir Path dir) throws Exception {
         Path home = dir.resolve("harpoon");
         CertAuthority ca = CertAuthority.loadOrCreate(home);

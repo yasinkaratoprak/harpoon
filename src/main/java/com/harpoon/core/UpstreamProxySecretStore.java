@@ -18,6 +18,8 @@ import java.nio.file.attribute.PosixFilePermissions;
  */
 public final class UpstreamProxySecretStore {
 
+    private static final System.Logger LOG = System.getLogger(UpstreamProxySecretStore.class.getName());
+
     private static final String FILE_NAME = "upstream-proxy.pass";
 
     private UpstreamProxySecretStore() {
@@ -55,8 +57,9 @@ public final class UpstreamProxySecretStore {
                 return;
             }
             CertAuthority.writePrivate(f, password.getBytes( java.nio.charset.StandardCharsets.UTF_8));
-        } catch (IOException ignored) {
-            // Parola kalıcılığı kritik değil; disk hatası uygulamayı durdurmamalı.
+        } catch (IOException ex) {
+            // Keeping the password on disk is not critical; a disk error must not stop the app.
+            LOG.log(System.Logger.Level.WARNING, "Could not save the upstream proxy password", ex);
         }
     }
 

@@ -19,7 +19,7 @@ import java.util.regex.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Streamed proxy responses keep the browser's HTTP/1.1 connection open when the answer is self-delimited. */
-class StreamingFixKeepAliveTest {
+class StreamingKeepAliveTest {
     @TempDir Path dir;
     private Engine engine;
     private final List<Entry> recorded = new CopyOnWriteArrayList<>();
@@ -189,7 +189,7 @@ class StreamingFixKeepAliveTest {
         assertTrue(recorded.stream().allMatch(Entry::tls));
     }
 
-    // ---- helpers (also used by StreamingFixSpoolFailureTest) ----
+    // ---- helpers (also used by StreamingSpoolFailureTest) ----
 
     record Response(String head, byte[] body) {
         String text() { return new String(body, StandardCharsets.ISO_8859_1); }

@@ -496,3 +496,52 @@ The following limitations are verified directly in the codebase:
    - When viewing decompressed responses in UI `BodyPane` editors, bodies exceeding 8 MiB are truncated for display to prevent freezing the JavaFX thread during text rendering. This limit applies only to UI rendering (`decodeBody=true`) and does not truncate wire data during replay.
 6. **Unsandboxed Extensions (`ExtensionManager`, `ScriptCompiler`)**:
    - Extensions loaded as `.java` files are compiled on the fly with the JDK's `JavaCompiler` and execute with full JVM permissions within the Harpoon process. Only execute trusted extension scripts.
+
+## 9. Feature Notes
+
+These notes cover three features in more detail than the sections above: per-host TLS profiles, streamed response
+bodies and the WebSocket replay workspace, and how they fit together.
+
+### 9.1 TLS Profiles
+
+TLS profiles are project settings in `tls-profiles.json`. Open Settings → Manage TLS profiles to add an exact host or wildcard suffix. Exact hosts win; longer wildcard suffixes win over shorter ones. Profiles support TLS 1.2, TLS 1.3, ordered ALPN, SNI, a PKCS#12 client identity and optional platform trust plus hostname validation. Validation stays off by default. HTTP/2-only profiles fail if ALPN does not negotiate h2; WebSocket upgrades require HTTP/1.1.
+
+Passwords live in owner-only files under the global `tls-secrets/` directory, keyed by project path and host pattern. They are absent from project JSON and diagnostics. Blank password edits keep the existing password; removing a profile removes its password. Moving a project requires re-entering its passwords. Client keystores remain at the user-selected path and are not copied into the project. Contexts are prepared on a worker and atomically published. Saving settings closes pooled HTTP/2 connections, so new traffic uses the new settings. Active WebSocket tunnels keep their established TLS session.
+
+History's Target certificate action and Requester's Target certificate button show the last chain observed for that target in this run, including subject, issuer, SANs, validity and SHA-256 fingerprints. This cache is bounded to 256 targets; viewing it makes no network request. It is not a historical certificate snapshot. The dedicated byte-exact HTTP/1.1 and HTTP/2 expert senders retain their own TLS implementations; profiles apply to normal Upstream and WebSocketTunnel traffic.
+
+### 9.2 Streamed Response Bodies
+
+Ordinary proxy responses stream immediately over a dedicated HTTP/1.1 upstream connection. HTTPS applies the shared per-host TLS profile (including client certificates and optional validation), with trust-all remaining the default; HTTP and SOCKS upstream proxies and the central scope guard are shared with Upstream. Downstream clients may use HTTP/1.1 or HTTP/2. No request is retried automatically on this path. The stream closes its dedicated connection when complete. Socket reads are limited to 64 KiB and wait for both the disk worker and downstream flush, so slow disks or clients apply backpressure.
+
+HTTP/2-only TLS profiles, response rewrite rules, enabled extensions, applicable session rules or enabled interception select the existing aggregate path, with the existing 64 MiB limit. This conservative decision is made once per message; settings changed during a stream apply to the next message. Request bodies still use the existing request pipeline and its aggregation limit; this feature streams responses. Requester's send model is unchanged.
+
+History spools messages above 1 MiB to the project's `bodies/` directory; Settings exposes the threshold and a shared disk quota (default 5 GiB). Captures keep a 64 KiB preview. Raw wire files retain chunk extensions, trailers and framing exactly; `.chunks` files contain the original chunk sizes as big-endian 64-bit integers, including the terminal zero. Chunk metadata is also bounded during capture and moves to disk if there are many tiny chunks. Small messages retain their wire framing inline. Quota exhaustion closes the stream with a visible failed status; it never silently truncates a completed record. Partial files are removed after cancellation and at the next open. Completed captures and their metadata count against the same quota.
+
+History schema v3 adds nullable request/response references while retaining bounded previews in the original BLOB columns. Legacy `get`, `pageNewest(withBodies=true)` and `loadAll` readers materialize from disk on the history worker. The History loader uses the explicit preview API, and send-to actions load complete messages asynchronously. Materializing APIs intentionally allocate full byte arrays; use BodyStore.open/export for very large messages. The History body toolbar can load a larger display (capped at 8 MiB) or explicitly save the complete raw message with secrets without loading it into memory. The export button names this opt-in so credentials are never included by an ambiguous save action. RawHttp.parseRequest/parseResponse are unchanged.
+
+Traffic → Live responses displays the latest 64 KiB of UTF-8 SSE events at 5 Hz, preserving split UTF-8 characters. The stream list is bounded to 64 previews. Cancel stream closes the connection and removes its unfinished capture. Clear history cancels active streams and deletes owned body files after the existing backup operation; temporary-project cleanup already recursively discovers and deletes this directory. Body files contain the same sensitive raw traffic as history.db and are stored in the project with owner-only directory access.
+
+Validation: `./gradlew test uiTest streamingTest --offline`. The separate streamingTest transfers a real synthetic 1 GiB download through Engine/ProxyServer with `-Xmx128m` and paranoid Netty leak detection; it is excluded from ordinary test. Tests also cover quota failure, clear/cancel races, exact chunk/trailer reload, migration and live SSE display/cancellation.
+
+### 9.3 WebSocket Replay
+
+Open a captured upgrade in History → WebSocket Replay, or choose New replay workspace in the WebSocket tab. Opening, importing and loading templates never connect or send frames. Edit the explicit host/port/TLS destination and the origin-form GET handshake, including Origin, cookies, Authorization and custom headers, then click Connect / reconnect. Netty owns the key/version/Upgrade headers and validates the upgrade response. Compression extensions remain disabled. Replay shares URI/header policy, upstream TLS and HTTP/SOCKS proxy configuration with the live tunnel; its connection is independent of the browser. The live interception and relay path is unchanged.
+
+Messages offers UTF-8 and editable hexadecimal payloads, text/binary/ping/pong/close frames, an ordered sequence and a delay before each frame. Binary bytes are retained exactly. A close payload may be empty or start with a two-byte network-order code followed by a UTF-8 reason. The receive log includes both directions and all control frames; incoming pings are acknowledged automatically. Select a received frame to view it with BodyPane or copy its bytes to the composer. Fragment continuations are visible but cannot be composed separately.
+
+Every connection and manual frame checks the central scope guard as Requester traffic, including frames sent after a scope change. There are no retry/reconnect loops. Connections are limited to one attempt per 250 ms and manual sends to 20 frames/second. Sequences enforce at least 50 ms between frames, honor delays up to 60 seconds, and can be cancelled. Disconnect, tab close and Engine shutdown release connections and pending sequences. Writes and handshakes have 15-second deadlines. A frame is limited to 512 KiB (also keeping its base64 encoding within the shared JSON string limit); sequences are limited to 1000 frames / 4 MiB. The receive queue and displayed log each retain at most 1000 frames / 8 MiB and refresh in batches at 5 Hz. Large received payloads have a bounded display preview; copying retains their complete captured bytes.
+
+Named templates and sequences live in owner-only `ws-sessions.json`, schema version 1, using the existing bounded Json codec. There are at most 100 named sessions, and the document is limited to 8 MiB. Ordinary saves mask recognized credentials in the handshake and text payloads. The explicit Save credentials and text secrets checkbox keeps them when the user requests it; binary payloads are preserved. Loading a template disconnects the old connection and requires an explicit Connect. Project-file I/O runs on virtual workers; target frames cannot change a template, destination or settings.
+
+Validation: `./gradlew test uiTest --offline`. Local echo-server tests cover editable Origin/cookies, text and binary round trips, ping/pong, exact close codes, reconnect, scope changes, cancellation, invalid controls/UTF-8 and saved-session reload/redaction. The replay workspace is registered in both-theme and 960×600 UI smoke checks. No external browser or remote target is required for these checks.
+
+### 9.4 How They Work Together
+
+This note describes how per-host TLS profiles, streamed response bodies and WebSocket replay work together. Streaming HTTP responses, normal Upstream sends, browser WebSocket tunnels and replay connections all use the same TlsContexts policy and client identity. Streaming and replay propagate the profile name and a sanitized failure reason. Viewing a cached certificate never connects to the target.
+
+The response streaming transport uses a dedicated HTTP/1.1 connection. A TLS profile that requires HTTP/2 selects the existing aggregate sender, as do response rewrite/extension/session/intercept consumers; that path retains the 64 MiB limit. Default traffic still streams, including TLS traffic with a compatible per-host client certificate. The dedicated raw HTTP/1.1 and HTTP/2 expert senders retain their own TLS implementations.
+
+CombinedTlsTransportTest runs a local mutual-TLS origin and proves that the same PKCS#12 identity works for streamed HTTP and binary WebSocket replay. It then turns validation on and proves both transports reject the self-signed origin with a profile-specific error. Feature-specific tests cover the rest of the behavior; all three new workspaces/settings are registered in the combined 960×600 and both-theme smoke tests.
+
+Run `./gradlew test uiTest streamingTest --offline` with JDK 25. No external target, browser, new dependency or display is needed. Sections 9.1 to 9.3 give the storage formats, controls and bounds.

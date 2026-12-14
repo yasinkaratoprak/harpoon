@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** QA taraması, Alan 5: ActiveScanner'ın dizin-gezinme imzası, hata-sayfası yanlış-pozitifi ve tekrar eden parametre düzeltmeleri. */
-class ActiveScannerFixesTest {
+class ActiveScannerTraversalAndParameterTest {
 
     private HttpServer server;
     private MultiThreadIoEventLoopGroup group;

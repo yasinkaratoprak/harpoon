@@ -44,8 +44,8 @@ import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Kök CA'yı diskte saklar ve HTTPS dinleme için her host adına anında yaprak sertifika üretir.
@@ -85,9 +85,44 @@ public final class CertAuthority {
      * Kullanımdaki kök: sertifikası, anahtarı, yaprakların anahtar çifti ve o köke ait yaprak bağlamları hep
      * birlikte değişir. Bir bağlantı tek bir {@code Root} okur; yeniden üretim yeni bir {@code Root} koyar.
      */
-    private record Root(X509Certificate cert, PrivateKey key, KeyPair leafKeys, Map<String, SslContext> contexts) {
+    private record Root(X509Certificate cert, PrivateKey key, KeyPair leafKeys, LeafCache contexts) {
         static Root of(X509Certificate cert, PrivateKey key) throws Exception {
-            return new Root(cert, key, newKeyPair(), new ConcurrentHashMap<>());
+            return new Root(cert, key, newKeyPair(), new LeafCache(MAX_CACHED_CONTEXTS));
+        }
+    }
+
+    /**
+     * Per-host server contexts, least recently used first out. A full cache drops one host, not all of them, so a
+     * long session with many hosts does not regenerate every leaf at once. Contexts are built outside the lock.
+     */
+    static final class LeafCache {
+        private final Map<String, SslContext> map;
+
+        LeafCache(int max) {
+            this.map = new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, SslContext> eldest) {
+                    return this.size() > max; // the map's own size, not LeafCache.size()
+                }
+            };
+        }
+
+        synchronized SslContext get(String host) {
+            return map.get(host);
+        }
+
+        /** Keeps the first context stored for {@code host}, so concurrent builders share one. */
+        synchronized SslContext putIfAbsent(String host, SslContext context) {
+            SslContext old = map.get(host);
+            if (old != null) {
+                return old;
+            }
+            map.put(host, context);
+            return context;
+        }
+
+        synchronized int size() {
+            return map.size();
         }
     }
 
@@ -374,24 +409,25 @@ public final class CertAuthority {
     /** Verilen host için TLS sunucu bağlamı (önbellekli, üst sınırlı); o anda kullanımdaki kökten. */
     public SslContext serverContext(String host) {
         Root r = root;   // tek okuma: yaprak, anahtarı ve önbellek aynı köke ait olsun
-        Map<String, SslContext> contexts = r.contexts();
-        if (contexts.size() >= MAX_CACHED_CONTEXTS && !contexts.containsKey(host)) {
-            contexts.clear();
+        LeafCache contexts = r.contexts();
+        SslContext cached = contexts.get(host);
+        if (cached != null) {
+            return cached;
         }
-        return contexts.computeIfAbsent(host, h -> {
-            try {
-                X509Certificate leaf = createLeaf(r, h);
-                return SslContextBuilder.forServer(r.leafKeys().getPrivate(), leaf, r.cert())
-                        .applicationProtocolConfig(new ApplicationProtocolConfig(
-                                ApplicationProtocolConfig.Protocol.ALPN,
-                                ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE,
-                                ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT,
-                                ApplicationProtocolNames.HTTP_2, ApplicationProtocolNames.HTTP_1_1))
-                        .build();
-            } catch (Exception e) {
-                throw new IllegalStateException("Certificate generation failed: " + h, e);
-            }
-        });
+        SslContext built;
+        try {
+            X509Certificate leaf = createLeaf(r, host);
+            built = SslContextBuilder.forServer(r.leafKeys().getPrivate(), leaf, r.cert())
+                    .applicationProtocolConfig(new ApplicationProtocolConfig(
+                            ApplicationProtocolConfig.Protocol.ALPN,
+                            ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE,
+                            ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT,
+                            ApplicationProtocolNames.HTTP_2, ApplicationProtocolNames.HTTP_1_1))
+                    .build();
+        } catch (Exception e) {
+            throw new IllegalStateException("Certificate generation failed: " + host, e);
+        }
+        return contexts.putIfAbsent(host, built);
     }
 
     private static X509Certificate createLeaf(Root r, String host) throws Exception {
@@ -429,10 +465,25 @@ public final class CertAuthority {
         }
     }
 
+    /**
+     * The root's common name: "Harpoon CA", the day it was made and a short random tag, so several Harpoon roots
+     * (old and new, or from two machines) can be told apart in a trust store. Older roots keep "Harpoon CA".
+     */
+    static String rootCommonName(java.time.Instant created) {
+        byte[] tag = new byte[2];
+        RANDOM.nextBytes(tag);
+        return "Harpoon CA " + java.time.LocalDate.ofInstant(created, java.time.ZoneOffset.UTC)
+                + " " + java.util.HexFormat.of().formatHex(tag);
+    }
+
     private static X509Certificate createRoot(KeyPair kp) throws Exception {
         Date from = new Date(System.currentTimeMillis() - DAY_MS);
         Date to = new Date(System.currentTimeMillis() + ROOT_VALIDITY_DAYS * DAY_MS);
-        X500Principal name = new X500Principal("CN=Harpoon CA, O=Harpoon");
+        // Same RDN order as the old "CN=Harpoon CA, O=Harpoon" (O first in the encoding).
+        X500Principal name = new X500Principal(new X500NameBuilder(BCStyle.INSTANCE)
+                .addRDN(BCStyle.O, "Harpoon")
+                .addRDN(BCStyle.CN, rootCommonName(from.toInstant().plusMillis(DAY_MS)))
+                .build().getEncoded());
         X509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(name, serial(), from, to, name, kp.getPublic());
         JcaX509ExtensionUtils utils = new JcaX509ExtensionUtils();
         // pathLen 0: this CA signs leaf certificates only; a leaked key cannot mint further CAs under it.

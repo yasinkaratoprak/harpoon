@@ -255,6 +255,15 @@ tasks.register<Test>("streamingTest") {
 }
 
 // Prints the project version; the release workflow checks it against the pushed tag.
+// The version shown in exports and project archives comes from here, not from string literals in the code.
+tasks.processResources {
+    val appVersion = project.version.toString()
+    inputs.property("appVersion", appVersion)
+    filesMatching("com/harpoon/version.properties") {
+        expand("version" to appVersion)
+    }
+}
+
 tasks.register("printVersion") {
     group = "help"
     description = "Prints the project version"

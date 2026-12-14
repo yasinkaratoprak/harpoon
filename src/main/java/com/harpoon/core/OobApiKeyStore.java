@@ -15,6 +15,8 @@ import java.nio.file.attribute.PosixFilePermissions;
  */
 public final class OobApiKeyStore {
 
+    private static final System.Logger LOG = System.getLogger(OobApiKeyStore.class.getName());
+
     private static final String FILE_NAME = "oob-api-key.pass";
 
     private OobApiKeyStore() {
@@ -51,8 +53,9 @@ public final class OobApiKeyStore {
                 return;
             }
             CertAuthority.writePrivate(f, apiKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (IOException ignored) {
-            // Anahtar kalıcılığı kritik değil; disk hatası uygulamayı durdurmamalı.
+        } catch (IOException ex) {
+            // Keeping the key on disk is not critical; a disk error must not stop the app.
+            LOG.log(System.Logger.Level.WARNING, "Could not save the OOB API key", ex);
         }
     }
 

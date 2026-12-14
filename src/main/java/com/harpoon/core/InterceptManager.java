@@ -57,6 +57,8 @@ import java.util.function.Predicate;
  */
 public final class InterceptManager {
 
+    private static final System.Logger LOG = System.getLogger(InterceptManager.class.getName());
+
     public static final String FILE_NAME = "breakpoints.json";
 
     public enum Direction { REQUEST, RESPONSE }
@@ -435,8 +437,9 @@ public final class InterceptManager {
                 unlink.run();
             }
             resolvedListener.accept(h);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException ex) {
             // a failing listener must not keep the proxy waiting
+            LOG.log(System.Logger.Level.WARNING, "Intercept listener failed", ex);
         }
         return () -> h.decision.complete(value);
     }
@@ -561,8 +564,9 @@ public final class InterceptManager {
                 boolean m = false;
                 try {
                     m = !shutDown && !f.isDone() && matches(rules, e);
-                } catch (RuntimeException | StackOverflowError ignored) {
-                    // bozuk bir kural trafiği durdurmamalı
+                } catch (RuntimeException | StackOverflowError ex) {
+                    // a broken rule must not stop traffic
+                    LOG.log(System.Logger.Level.DEBUG, "Intercept rule evaluation failed", ex);
                 }
                 boolean match = m;
                 deliver(() -> f.complete(match));
@@ -582,8 +586,9 @@ public final class InterceptManager {
                 if (c.predicate().test(e)) {
                     return true;
                 }
-            } catch (RuntimeException ignored) {
-                // bozuk bir kural trafiği durdurmamalı
+            } catch (RuntimeException ex) {
+                // a broken rule must not stop traffic
+                LOG.log(System.Logger.Level.DEBUG, "Intercept rule failed: " + c.rule(), ex);
             }
         }
         return false;

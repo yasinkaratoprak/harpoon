@@ -31,7 +31,7 @@ dependencies {
     implementation("io.netty:netty-handler-proxy:4.2.19.Final")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.86")
     implementation("org.xerial:sqlite-jdbc:3.53.4.0")
-    implementation("org.slf4j:slf4j-jdk14:2.0.17")
+    implementation("org.slf4j:slf4j-jdk14:2.0.20")
 
     testImplementation(platform("org.junit:junit-bom:5.13.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")

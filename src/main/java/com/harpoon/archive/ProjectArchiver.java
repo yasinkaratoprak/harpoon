@@ -60,7 +60,7 @@ public final class ProjectArchiver {
                 files.add(new FileInfo(name, size, hash(dest), schema));
             }
             Map<String, Object> manifest = new LinkedHashMap<>();
-            manifest.put("format", "harpoonproj"); manifest.put("formatVersion", 1); manifest.put("harpoonVersion", "0.1.0");
+            manifest.put("format", "harpoonproj"); manifest.put("formatVersion", 1); manifest.put("harpoonVersion", com.harpoon.HarpoonVersion.get());
             manifest.put("createdAt", Instant.now().toString()); manifest.put("files", files);
             byte[] metadata = Json.writePretty(manifest).getBytes(java.nio.charset.StandardCharsets.UTF_8); Json.parse(metadata);
             try (var out = new ZipOutputStream(Files.newOutputStream(zip))) {

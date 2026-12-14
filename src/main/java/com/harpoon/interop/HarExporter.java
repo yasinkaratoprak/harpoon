@@ -48,7 +48,7 @@ public final class HarExporter {
 
     private static Map<String, Object> creator() {
         Map<String, Object> creator = new LinkedHashMap<>();
-        creator.put("name", "Harpoon"); creator.put("version", "0.1.0");
+        creator.put("name", "Harpoon"); creator.put("version", com.harpoon.HarpoonVersion.get());
         return creator;
     }
 

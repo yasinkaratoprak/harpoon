@@ -203,7 +203,7 @@ public final class ProxyServer implements AutoCloseable {
 
     public synchronized void stopSocks() {
         if (socksChannel != null) {
-            socksChannel.close().syncUninterruptibly();
+            closeAndRelease(socksChannel);
             socksChannel = null;
         }
     }
@@ -214,8 +214,42 @@ public final class ProxyServer implements AutoCloseable {
      */
     public synchronized void stopListening() {
         if (serverChannel != null) {
-            serverChannel.close().syncUninterruptibly();
+            closeAndRelease(serverChannel);
             serverChannel = null;
+        }
+    }
+
+    /** How long {@link #closeAndRelease} waits for the operating system to free a closed listener's port. */
+    private static final long PORT_RELEASE_TIMEOUT_MS = 2_000;
+
+    /**
+     * Closes a listening channel and waits until its port can be bound again. With NIO the socket is only really
+     * closed once its selection key is deregistered on the event loop's next select, shortly after the close
+     * future completes; binding the same port in that gap fails with "Address already in use".
+     */
+    private static void closeAndRelease(Channel listener) {
+        java.net.SocketAddress local = listener.localAddress();
+        listener.close().syncUninterruptibly();
+        if (!(local instanceof java.net.InetSocketAddress address)) {
+            return;
+        }
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(PORT_RELEASE_TIMEOUT_MS);
+        while (true) {
+            try (java.net.ServerSocket probe = new java.net.ServerSocket()) {
+                probe.setReuseAddress(true);
+                probe.bind(address, 1);
+                return;
+            } catch (java.io.IOException stillHeld) {
+                if (System.nanoTime() >= deadline) {
+                    return;     // leave it to the next bind to report the conflict
+                }
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
         }
     }
 

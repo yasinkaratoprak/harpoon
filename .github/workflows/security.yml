@@ -74,7 +74,7 @@ jobs:
           total=$(grep -c . findings.txt || true)
           counts=$(cut -d' ' -f1,3 findings.txt | sort | uniq -c | sort -rn | awk '{printf "%s %s %s%%0A", $1, $2, $3}')
           echo "::notice title=CodeQL findings: ${total} by rule::${counts}"
-          grep '^SEC ' findings.txt | sed -e 's/%/%25/g' -e 's/\r//g' | awk -v max=3800 '
+          { grep '^SEC ' findings.txt || true; } | sed -e 's/%/%25/g' -e 's/\r//g' | awk -v max=3800 '
             { line = $0 "%0A"; if (length(buf) + length(line) > max) { print buf; buf = "" } buf = buf line }
             END { if (buf != "") print buf }' | while IFS= read -r chunk; do
               echo "::notice title=CodeQL security findings::${chunk}"

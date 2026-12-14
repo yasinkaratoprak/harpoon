@@ -51,7 +51,7 @@ import java.util.function.Supplier;
  * <p><b>İstek bütçesi (belgelenmiş).</b> Taban çizgisi bir kez gönderilir ve tüm kontrollerce paylaşılır.
  * Her farksal kontrol en fazla {@value DifferentialProbe#DEFAULT_ROUNDS} karışık sıralı kontrol/mutasyon turu
  * çalıştırır, ama ilk turda sinyal yoksa orada durur: sinyalsiz (olağan) durumda kontrol başına 2 istek, sinyal
- * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–6, hata 1, zamanlama 2–6, dizin gezinme 2–6
+ * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–6, hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 2–6
  * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 2–6 (yalnız URL benzeri parametreler), OOB 1 istek;
  * kayıt başına ayrıca CORS 2–6 ve Host 2–6 istek. Toplam, {@link ScanSafety} tarafından kayıt başına
  * {@value #MAX_REQUESTS_PER_ENTRY} istekte sabitlenir; tavana ulaşılırsa o kayıt için tarama durur.
@@ -70,10 +70,24 @@ public final class ActiveScanner {
     static final int MAX_REQUESTS_PER_ENTRY = 400;
 
     /**
-     * Zaman tabanlı kontrolün kullandığı, veri değiştirmeyen, yalnızca sorguyu geciktiren standart salt-okunur
-     * test ifadesi (motorun baştan beri kullandığıyla aynı; burada yalnızca farksal çerçeveye taşındı).
+     * A time-based payload for one database engine and one injection context. Each one delays the query once
+     * (an uncorrelated subquery or a stacked statement), not once per row, and adds an {@code AND}, never an
+     * {@code OR}, so it neither widens the result set nor multiplies the delay on a large table.
      */
-    private static final String DELAY_TRIGGER = " OR SLEEP(5)-- -";
+    record TimePayload(String dbms, boolean quoted, String suffix) {
+    }
+
+    /** Payloads tried by the timing check, in order; the first confirmed one ends the check for the parameter. */
+    static final List<TimePayload> TIME_PAYLOADS = List.of(
+            new TimePayload("MySQL", false, " AND (SELECT 1 FROM (SELECT SLEEP(5))x)-- -"),
+            new TimePayload("PostgreSQL", false, " AND 1=(SELECT 1 FROM PG_SLEEP(5))-- -"),
+            new TimePayload("Microsoft SQL Server", false, ";WAITFOR DELAY '0:0:5'-- -"),
+            new TimePayload("MySQL", true, "' AND (SELECT 1 FROM (SELECT SLEEP(5))x)-- -"),
+            new TimePayload("PostgreSQL", true, "' AND 1=(SELECT 1 FROM PG_SLEEP(5))-- -"),
+            new TimePayload("Microsoft SQL Server", true, "';WAITFOR DELAY '0:0:5'-- -"));
+
+    /** Characters appended by the error check, in order; the second is sent only if the first shows nothing. */
+    static final List<String> ERROR_TRIGGERS = List.of("'", "\"");
 
     /**
      * Veritabanı hata tabanlı enjeksiyon göstergesi olan, her güvenlik eğitiminde geçen kamuya açık hata izleri.
@@ -81,7 +95,9 @@ public final class ActiveScanner {
     private static final List<String> ERROR_SIGNATURES = List.of(
             "sql syntax", "sqlstate", "sqlite3::", "ora-01756", "unclosed quotation mark", "npgsql",
             "pg_query(): query failed", "odbc sql server driver", "warning: mysql", "sqlexception",
-            "syntax error at or near");
+            "syntax error at or near", "unterminated quoted string", "quoted string not properly terminated",
+            "incorrect syntax near", "microsoft ole db provider for sql server", "sqlite_error", "pdoexception",
+            "ora-00933", "ora-00921", "db2 sql error", "you have an error in your sql syntax");
 
     /** Parametrenin dosya/yol gibi dizin gezinmeye açık bir role işaret eden ad/değer ipuçları. */
     private static final String[] TRAVERSAL_HINTS = {
@@ -299,42 +315,58 @@ public final class ActiveScanner {
         }
     }
 
-    // ---- (b) Hata imzası: tek tırnak eklenince veritabanı hata izi beliriyor mu (farksal değil; tabanla kıyas) ----
+    // ---- (b) Error signature: does a database error trace appear after a quote (compared with the baseline) ----
 
     private void errorCheck(Ctx c, List<Issue> issues, String paramName, String original, Probe probe) {
-        byte[] req = probe.with(original + "'");
-        if (req == null) {
-            return;
-        }
-        try {
-            ScanSafety.Timed o = sendOnce(c.safety(), c.entry(), req);
-            String lower = safeResponseText(o.response()).toLowerCase(Locale.ROOT);
-            for (String signature : ERROR_SIGNATURES) {
-                if (lower.contains(signature) && !c.baseLower().contains(signature)) {
-                    issues.add(newIssue(Severity.HIGH, "Error-based injection indicator: " + paramName,
-                            "A database error trace appeared after adding a single quote to the parameter: "
-                                    + c.entry().path(), c, mutationEvidence(c, req, o)));
-                    return;
-                }
+        for (String trigger : ERROR_TRIGGERS) {
+            byte[] req = probe.with(original + trigger);
+            if (req == null) {
+                return;
             }
-        } catch (CancellationException stop) {
-            throw stop;
-        } catch (RuntimeException e) {
-            // atla
+            try {
+                ScanSafety.Timed o = sendOnce(c.safety(), c.entry(), req);
+                String lower = safeResponseText(o.response()).toLowerCase(Locale.ROOT);
+                for (String signature : ERROR_SIGNATURES) {
+                    if (lower.contains(signature) && !c.baseLower().contains(signature)) {
+                        String what = trigger.equals("'") ? "a single quote" : "a double quote";
+                        issues.add(newIssue(Severity.HIGH, "Error-based injection indicator: " + paramName,
+                                "A database error trace ('" + signature + "') appeared after adding " + what
+                                        + " to the parameter: " + c.entry().path(), c, mutationEvidence(c, req, o)));
+                        return;
+                    }
+                }
+            } catch (CancellationException stop) {
+                throw stop;
+            } catch (RuntimeException e) {
+                // this trigger could not be sent; try the next one
+            }
         }
     }
 
-    // ---- (c) Zamanlama: farksal + sağlam istatistik (WAF gecikmesi / kararsız ölçüm elenir) ----
+    // ---- (c) Timing: differential + robust statistics (WAF delays and unstable measurements are discarded) ----
+
+    /**
+     * Payloads for this value: a numeric value is tried unquoted first and then quoted; any other value only
+     * quoted, because an unquoted payload after text cannot be valid SQL.
+     */
+    static List<TimePayload> timePayloadsFor(String original) {
+        boolean numeric = original != null && !original.isEmpty() && original.chars().allMatch(Character::isDigit);
+        return TIME_PAYLOADS.stream().filter(p -> p.quoted() || numeric).toList();
+    }
 
     private void timingCheck(Ctx c, List<Issue> issues, String paramName, String original, Probe probe) {
-        ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
-                () -> probe.with(original), () -> probe.with(original + DELAY_TRIGGER),
-                DifferentialProbe.timing(DELAY_THRESHOLD_MS));
-        if (r.confirmed()) {
-            String reason = r.reasons().isEmpty() ? "" : " (" + r.reasons().get(0) + ")";
-            issues.add(newIssue(Severity.HIGH, "Time-based injection indicator: " + paramName,
-                    "Response time rose consistently over baseline and control after adding a delay trigger"
-                            + reason + ": " + c.entry().path(), c, r.evidence()));
+        for (TimePayload payload : timePayloadsFor(original)) {
+            ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
+                    () -> probe.with(original), () -> probe.with(original + payload.suffix()),
+                    DifferentialProbe.timing(DELAY_THRESHOLD_MS));
+            if (r.confirmed()) {
+                String reason = r.reasons().isEmpty() ? "" : " (" + r.reasons().get(0) + ")";
+                issues.add(newIssue(Severity.HIGH, "Time-based injection indicator: " + paramName,
+                        "Response time rose consistently over baseline and control after adding a "
+                                + payload.dbms() + " delay (" + (payload.quoted() ? "string" : "numeric")
+                                + " context)" + reason + ": " + c.entry().path(), c, r.evidence()));
+                return;
+            }
         }
     }
 

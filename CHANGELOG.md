@@ -12,6 +12,9 @@ All notable changes to Harpoon are listed here. The format follows
 - Rule, note and scope files are written with LF line endings on every OS.
 - The browser crawler retries the DevTools connection while a slow browser is still starting, instead of failing after one 5 second handshake.
 
+### Changed
+- CI: the Windows job now fails the build like Linux and macOS.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

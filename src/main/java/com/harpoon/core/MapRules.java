@@ -266,7 +266,7 @@ public final class MapRules {
                     Boolean.toString(r.preserveHost()), esc(r.headers()), esc(r.body()))));
         }
         try {
-            Files.write(file, lines, StandardCharsets.UTF_8);
+            TextLines.write(file, lines);
         } catch (IOException ex) {
             // persistence must not break the proxy
             LOG.log(System.Logger.Level.WARNING, "Could not save map rules to " + file, ex);

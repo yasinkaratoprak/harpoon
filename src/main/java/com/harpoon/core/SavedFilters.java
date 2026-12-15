@@ -178,7 +178,7 @@ public final class SavedFilters {
             List<String> lines = sorted().stream()
                     .map(f -> escape(f.name()) + "\t" + escape(f.text()))
                     .toList();
-            Files.write(file, lines, StandardCharsets.UTF_8);
+            TextLines.write(file, lines);
         } catch (IOException e) {
             // kalıcılık kritik değil
         }

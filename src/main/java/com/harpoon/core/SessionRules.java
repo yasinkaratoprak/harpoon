@@ -321,7 +321,7 @@ public final class SessionRules {
                         + "\t" + escape(r.extractedVariableName()) + "\t" + r.injectTarget().name()
                         + "\t" + escape(r.injectName()));
             }
-            Files.write(file, lines, StandardCharsets.UTF_8);
+            TextLines.write(file, lines);
             Path secretsFile = file.resolveSibling(SECRETS_FILE);
             if (secrets.isEmpty()) {
                 Files.deleteIfExists(secretsFile);

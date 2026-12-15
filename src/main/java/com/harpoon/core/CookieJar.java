@@ -583,6 +583,9 @@ public final class CookieJar {
             try (ResultSet rs = s.executeQuery("PRAGMA user_version")) {
                 if ((rs.next() ? rs.getInt(1) : 0) < SCHEMA_VERSION) s.execute("PRAGMA user_version=" + SCHEMA_VERSION);
             }
+        } catch (SQLException | RuntimeException e) {
+            SqlConnections.closeAfterFailure(db, e);
+            throw e;
         }
         return db;
     }

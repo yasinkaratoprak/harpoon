@@ -1,5 +1,6 @@
 package com.harpoon.core.action;
 
+import com.harpoon.core.SqlConnections;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -218,6 +219,9 @@ public final class ActionLog {
                         s.execute("PRAGMA user_version=" + SCHEMA_VERSION);
                     }
                 }
+            } catch (SQLException | RuntimeException e) {
+                SqlConnections.closeAfterFailure(c, e);
+                throw e;
             }
             db = c;
         } catch (SQLException | IOException e) {

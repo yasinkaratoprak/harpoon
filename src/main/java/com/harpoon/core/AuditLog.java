@@ -400,6 +400,9 @@ public final class AuditLog {
                         s.execute("PRAGMA user_version=" + SCHEMA_VERSION);
                     }
                 }
+            } catch (SQLException | RuntimeException e) {
+                SqlConnections.closeAfterFailure(c, e);
+                throw e;
             }
             db = c;
         } catch (SQLException | IOException e) {

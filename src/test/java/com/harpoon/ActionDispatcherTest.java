@@ -103,6 +103,8 @@ class ActionDispatcherTest {
                 threw = true;
             }
             assertTrue(threw, "actions.db must refuse DELETE");
+        } finally {
+            log.close(); // release actions.db so the temp folder can be removed (Windows keeps open files locked)
         }
     }
 

@@ -23,7 +23,7 @@ Harpoon intercepts, decrypts, logs, modifies, replays, and fuzzes HTTP/1.1, HTTP
 ## Requirements
 
 - **JDK 25** (for example Eclipse Temurin 25). Gradle itself is provided by the included wrapper (`./gradlew`); no separate Gradle installation is needed. JavaFX is downloaded as a Gradle dependency.
-- macOS, Linux or Windows. CI builds and tests on Linux (`ubuntu-latest`, JDK 25).
+- macOS, Linux or Windows. CI builds and tests on Linux, macOS and Windows (JDK 25).
 - Optional: a Chromium-family browser for the Browser (CDP) tools, and Firefox's `certutil` for automatic CA import into a disposable Firefox profile.
 
 ```bash

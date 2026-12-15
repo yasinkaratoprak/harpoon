@@ -150,7 +150,7 @@ public final class Annotations {
                     .sorted(Comparator.comparingLong(Note::entryId))
                     .map(n -> n.entryId() + "\t" + escape(n.color()) + "\t" + escape(n.text()))
                     .toList();
-            Files.write(file, lines, StandardCharsets.UTF_8);
+            TextLines.write(file, lines);
         } catch (IOException e) {
             // kalıcılık kritik değil
         }

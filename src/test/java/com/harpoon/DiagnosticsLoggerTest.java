@@ -34,6 +34,26 @@ class DiagnosticsLoggerTest {
         DiagnosticsLogger.close();
     }
 
+    @Test
+    void theLogClosesWhenItsLastHolderReleasesIt() throws IOException {
+        Path a = tmp.resolve("a"), b = tmp.resolve("b");
+        long first = DiagnosticsLogger.init(a);
+        long second = DiagnosticsLogger.init(a);
+        assertEquals(first, second, "a second engine on the same folder shares the open log");
+        DiagnosticsLogger.release(first);
+        assertTrue(Files.exists(a.resolve("harpoon.log.0.lck")), "one holder is left, so the log stays open");
+        DiagnosticsLogger.release(second);
+        assertFalse(Files.exists(a.resolve("harpoon.log.0.lck")), "the last release closes the file handler");
+
+        long old = DiagnosticsLogger.init(a);
+        long moved = DiagnosticsLogger.init(b);
+        DiagnosticsLogger.release(old); // a stale token from the earlier folder changes nothing
+        assertTrue(Files.exists(b.resolve("harpoon.log.0.lck")), "the log in the new folder is still open");
+        DiagnosticsLogger.release(moved);
+        assertFalse(Files.exists(b.resolve("harpoon.log.0.lck")));
+        assertFalse(Files.exists(a.resolve("harpoon.log.0.lck")));
+    }
+
     // ---- 1. Redaction tests ----
 
     @Test

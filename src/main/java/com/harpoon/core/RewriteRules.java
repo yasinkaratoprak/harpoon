@@ -73,7 +73,7 @@ public final class RewriteRules {
                 lines.add(r.isEnabled() + "\t" + r.target().name() + "\t"
                         + escape(r.matchRegex()) + "\t" + escape(r.replacement()));
             }
-            Files.write(file, lines, StandardCharsets.UTF_8);
+            TextLines.write(file, lines);
         } catch (IOException e) {
             // kalıcılık kritik değil
         }

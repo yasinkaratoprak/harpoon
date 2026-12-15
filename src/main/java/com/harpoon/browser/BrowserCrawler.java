@@ -108,12 +108,28 @@ public final class BrowserCrawler implements AutoCloseable {
             }
             if (lines.size() < 2 || !lines.get(0).matches("[0-9]{1,5}") || !lines.get(1).startsWith("/devtools/browser/"))
                 throw new IOException("Chromium did not expose a loopback CDP endpoint within 15 seconds.");
-            transport = CrawlTransport.of(CdpClient.connect("ws://127.0.0.1:" + lines.get(0) + lines.get(1), Duration.ofSeconds(10)));
+            transport = CrawlTransport.of(connectWhenReady("ws://127.0.0.1:" + lines.get(0) + lines.get(1)));
             String target = command(null, "Target.createTarget", Map.of("url", "about:blank")).path("targetId").asText();
             primaryTarget = target;
             session = command(null, "Target.attachToTarget", Map.of("targetId", target, "flatten", true)).path("sessionId").asText();
             runAttached();
         } finally { close(); runner = null; }
+    }
+    /**
+     * Chromium writes DevToolsActivePort as soon as the port listens, but a slow machine can take longer than one
+     * handshake timeout to answer the WebSocket upgrade while the browser is still starting. Retry until a fixed
+     * startup deadline instead of failing the whole crawl on the first slow answer.
+     */
+    private CdpClient connectWhenReady(String url) throws Exception {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (true) {
+            check();
+            try { return CdpClient.connect(url, Duration.ofSeconds(10)); }
+            catch (IOException e) {
+                if (System.nanoTime() >= until) throw new IOException("Chromium did not accept a CDP connection within 30 seconds.", e);
+                Thread.sleep(250);
+            }
+        }
     }
     /** Uses an already blank attached target; test transports need no process or network. */
     void run(CrawlTransport fake, String attachedSession) throws Exception {

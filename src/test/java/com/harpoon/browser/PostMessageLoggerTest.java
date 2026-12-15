@@ -38,7 +38,9 @@ class PostMessageLoggerTest {
                 + "globalThis.binding=s=>output.push(JSON.parse(s));" + PostMessageLogger.shim("binding", "https://example.test")
                 + ";window.postMessage({x:'hello'},'*');receiver({origin:'https://other.test',data:'x'.repeat(9000)});"
                 + "let a={};a.self=a;window.postMessage(a,'/');console.log(JSON.stringify(output));";
-        Process p = new ProcessBuilder("node", "-e", harness).redirectErrorStream(true).start();
+        // The script goes in on stdin: on Windows a long quoted -e argument is mangled by the command line parser.
+        Process p = new ProcessBuilder("node", "-").redirectErrorStream(true).start();
+        try (var in = p.getOutputStream()) { in.write(harness.getBytes(StandardCharsets.UTF_8)); }
         String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertEquals(0, p.waitFor(), output);
         JsonNode result = Json.parse(output);

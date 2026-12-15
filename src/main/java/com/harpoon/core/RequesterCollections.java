@@ -384,6 +384,9 @@ public final class RequesterCollections {
                     s.execute("PRAGMA user_version=" + SCHEMA_VERSION);
                 }
             }
+        } catch (SQLException | RuntimeException e) {
+            SqlConnections.closeAfterFailure(db, e);
+            throw e;
         }
         return db;
     }

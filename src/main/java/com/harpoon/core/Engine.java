@@ -111,8 +111,11 @@ public final class Engine implements AutoCloseable {
      * @param tlsSecretsDir the shared data folder whose {@code tls-secrets} holds the TLS profile passwords; the CLI
      *                      keeps everything else in the project folder but reads these where the app wrote them.
      */
+    /** This engine's hold on the shared diagnostics log, given back in {@link #close()}. */
+    private final long logToken;
+
     public Engine(Path globalDir, Path projectDir, Path tlsSecretsDir, Consumer<Entry> onEntry) throws Exception {
-        DiagnosticsLogger.init(globalDir.resolve("logs"));
+        this.logToken = DiagnosticsLogger.init(globalDir.resolve("logs"));
         this.ca = CertAuthority.loadOrCreate(globalDir);
         this.projectDir = projectDir;
         this.history = new HistoryStore(projectDir.resolve("history.db"));
@@ -429,6 +432,11 @@ public final class Engine implements AutoCloseable {
 
     @Override
     public void close() throws Exception {
+        try { closeParts(); }
+        finally { DiagnosticsLogger.release(logToken); }
+    }
+
+    private void closeParts() throws Exception {
         // Tutulan istek/yanıtlar kapanışta olduğu gibi bırakılır; hiçbir bağlantı askıda kalmaz.
         intercept.shutdown();
         saveProjectState();

@@ -20,7 +20,7 @@ javafx {
 }
 
 dependencies {
-    implementation("com.fasterxml.jackson.core:jackson-databind:2.23.0")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.23.1")
     implementation("org.yaml:snakeyaml:2.7")
     // Display-only decoding of Content-Encoding br / zstd, pure Java (Netty's codecs need brotli4j / zstd-jni natives)
     implementation("org.brotli:dec:0.1.2")

@@ -58,6 +58,7 @@ final class StreamingResponse {
                             }));
                         }
                     });
+                    pipe.addLast(new RawRequestTarget());
                     pipe.addLast(new HttpClientCodec(16384, 32768, 64 * 1024));
                     pipe.addLast(new SimpleChannelInboundHandler<HttpObject>() {
                         @Override protected void channelRead0(ChannelHandlerContext ctx, HttpObject object) {

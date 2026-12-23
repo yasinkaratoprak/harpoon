@@ -424,6 +424,7 @@ public final class Upstream implements RequestSender {
     }
 
     private void configureHttp1Client(io.netty.channel.ChannelPipeline p, CompletableFuture<byte[]> result) {
+        p.addLast(new RawRequestTarget());
         p.addLast(new HttpClientCodec(16384, 32768, 8192));
         p.addLast(new ReadTimeoutHandler(readTimeoutSeconds));
         p.addLast(new HttpObjectAggregator(MAX_BODY));

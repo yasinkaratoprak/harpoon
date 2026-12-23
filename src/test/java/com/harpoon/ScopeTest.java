@@ -177,4 +177,12 @@ class ScopeTest {
         assertTrue(s.contains("2001:db8::1"));
         assertTrue(s.contains("2001:db9::7"));
     }
+
+    @Test
+    void aRuleThatCanNeverMatchBecauseOfItsRootDotIsReportedAsInvalid() {
+        for (String bad : new String[] {"example.com.", "*.example.com.", "localhost.", "10.0.0.1."}) {
+            assertFalse(Scope.isValidRule(bad), bad);
+        }
+        assertTrue(Scope.isValidRule("example.com"));
+    }
 }

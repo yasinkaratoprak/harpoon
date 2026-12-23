@@ -182,7 +182,8 @@ public final class Scope {
                 return false;
             }
         }
-        return !r.equals(".") && !r.contains("..");
+        // Hosts are compared without their root dot, so a rule that ends with one would never match.
+        return !r.endsWith(".") && !r.contains("..");
     }
 
     /**

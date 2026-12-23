@@ -73,6 +73,16 @@ class ProjectArchiverTest {
             }
         }
     }
+    @Test void aProjectAboveTheLimitsIsRefusedBeforeAnythingIsCopied() throws Exception {
+        Path project = project("large"), damaged = project.resolve("a-damaged.db"), target = temp.resolve("large.harpoonproj");
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + damaged); var s = c.createStatement()) { s.execute("CREATE TABLE t(v)"); }
+        // Copying this database fails, so the message shows whether the limit was found before the first copy.
+        try (var f = new java.io.RandomAccessFile(damaged.toFile(), "rw")) { f.seek(4096); f.write(new byte[4096]); }
+        try (var sparse = new java.io.RandomAccessFile(project.resolve("z-large.bin").toFile(), "rw")) { sparse.setLength(ProjectArchiver.MAX_FILE + 1); }
+        var refused = assertThrows(java.io.IOException.class, () -> ProjectArchiver.export(project, target, null));
+        assertEquals("Project file exceeds archive size limit", refused.getMessage());
+        try (var left = Files.list(temp)) { assertEquals(List.of("large"), left.map(p -> p.getFileName().toString()).toList()); }
+    }
     @Test void encryptedArchivesAuthenticatePasswordAndCiphertextBeforeRestore() throws Exception {
         Path project = project("private"); Files.writeString(project.resolve("secret.txt"), "credential-data");
         Path archive = temp.resolve("private.harpoonproj"); char[] password = "long test passphrase".toCharArray();

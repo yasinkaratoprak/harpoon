@@ -40,13 +40,10 @@ public final class ProjectArchiver {
             List<Path> discovered = discover(project, secret != null && secret.length > 0);
             Set<Path> databases = new HashSet<>();
             for (Path p : discovered) if (sqlite(p)) databases.add(p);
+            discovered.removeIf(p -> sidecar(p, databases));
+            requireWithinLimits(discovered, databases);
             List<FileInfo> files = new ArrayList<>(); long total = 0;
             for (Path source : discovered) {
-                String filename = source.getFileName().toString();
-                boolean sidecar = false;
-                for (String suffix : List.of("-wal", "-shm", "-journal")) if (filename.endsWith(suffix)
-                        && databases.contains(source.resolveSibling(filename.substring(0, filename.length() - suffix.length())))) sidecar = true;
-                if (sidecar) continue;
                 String name = project.relativize(source).toString().replace(File.separatorChar, '/'); validatePath(name);
                 Path dest = stage.resolve(name); Files.createDirectories(dest.getParent());
                 Integer schema = null;
@@ -72,6 +69,32 @@ public final class ProjectArchiver {
             else Files.copy(zip, output, StandardCopyOption.REPLACE_EXISTING);
             Files.move(output, archive, StandardCopyOption.REPLACE_EXISTING);
         } finally { if (secret != null) Arrays.fill(secret, '\0'); removeTree(stage); Files.deleteIfExists(zip); Files.deleteIfExists(output); }
+    }
+    private static boolean sidecar(Path file, Set<Path> databases) {
+        String filename = file.getFileName().toString();
+        for (String suffix : List.of("-wal", "-shm", "-journal")) if (filename.endsWith(suffix)
+                && databases.contains(file.resolveSibling(filename.substring(0, filename.length() - suffix.length())))) return true;
+        return false;
+    }
+    /** Refuses a project above the limits before gigabytes of it are copied; the copies are checked again. */
+    private static void requireWithinLimits(List<Path> sources, Set<Path> databases) throws IOException {
+        if (sources.size() > MAX_FILES) throw new IOException("Project exceeds archive limits");
+        long total = 0;
+        for (Path source : sources) {
+            long size = databases.contains(source) ? databaseSize(source) : Files.size(source);
+            if (size > MAX_FILE) throw new IOException("Project file exceeds archive size limit");
+            total += size;
+            if (total > MAX_TOTAL) throw new IOException("Project exceeds archive limits");
+        }
+    }
+    /** The size of a snapshot of {@code source}: its pages, those still in the WAL included. */
+    private static long databaseSize(Path source) throws IOException {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + source); Statement s = connection.createStatement()) {
+            s.execute("PRAGMA busy_timeout=10000");
+            long pages;
+            try (ResultSet r = s.executeQuery("PRAGMA page_count")) { pages = r.next() ? r.getLong(1) : 0; }
+            try (ResultSet r = s.executeQuery("PRAGMA page_size")) { return r.next() ? pages * r.getLong(1) : 0; }
+        } catch (SQLException ex) { throw new IOException("Unable to snapshot project SQLite database", ex); }
     }
     /** Top-level folder of browser session snapshots: session secrets, left out of unencrypted exports. */
     public static final String SENSITIVE_DIR = "browser-state";

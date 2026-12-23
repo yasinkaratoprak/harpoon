@@ -256,6 +256,30 @@ class RawH1SenderTest {
         c.close();
     }
 
+    /** An interim response between two writes must not shorten the wait for the final one to the idle timeout. */
+    @Test
+    void anInterimResponseBeforeTheLastWriteKeepsTheResponseTimeout() throws Exception {
+        byte[] head = b("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\n");
+        byte[] wire = concat(head, b("body"));
+        byte[] interim = b("HTTP/1.1 100 Continue\r\n\r\n");
+        byte[] reply = b("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none");
+        // The final response takes longer than the idle timeout, but far less than the response timeout.
+        server.script(new Step(head.length, interim, false), new Step(4, reply, false, 1_500));
+        RawH1Sender.Options o = RawH1Sender.Options.defaults().withWrites(List.of(head.length), 0, 1_000)
+                .withTimeouts(15_000, 300);
+        RawH1Sender.Result r = await(sender.send(local(), wire, o));
+        assertTrue(r.ok(), r.error());
+        assertArrayEquals(concat(interim, reply), r.response());
+        assertEquals(End.IDLE, r.end());
+
+        // A final response before the last write is still over once nothing more arrives.
+        byte[] refused = b("HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n");
+        server.script(new Step(head.length, concat(interim, refused), false));
+        RawH1Sender.Result early = await(sender.send(local(), wire, o));
+        assertArrayEquals(concat(interim, refused), early.response());
+        assertEquals(End.IDLE, early.end(), "not the response timeout");
+    }
+
     // ---- limits ----
 
     @Test

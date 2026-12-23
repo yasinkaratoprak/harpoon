@@ -19,6 +19,7 @@ import io.netty.handler.ssl.SslHandler;
 import io.netty.util.ReferenceCountUtil;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -58,6 +59,8 @@ public final class RawH1Sender {
     static final long MAX_EXCHANGE_MS = 600_000;
     /** Bytes kept that arrive on a kept-open connection while no request is in flight. */
     static final int MAX_BETWEEN = 1024 * 1024;
+    /** More than this before the final response is not looked at as interim responses. */
+    private static final int MAX_INTERIM = 64 * 1024;
 
     public record Target(String host, int port, boolean tls) {
     }
@@ -67,6 +70,7 @@ public final class RawH1Sender {
      * @param chunkSize         &gt; 0: also cut every piece into writes of at most this many bytes
      * @param chunkDelayMillis  pause between two writes
      * @param responseTimeoutMillis how long to wait for the first response byte after the last write
+     *                          (interim 1xx responses that came before it do not count)
      * @param idleTimeoutMillis the response is over when nothing arrives for this long
      * @param keepOpen          keep the connection after the response for {@link Connection#sendAgain}
      */
@@ -499,7 +503,7 @@ public final class RawH1Sender {
                 }
                 x.writesDone = true;
                 x.writtenNanos = x.now();
-                if (x.firstByteNanos < 0) {
+                if (x.firstByteNanos < 0 || interimOnly(x.response.toByteArray())) {
                     x.responseTask = ch.eventLoop().schedule(() -> end(x, End.TIMEOUT, null),
                             x.options.responseTimeoutMillis(), TimeUnit.MILLISECONDS);
                 } else {
@@ -533,10 +537,10 @@ public final class RawH1Sender {
             }
             if (x.firstByteNanos < 0) {
                 x.firstByteNanos = x.now();
-                ScheduledFuture<?> rt = x.responseTask;
-                if (rt != null) {
-                    rt.cancel(false);
-                }
+            }
+            ScheduledFuture<?> rt = x.responseTask;
+            if (rt != null) {
+                rt.cancel(false);
             }
             x.lastByteNanos = x.now();
             int room = x.options.maxResponseBytes() - x.response.size();
@@ -635,6 +639,27 @@ public final class RawH1Sender {
                 ctx.close();
             }
         }
+    }
+
+    /** Whether {@code response} is nothing but complete interim (1xx) heads, so the final response is still to come. */
+    private static boolean interimOnly(byte[] response) {
+        if (response.length == 0 || response.length > MAX_INTERIM) {
+            return false;
+        }
+        String s = new String(response, StandardCharsets.ISO_8859_1);
+        int at = 0;
+        while (at < s.length()) {
+            // 101 switches the protocol: what follows is no HTTP response, so nothing more is certain to come
+            if (!s.startsWith("HTTP/1.", at) || !s.startsWith(" 1", at + 8) || s.startsWith("101", at + 9)) {
+                return false;
+            }
+            int end = s.indexOf("\r\n\r\n", at);
+            if (end < 0) {
+                return false;
+            }
+            at = end + 4;
+        }
+        return true;
     }
 
     static String message(Throwable t) {

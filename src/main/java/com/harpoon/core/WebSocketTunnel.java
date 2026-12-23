@@ -185,7 +185,7 @@ public final class WebSocketTunnel {
             boolean deflate = upstream != null && upstream.webSocketDeflate()
                     && WsDeflate.offered(clientReq.headers().get(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS));
             var deflateOffer = deflate
-                    ? new io.netty.handler.codec.http.websocketx.extensions.compression.PerMessageDeflateClientExtensionHandshaker(MAX_FRAME_PAYLOAD)
+                    ? WsDeflate.clientOffer(MAX_FRAME_PAYLOAD)
                     : null;
             if (deflateOffer != null) {
                 upstreamHeaders.set(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS, WsDeflate.header(deflateOffer.newRequestData()));

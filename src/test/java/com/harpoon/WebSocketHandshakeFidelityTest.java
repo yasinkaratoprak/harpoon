@@ -114,4 +114,11 @@ class WebSocketHandshakeFidelityTest {
     void anOriginThatWasSentReachesTheTargetUnchanged() throws Exception {
         assertTrue(throughProxy("Origin: https://evil.example\r\n", "")[1].contains("\r\norigin: https://evil.example\r\n"));
     }
+
+    @Test
+    void aTargetMayAnswerWithClientNoContextTakeover() throws Exception {
+        String[] r = throughProxy("Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n",
+                "Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover\r\n");
+        assertTrue(r[0].startsWith("http/1.1 101"), "the tunnel is set up: " + r[0]);
+    }
 }

@@ -15,7 +15,6 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
-import java.net.URI;
 
 /** Hedef kapsamını (in-scope host kuralları) yönetir. */
 final class ScopeTab extends Tab {
@@ -122,28 +121,19 @@ final class ScopeTab extends Tab {
         }
     }
 
+    /** The host of a URL, "host:port" or bare host; an IPv6 address may come with or without brackets. */
     private static String extractHost(String input) {
-        if (input.contains("://")) {
-            try {
-                URI uri = URI.create(input);
-                if (uri.getHost() != null) {
-                    return uri.getHost();
-                }
-            } catch (IllegalArgumentException ignored) {
-            }
+        int scheme = input.indexOf("://");
+        String s = scheme >= 0 ? input.substring(scheme + 3) : input;
+        s = s.split("[/?#\\\\]", 2)[0];
+        s = s.substring(s.lastIndexOf('@') + 1);
+        if (s.startsWith("[")) {
+            int close = s.indexOf(']');
+            return close < 0 ? "" : s.substring(1, close).strip();
         }
-        String s = input;
-        int schemeIdx = s.indexOf("://");
-        if (schemeIdx >= 0) {
-            s = s.substring(schemeIdx + 3);
-        }
-        int slashIdx = s.indexOf('/');
-        if (slashIdx >= 0) {
-            s = s.substring(0, slashIdx);
-        }
-        int colonIdx = s.indexOf(':');
-        if (colonIdx >= 0) {
-            s = s.substring(0, colonIdx);
+        int colon = s.indexOf(':');
+        if (colon >= 0 && colon == s.lastIndexOf(':')) {    // more than one colon: an IPv6 address, not a port
+            s = s.substring(0, colon);
         }
         return s.strip();
     }

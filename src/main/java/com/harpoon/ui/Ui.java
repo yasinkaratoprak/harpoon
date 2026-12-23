@@ -4,6 +4,8 @@ import com.harpoon.core.Entry;
 import com.harpoon.core.HttpParts;
 import com.harpoon.core.RawHttp;
 import javafx.animation.PauseTransition;
+import javafx.collections.ObservableList;
+import javafx.collections.transformation.SortedList;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -15,6 +17,8 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.Tab;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextInputDialog;
 import javafx.scene.control.Tooltip;
@@ -37,6 +41,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -554,6 +559,41 @@ final class Ui {
         };
         c.getStyleClass().add(cls);
         return c;
+    }
+
+    /** Orders cell texts by numeric value; texts that are not a number ("-", "error", "") come before every number. */
+    static final Comparator<String> NUMERIC = (a, b) -> {
+        double x = number(a);
+        double y = number(b);
+        return Double.isNaN(x) && Double.isNaN(y) ? String.valueOf(a).compareTo(String.valueOf(b))
+                : Double.isNaN(x) ? -1 : Double.isNaN(y) ? 1 : Double.compare(x, y);
+    };
+
+    private static double number(String s) {
+        if (s == null || s.isEmpty() || !(Character.isDigit(s.charAt(0)) || s.charAt(0) == '-')) {
+            return Double.NaN;
+        }
+        try {
+            return Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return Double.NaN;      // text such as "-" or "3 pages": sorted with the non-numbers
+        }
+    }
+
+    /** Makes a text column that shows numbers sort by value ("90" before "1000"), not by character. */
+    static <T> TableColumn<T, String> numeric(TableColumn<T, String> column) {
+        column.setComparator(NUMERIC);
+        return column;
+    }
+
+    /**
+     * Shows {@code rows} in {@code table} through a {@link SortedList}: a click on a column header sorts the view and
+     * new rows keep the order, while {@code rows} itself keeps its own order for code that addresses it by index.
+     */
+    static <T> void sortable(TableView<T> table, ObservableList<T> rows) {
+        SortedList<T> sorted = new SortedList<>(rows);
+        sorted.comparatorProperty().bind(table.comparatorProperty());
+        table.setItems(sorted);
     }
 
     /** Çok büyük gövdeler arayüzü dondurmasın diye gösterimi keser. */

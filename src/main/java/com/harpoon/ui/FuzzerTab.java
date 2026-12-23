@@ -171,11 +171,11 @@ final class FuzzerTab extends Tab {
         loadAttack.setDisable(true);
         deleteAttack.setDisable(true);
 
-        table.getColumns().add(column("#", 50, r -> Integer.toString(r.id())));
+        table.getColumns().add(Ui.numeric(column("#", 50, r -> Integer.toString(r.id()))));
         table.getColumns().add(column("Payload", 280, r -> String.join("  |  ", r.payloads())));
-        table.getColumns().add(column("Status", 60, r -> r.status() == 0 ? "error" : Integer.toString(r.status())));
-        table.getColumns().add(column("Size", 70, r -> Integer.toString(r.length())));
-        table.getColumns().add(column("ms", 60, r -> Long.toString(r.durationMillis())));
+        table.getColumns().add(Ui.numeric(column("Status", 60, r -> r.status() == 0 ? "error" : Integer.toString(r.status()))));
+        table.getColumns().add(Ui.numeric(column("Size", 70, r -> Integer.toString(r.length()))));
+        table.getColumns().add(Ui.numeric(column("ms", 60, r -> Long.toString(r.durationMillis()))));
         table.getColumns().add(column("Regex match", 90,
                 r -> r.grepMatch() == null ? "" : (r.grepMatch() ? "match" : "no match")));
         table.getColumns().add(column("Regex extract", 160, r -> r.grepExtract() == null ? "" : r.grepExtract()));

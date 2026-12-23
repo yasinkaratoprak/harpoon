@@ -69,7 +69,7 @@ final class IssuesTab extends Tab {
     private final java.util.function.Supplier<java.util.concurrent.CompletableFuture<java.nio.file.Path>> backup;
     private final ObservableList<Finding> all = FXCollections.observableArrayList();
     private final FilteredList<Finding> shown = new FilteredList<>(all);
-    private final TableView<Finding> table = new TableView<>(shown);
+    private final TableView<Finding> table = new TableView<>();
     private final ComboBox<String> statusFilter = new ComboBox<>();
     private final ComboBox<String> severityFilter = new ComboBox<>();
     private final TextField textFilter = new TextField();
@@ -114,12 +114,15 @@ final class IssuesTab extends Tab {
         this.store = store;
 
         table.getColumns().add(column("Status", 120, f -> f.status().name()));
-        table.getColumns().add(column("Severity", 90, f -> f.severity().label()));
-        table.getColumns().add(column("CVSS", 70, f -> f.classification().cvss() == null ? "" : String.valueOf(f.classification().cvss().score())));
+        TableColumn<Finding, String> severity = column("Severity", 90, f -> f.severity().label());
+        severity.setComparator(java.util.Comparator.comparingInt(IssuesTab::severityRank));
+        table.getColumns().add(severity);
+        table.getColumns().add(Ui.numeric(column("CVSS", 70, f -> f.classification().cvss() == null ? "" : String.valueOf(f.classification().cvss().score()))));
         table.getColumns().add(column("Title", 300, Finding::title));
         table.getColumns().add(column("Host", 170, Finding::host));
         table.getColumns().add(column("Path", 260, Finding::path));
-        table.getColumns().add(column("Places", 60, f -> Integer.toString(f.instances().size())));
+        table.getColumns().add(Ui.numeric(column("Places", 60, f -> Integer.toString(f.instances().size()))));
+        Ui.sortable(table, shown);
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
         table.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
@@ -668,6 +671,13 @@ final class IssuesTab extends Tab {
     /** Roles come from the scanner, but a check may put a parameter name in one: keep it to one line. */
     private static String oneLine(String s) {
         return s == null ? "" : s.replaceAll("\\p{Cntrl}", " ").strip();
+    }
+
+    /** Info, Low, Medium, High: the order a click on the Severity header sorts by (descending puts High first). */
+    private static int severityRank(String label) {
+        List<String> order = java.util.stream.Stream.of(Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH)
+                .map(Severity::label).toList();
+        return order.indexOf(label);
     }
 
     private static String rowClass(Severity severity) {

@@ -59,7 +59,7 @@ final class CollectionsTab extends Tab {
     private final Button cancel = new Button("Cancel");
     private final Label status = new Label();
     private final ObservableList<String[]> results = FXCollections.observableArrayList();
-    private final TableView<String[]> resultTable = new TableView<>(results);
+    private final TableView<String[]> resultTable = new TableView<>();
     private CollectionRunner.Handle running;
 
     CollectionsTab(Engine engine, Consumer<Entry> openInRequester) {
@@ -136,6 +136,7 @@ final class CollectionsTab extends Tab {
         runBar.setRowValignment(VPos.CENTER);
 
         resultTable.setPlaceholder(Ui.placeholder("Run a collection to see per-request results and timing."));
+        Ui.sortable(resultTable, results);
         resultTable.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         String[] titles = {"Request", "Result", "Status", "Size", "ms", "Note"};
         int[] widths = {200, 90, 70, 80, 70, 320};
@@ -145,6 +146,9 @@ final class CollectionsTab extends Tab {
             c.setPrefWidth(widths[i]);
             c.setMinWidth(Region.USE_PREF_SIZE);
             c.setCellValueFactory(cd -> new ReadOnlyStringWrapper(cd.getValue()[col]));
+            if (i >= 2 && i <= 4) {     // Status, Size, ms
+                Ui.numeric(c);
+            }
             resultTable.getColumns().add(c);
         }
 

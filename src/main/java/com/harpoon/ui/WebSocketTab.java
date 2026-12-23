@@ -50,7 +50,7 @@ final class WebSocketTab extends Tab {
     /** Ağ thread'lerinden gelen çerçeveler burada birikir; FX thread'ine tek bir runLater ile toplu aktarılır. */
     private final java.util.concurrent.ConcurrentLinkedQueue<WsFrame> pendingFrames = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final java.util.concurrent.atomic.AtomicBoolean drainScheduled = new java.util.concurrent.atomic.AtomicBoolean();
-    private final TableView<WsFrame> table = new TableView<>(frames);
+    private final TableView<WsFrame> table = new TableView<>();
     private final TextArea detail = Ui.mono(false);
     private final TextField connId = new TextField();
     private final ComboBox<String> direction = new ComboBox<>(FXCollections.observableArrayList("C2S", "S2C"));
@@ -73,12 +73,13 @@ final class WebSocketTab extends Tab {
         setClosable(false);
         this.engine = engine;
 
-        table.getColumns().add(column("#", 60, f -> Long.toString(f.id())));
-        table.getColumns().add(column("Connection", 80, f -> Long.toString(f.connectionId())));
+        table.getColumns().add(Ui.numeric(column("#", 60, f -> Long.toString(f.id()))));
+        table.getColumns().add(Ui.numeric(column("Connection", 80, f -> Long.toString(f.connectionId()))));
         table.getColumns().add(column("Direction", 80, WsFrame::direction));
         table.getColumns().add(column("Type", 70, WsFrame::opcode));
         table.getColumns().add(column("Time", 80, f -> TIME.format(Instant.ofEpochMilli(f.timeMillis()))));
-        table.getColumns().add(column("Size", 80, f -> Integer.toString(f.size())));
+        table.getColumns().add(Ui.numeric(column("Size", 80, f -> Integer.toString(f.size()))));
+        Ui.sortable(table, frames);
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
         table.setPlaceholder(Ui.placeholder("No WebSocket frames captured yet."));

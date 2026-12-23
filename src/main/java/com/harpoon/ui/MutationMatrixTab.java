@@ -64,6 +64,11 @@ final class MutationMatrixTab extends Tab {
         column("Diff from paired control", 260, MutationMatrix.Result::diffControl);
         column("Control vs baseline (noise)", 260, MutationMatrix.Result::controlNoise);
         column("Error", 180, r -> r.exchange().error());
+        for (TableColumn<MutationMatrix.Result, ?> c : results.getColumns()) {
+            if (List.of("Status", "Body bytes", "Duration ns").contains(c.getText())) {
+                c.setComparator((a, b) -> Ui.NUMERIC.compare((String) a, (String) b));
+            }
+        }
         results.setPlaceholder(Ui.placeholder("Run an explicitly selected matrix to collect evidence. No automatic vulnerability verdicts."));
         compareReference.getItems().addAll("Baseline", "Paired control"); compareReference.setValue("Baseline");
         Label compareNote = new Label("Select a row to open both exchanges in Diff. Snapshots are limited to 256 KiB; fingerprints cover the full wire body.");

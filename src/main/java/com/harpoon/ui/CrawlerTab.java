@@ -66,7 +66,7 @@ final class CrawlerTab extends Tab {
     private final Label progress = new Label();
 
     private final ObservableList<CrawlerEngine.Discovered> rows = FXCollections.observableArrayList();
-    private final TableView<CrawlerEngine.Discovered> table = new TableView<>(rows);
+    private final TableView<CrawlerEngine.Discovered> table = new TableView<>();
     /** URL -> satır indeksi; aynı adres tekrar bildirilince satırı yeniden ekleme yerine günceller. */
     private final Map<String, Integer> rowIndex = new HashMap<>();
 
@@ -100,9 +100,10 @@ final class CrawlerTab extends Tab {
 
         table.getColumns().add(column("URL", 380, CrawlerEngine.Discovered::url));
         table.getColumns().add(column("Host", 170, CrawlerEngine.Discovered::host));
-        table.getColumns().add(column("Depth", 70, d -> Integer.toString(d.depth())));
-        table.getColumns().add(column("Status", 90, CrawlerTab::formatStatus));
+        table.getColumns().add(Ui.numeric(column("Depth", 70, d -> Integer.toString(d.depth()))));
+        table.getColumns().add(Ui.numeric(column("Status", 90, CrawlerTab::formatStatus)));
         table.getColumns().add(column("Visited", 70, d -> d.visited() ? "yes" : "no"));
+        Ui.sortable(table, rows);
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
         table.setPlaceholder(Ui.placeholder("No URLs crawled yet. Enter a host in Scope and click 'Start crawl'."));

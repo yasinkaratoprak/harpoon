@@ -101,6 +101,10 @@ public final class ProjectArchiver {
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + source); Statement s = connection.createStatement()) {
             s.execute("PRAGMA busy_timeout=10000");
             s.execute("PRAGMA wal_checkpoint(FULL)");
+            // One read transaction for the whole copy: without it every commit of the running project starts the backup
+            // over, so under steady traffic it would never finish. In WAL mode it does not hold up the project's writes.
+            s.execute("BEGIN");
+            try (ResultSet r = s.executeQuery("SELECT COUNT(*) FROM sqlite_master")) { r.next(); }
             int code = ((SQLiteConnection) connection).getDatabase().backup("main", dest.toString(), null, 100, 100, 256);
             if (code != 0) throw new SQLException("SQLite backup failed");
             try (Connection snapshot = DriverManager.getConnection("jdbc:sqlite:" + dest); Statement check = snapshot.createStatement()) {

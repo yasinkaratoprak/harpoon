@@ -73,7 +73,7 @@ public final class WebSocketClient implements AutoCloseable {
                     upstream.network().shape(ch.pipeline());
                     if (proxy != null) ch.pipeline().addLast(proxy);
                     if (session.tls()) ch.pipeline().addLast(WebSocketHandshake.tls(upstream,ch,session.host(),session.port()));
-                    ch.pipeline().addLast(new HttpClientCodec(16384,32768,8192),new HttpObjectAggregator(65536),new SimpleChannelInboundHandler<Object>() {
+                    ch.pipeline().addLast(new HttpClientCodec(RawHttp.responseDecoderConfig(8192),false,false),new HttpObjectAggregator(65536),new SimpleChannelInboundHandler<Object>() {
                         @Override protected void channelRead0(ChannelHandlerContext ctx,Object object) {
                             if (!handshaker.isHandshakeComplete()) {
                                 if (!(object instanceof FullHttpResponse response)) { fail(ctx,new IOException("Invalid handshake response")); return; }

@@ -49,6 +49,40 @@ class ProjectArchiverTest {
             }
         }
     }
+    @Test void aProjectThatKeepsRecordingCanBeBackedUp() throws Exception {
+        Path project = project("busy"); Path db = project.resolve("history.db");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var stop = new java.util.concurrent.atomic.AtomicBoolean(); var written = new CountDownLatch(20);
+            try (var c = DriverManager.getConnection("jdbc:sqlite:" + db); var s = c.createStatement()) {
+                s.execute("PRAGMA journal_mode=WAL"); s.execute("PRAGMA synchronous=OFF"); s.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v BLOB)");
+                s.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200) INSERT INTO t(v) SELECT zeroblob(100000) FROM n");
+                Future<Void> traffic = pool.submit(() -> {
+                    while (!stop.get()) { s.execute("INSERT INTO t(v) VALUES(zeroblob(10))"); written.countDown(); java.util.concurrent.locks.LockSupport.parkNanos(200_000); }
+                    return null;
+                });
+                Path archive = temp.resolve("busy.harpoonproj");
+                try {
+                    assertTrue(written.await(20, TimeUnit.SECONDS));
+                    pool.submit(() -> { ProjectArchiver.export(project, archive, null); return null; }).get(30, TimeUnit.SECONDS);
+                } finally { stop.set(true); traffic.get(20, TimeUnit.SECONDS); }
+                Path restored = temp.resolve("busy-restored"); ProjectArchiver.restore(archive, restored, null, false);
+                try (var copy = DriverManager.getConnection("jdbc:sqlite:" + restored.resolve("history.db")); var q = copy.createStatement();
+                     var r = q.executeQuery("SELECT COUNT(*), MAX(id) FROM t")) {
+                    assertTrue(r.next()); assertTrue(r.getLong(1) >= 1220); assertEquals(r.getLong(2), r.getLong(1), "every entry up to one moment");
+                }
+            }
+        }
+    }
+    @Test void aProjectAboveTheLimitsIsRefusedBeforeAnythingIsCopied() throws Exception {
+        Path project = project("large"), damaged = project.resolve("a-damaged.db"), target = temp.resolve("large.harpoonproj");
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + damaged); var s = c.createStatement()) { s.execute("CREATE TABLE t(v)"); }
+        // Copying this database fails, so the message shows whether the limit was found before the first copy.
+        try (var f = new java.io.RandomAccessFile(damaged.toFile(), "rw")) { f.seek(4096); f.write(new byte[4096]); }
+        try (var sparse = new java.io.RandomAccessFile(project.resolve("z-large.bin").toFile(), "rw")) { sparse.setLength(ProjectArchiver.MAX_FILE + 1); }
+        var refused = assertThrows(java.io.IOException.class, () -> ProjectArchiver.export(project, target, null));
+        assertEquals("Project file exceeds archive size limit", refused.getMessage());
+        try (var left = Files.list(temp)) { assertEquals(List.of("large"), left.map(p -> p.getFileName().toString()).toList()); }
+    }
     @Test void encryptedArchivesAuthenticatePasswordAndCiphertextBeforeRestore() throws Exception {
         Path project = project("private"); Files.writeString(project.resolve("secret.txt"), "credential-data");
         Path archive = temp.resolve("private.harpoonproj"); char[] password = "long test passphrase".toCharArray();

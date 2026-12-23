@@ -64,6 +64,14 @@ public final class RawHttp {
                 .setHeadersFactory(ANY_HEADERS).setTrailersFactory(ANY_HEADERS).setAllowDuplicateContentLengths(true);
     }
 
+    /**
+     * {@link #decoderConfig} for what a target answers: a head whose lines end with a bare LF is read too, as browsers
+     * and curl do (RFC 9112, 2.2). Requests keep the strict rule, where two readings of one message are dangerous.
+     */
+    static HttpDecoderConfig responseDecoderConfig(int maxChunkSize) {
+        return decoderConfig(maxChunkSize).setStrictLineParsing(false);
+    }
+
     // ---- Netty nesnesi -> wire ----
 
     public static byte[] toWire(FullHttpRequest req) {
@@ -216,9 +224,12 @@ public final class RawHttp {
 
     /** @param decodeBody yanıt gösteriminde gzip/deflate gövdeyi açar (yalnızca görüntü için) */
     public static View toView(byte[] wire, boolean decodeBody) {
-        int split = headEnd(wire);
+        // Recorded responses are the target's own bytes, so the lines of the head can end with a bare LF.
+        int blank = blankLine(wire);
+        int split = blank > 0 && wire[blank - 1] == '\r' ? blank - 1 : blank;
         String head = new String(wire, 0, split < 0 ? wire.length : split, StandardCharsets.ISO_8859_1);
-        byte[] body = split < 0 ? new byte[0] : Arrays.copyOfRange(wire, split + 4, wire.length);
+        byte[] body = split < 0 ? new byte[0]
+                : Arrays.copyOfRange(wire, blank + (wire[blank + 1] == '\r' ? 3 : 2), wire.length);
         String decoding = null;
         if (decodeBody) {
             Decoded d = decompress(head, body);
@@ -291,6 +302,16 @@ public final class RawHttp {
     private static int headEnd(byte[] b) {
         for (int i = 0; i + 3 < b.length; i++) {
             if (b[i] == '\r' && b[i + 1] == '\n' && b[i + 2] == '\r' && b[i + 3] == '\n') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** The LF that ends the last header line (an empty line follows, with or without CR), or -1. */
+    private static int blankLine(byte[] b) {
+        for (int i = 0; i + 1 < b.length; i++) {
+            if (b[i] == '\n' && (b[i + 1] == '\n' || (b[i + 1] == '\r' && i + 2 < b.length && b[i + 2] == '\n'))) {
                 return i;
             }
         }

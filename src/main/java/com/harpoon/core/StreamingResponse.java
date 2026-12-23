@@ -71,7 +71,7 @@ final class StreamingResponse {
                         }
                     });
                     pipe.addLast(new RawRequestTarget());
-                    pipe.addLast(new HttpClientCodec(RawHttp.decoderConfig(64 * 1024), false, false));
+                    pipe.addLast(new HttpClientCodec(RawHttp.responseDecoderConfig(64 * 1024), false, false));
                     pipe.addLast(new SimpleChannelInboundHandler<HttpObject>() {
                         @Override protected void channelRead0(ChannelHandlerContext ctx, HttpObject object) {
                             if (object.decoderResult().isFailure()) { state.fail(ctx, new IOException("Malformed upstream response")); return; }

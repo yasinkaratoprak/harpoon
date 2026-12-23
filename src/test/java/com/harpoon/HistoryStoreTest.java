@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HistoryStoreTest {
@@ -259,5 +260,76 @@ class HistoryStoreTest {
 
     private static Entry simple(String host, byte[] response) {
         return new Entry(0, 1, false, host, 80, "GET", "/", 200, bytes("GET / HTTP/1.1\r\n\r\n"), response, 1L);
+    }
+
+    @Test
+    void aBacklogOfLargeEntriesIsWrittenInSeveralTransactions(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("history.db");
+        int queued = 48;
+        try (HistoryStore store = new HistoryStore(file)) {
+            var backlogReady = new java.util.concurrent.CountDownLatch(1);
+            store.setBeforeClear(() -> assertTrue(backlogReady.await(30, java.util.concurrent.TimeUnit.SECONDS)));
+            store.clear();      // holds the writer until every entry is queued
+            var committed = new java.util.concurrent.CompletableFuture<Integer>();
+            byte[] response = new byte[1_000_000];
+            for (int i = 0; i < queued; i++) {
+                store.add(new Entry(0, i, false, "h", 80, "GET", "/" + i, 200, new byte[]{1}, response, 1), first -> {
+                    if (committed.isDone()) {
+                        return;
+                    }
+                    try (var db = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file); var s = db.createStatement();
+                         var rows = s.executeQuery("SELECT COUNT(*) FROM messages")) {
+                        committed.complete(rows.getInt(1));
+                    } catch (java.sql.SQLException e) {
+                        committed.completeExceptionally(e);
+                    }
+                });
+            }
+            backlogReady.countDown();
+            int first = committed.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(first > 1 && first < queued, "entries in the first transaction: " + first);
+            assertEquals(queued, store.count(null).get(30, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals("/47", store.pageNewest(Long.MAX_VALUE, 1, null, false).join().getFirst().path());
+        }
+    }
+
+    @Test
+    void anErrorInOneOperationDoesNotStopTheOnesBehindIt(@TempDir Path dir) throws Exception {
+        try (HistoryStore store = new HistoryStore(dir.resolve("history.db"))) {
+            var queued = new java.util.concurrent.CountDownLatch(1);
+            store.setBeforeClear(() -> assertTrue(queued.await(30, java.util.concurrent.TimeUnit.SECONDS)));
+            store.clear();      // holds the writer until both operations are queued
+            store.add(new Entry(0, 1, false, "h", 80, "GET", "/", 200, new byte[]{1}, null, 1), e -> {
+                throw new StackOverflowError("listener");
+            });
+            var count = store.count(null);
+            queued.countDown();
+            assertEquals(1, count.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void closingWaitsForAWriterThatIsBusyForLongerThanAMoment(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("history.db");
+        var mayGoOn = new java.util.concurrent.CountDownLatch(1);
+        HistoryStore store = new HistoryStore(file);
+        store.setBeforeClear(() -> assertTrue(mayGoOn.await(60, java.util.concurrent.TimeUnit.SECONDS)));
+        store.clear();
+        store.add(new Entry(0, 1, false, "h", 80, "GET", "/kept", 200, new byte[]{1}, null, 1), null);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var closing = pool.submit(() -> {
+                store.close();
+                return null;
+            });
+            // Longer than the grace period of a normal close.
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> closing.get(7, java.util.concurrent.TimeUnit.SECONDS));
+            mayGoOn.countDown();
+            closing.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            mayGoOn.countDown();
+        }
+        try (HistoryStore again = new HistoryStore(file)) {
+            assertEquals("/kept", again.pageNewest(Long.MAX_VALUE, 1, null, false).join().getFirst().path());
+        }
     }
 }

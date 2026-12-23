@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.BufferedInputStream;
-import java.io.IOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -57,13 +56,33 @@ class WebSocketHandshakeHistoryTest {
     @Test
     void aTargetThatHangsUpIsRecordedWithoutAnAnswer() throws Exception {
         try (ProxyFixture proxy = new ProxyFixture(dir, (head, out) -> false)) {
-            try {
-                proxy.exchange("GET", "/socket", UPGRADE);
-            } catch (IOException closed) {
-                // the client sees the connection end, as it would without a proxy
-            }
+            StreamingKeepAliveTest.Response client = proxy.exchange("GET", "/socket", UPGRADE);
+            assertTrue(client.head().startsWith("HTTP/1.1 502"), client.head());
+            assertTrue(client.text().contains("closed the connection"), client.text());
             assertNull(proxy.awaitEntry().response());
             assertEquals(1, proxy.recorded.size());
+        }
+    }
+
+    @Test
+    void aTargetThatCannotBeReachedIsAnsweredWith502() throws Exception {
+        try (ProxyFixture proxy = new ProxyFixture(dir, (head, out) -> false)) {
+            proxy.origin.close();
+            StreamingKeepAliveTest.Response client = proxy.exchange("GET", "/socket", UPGRADE);
+            assertTrue(client.head().startsWith("HTTP/1.1 502"), client.head());
+            assertTrue(client.text().contains("Connection refused"), client.text());
+            assertNull(proxy.awaitEntry().response());
+            assertEquals(1, proxy.recorded.size());
+        }
+    }
+
+    @Test
+    void anInvalidAcceptKeyIsAnsweredWith502() throws Exception {
+        try (ProxyFixture proxy = new ProxyFixture(dir, ProxyFixture.answer("HTTP/1.1 101 Switching Protocols\r\n"
+                + "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: bm90IHRoZSBrZXk=\r\n\r\n"))) {
+            StreamingKeepAliveTest.Response client = proxy.exchange("GET", "/socket", UPGRADE);
+            assertTrue(client.head().startsWith("HTTP/1.1 502"), client.head());
+            assertEquals(101, proxy.awaitEntry().status(), "History shows what the target answered");
         }
     }
 }

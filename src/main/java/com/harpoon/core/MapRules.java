@@ -178,7 +178,9 @@ public final class MapRules {
         if (start.length == 3 && !r.pathFrom().isEmpty() && start[1].startsWith(r.pathFrom())) {
             String rest = start[1].substring(r.pathFrom().length());
             String to = r.pathTo().isEmpty() ? "/" : r.pathTo();
-            String newPath = to.endsWith("/") && rest.startsWith("/") ? to + rest.substring(1) : to + rest;
+            String newPath = to.endsWith("/") && rest.startsWith("/") ? to + rest.substring(1)
+                    : r.pathFrom().endsWith("/") && !to.endsWith("/") && !rest.isEmpty() && !rest.startsWith("/")
+                            && !rest.startsWith("?") ? to + "/" + rest : to + rest;
             if (newPath.isEmpty()) newPath = "/";
             head = start[0] + " " + newPath + " " + start[2] + text.substring(lineEnd);
         }

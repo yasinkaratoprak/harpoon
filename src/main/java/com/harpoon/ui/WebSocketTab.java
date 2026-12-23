@@ -1,5 +1,6 @@
 package com.harpoon.ui;
 
+import com.harpoon.core.EditedText;
 import com.harpoon.core.WebSocketTunnel;
 import com.harpoon.core.WebSocketInterceptManager.Held;
 import com.harpoon.core.WsFrame;
@@ -27,11 +28,14 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.HexFormat;
 import java.util.function.Function;
 
 /**
@@ -46,6 +50,9 @@ final class WebSocketTab extends Tab {
     /** Bellekte tutulan en fazla çerçeve sayısı; aşılınca en eskiler (FIFO) atılır. */
     private static final int MAX_FRAMES = 5_000;
 
+    private static final String UTF8 = "UTF-8 payload";
+    private static final String HEX = "Hex payload (not UTF-8)";
+
     private final ObservableList<WsFrame> frames = FXCollections.observableArrayList();
     /** Ağ thread'lerinden gelen çerçeveler burada birikir; FX thread'ine tek bir runLater ile toplu aktarılır. */
     private final java.util.concurrent.ConcurrentLinkedQueue<WsFrame> pendingFrames = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -59,6 +66,7 @@ final class WebSocketTab extends Tab {
     private final ToggleButton interceptToggle = new ToggleButton("Frame intercept off");
     private final Label interceptInfo = new Label("No pending frames");
     private final TextArea interceptEditor = Ui.mono(true);
+    private final Label payloadFormat = new Label(UTF8);
     private final Button forward = new Button("Forward");
     private final Button drop = new Button("Drop");
     private final Button forwardAll = new Button("Forward all");
@@ -66,6 +74,10 @@ final class WebSocketTab extends Tab {
     private Held currentHeld;
     private boolean suppressHeldListener;
     private boolean heldEdited;
+    /** What the editor showed before any edit. */
+    private String heldShown = "";
+    /** The held text as edited so far, with the characters the editor cannot show; null when the editor has hex. */
+    private String heldText;
     private final Engine engine;
 
     WebSocketTab(Engine engine) {
@@ -125,7 +137,7 @@ final class WebSocketTab extends Tab {
         });
         interceptEditor.textProperty().addListener((obs, old, now) -> {
             if (!suppressHeldListener && currentHeld != null) {
-                heldEdited = true;
+                heldTextChanged(now);
             }
         });
         forward.setOnAction(a -> {
@@ -157,7 +169,7 @@ final class WebSocketTab extends Tab {
         bar.setPadding(new Insets(6));
         bar.setAlignment(Pos.CENTER_LEFT);
 
-        HBox interceptBar = new HBox(8, interceptToggle, forward, drop, forwardAll, new Label("UTF-8 payload"), interceptInfo);
+        HBox interceptBar = new HBox(8, interceptToggle, forward, drop, forwardAll, payloadFormat, interceptInfo);
         interceptBar.setPadding(new Insets(0, 6, 6, 6));
         interceptBar.setAlignment(Pos.CENTER_LEFT);
 
@@ -245,9 +257,50 @@ final class WebSocketTab extends Tab {
     /** The bytes to forward for the frame in the editor. */
     private byte[] editedPayload() {
         // Kullanıcı editörde hiçbir değişiklik yapmadıysa orijinal baytları birebir koru
-        // (aksi halde binary frame'ler, kontrol baytları ve >400K metinler Ui.clip/asText
-        // dönüşümü yüzünden bozulurdu).
-        return heldEdited ? interceptEditor.getText().getBytes(StandardCharsets.UTF_8) : currentHeld.payload;
+        // (kesilmiş gösterilen >400K yükler dahil).
+        if (!heldEdited) {
+            return currentHeld.payload;
+        }
+        if (heldText != null) {
+            return heldText.getBytes(StandardCharsets.UTF_8);
+        }
+        byte[] typed = parseHex(interceptEditor.getText());
+        return typed == null ? currentHeld.payload : typed;   // only when intercept is switched off on incomplete hex
+    }
+
+    private void heldTextChanged(String now) {
+        heldEdited = !now.equals(heldShown);
+        if (heldText != null) {
+            // After every change, not once on Forward: restore() takes everything between two edits as edited.
+            heldText = heldEdited ? EditedText.restore(heldText, now) : utf8(currentHeld.payload);
+            return;
+        }
+        boolean valid = parseHex(now) != null;
+        forward.setDisable(!valid);
+        forwardAll.setDisable(!valid);
+        payloadFormat.setText(valid ? HEX : "Invalid hex");
+    }
+
+    /** The payload as text, or null when it is not UTF-8. */
+    private static String utf8(byte[] payload) {
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(payload)).toString();
+        } catch (CharacterCodingException e) {
+            return null;
+        }
+    }
+
+    /** 32 bytes a line: the editor is slow with one very long line. */
+    private static String hex(byte[] payload) {
+        return HexFormat.ofDelimiter(" ").formatHex(payload).replaceAll("(.{95}) ", "$1\n");
+    }
+
+    private static byte[] parseHex(String text) {
+        try {
+            return HexFormat.of().parseHex(text.replaceAll("\\s+", ""));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private void nextHeld() {
@@ -260,11 +313,16 @@ final class WebSocketTab extends Tab {
         forwardAll.setDisable(!has);
         suppressHeldListener = true;
         heldEdited = false;
-        String payload = has ? new WsFrame(0, currentHeld.connectionId, 0,
-                currentHeld.direction, currentHeld.opcode, currentHeld.payload).asText() : "";
+        heldText = has ? utf8(currentHeld.payload) : "";
+        String payload = heldText != null ? heldText : hex(currentHeld.payload);
         String shown = Ui.clip(payload);
+        boolean whole = shown.equals(payload);
         interceptEditor.setText(shown);
-        interceptEditor.setEditable(has && shown.equals(payload));  // an edit of a cut text would forward the cut
+        heldShown = interceptEditor.getText();
+        interceptEditor.setEditable(has && whole);  // an edit of a cut text would forward the cut
+        payloadFormat.setText(!whole ? "Read-only: too long to edit" : heldText == null ? HEX
+                : heldText.chars().anyMatch(c -> c < 0x20 && "\t\n\r".indexOf(c) < 0 || c == 0x7f)
+                        ? UTF8 + ", hidden control characters are kept" : UTF8);
         suppressHeldListener = false;
         updateInterceptInfo();
     }

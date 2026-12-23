@@ -51,7 +51,7 @@ final class AccessControlTab extends Tab {
     private final TextField host = new TextField();
     private final TextField port = new TextField();
     private final CheckBox tls = new CheckBox("HTTPS");
-    private final TextArea baseline = Ui.mono(true);
+    private final RequestArea baseline = new RequestArea();
     private final VBox identityList = new VBox(6);
     private final List<IdentityRow> rows = new ArrayList<>();
     private final Button test = new Button("Run test");
@@ -138,7 +138,7 @@ final class AccessControlTab extends Tab {
         sourceEntryId = e.id();
         var view = RawHttp.toView(e.request(), false);
         charset = view.bodyCharset();
-        baseline.setText(view.text());
+        baseline.setFullText(view.text());
         host.setText(e.host());
         port.setText(Integer.toString(e.port()));
         tls.setSelected(e.tls());
@@ -159,7 +159,7 @@ final class AccessControlTab extends Tab {
         }
         byte[] requestWire;
         try {
-            requestWire = RawHttp.fromView(baseline.getText(), charset);
+            requestWire = RawHttp.fromView(baseline.fullText(), charset);
         } catch (RuntimeException ex) {
             status.setText("Failed to parse baseline request: " + ex.getMessage());
             return;

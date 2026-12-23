@@ -66,7 +66,7 @@ final class FuzzerTab extends Tab {
 
     private final Engine engine;
     private final Path projectDir;
-    private final TextArea requestArea = Ui.mono(true);
+    private final RequestArea requestArea = new RequestArea();
     private final TextField host = new TextField();
     private final TextField port = new TextField();
     private final CheckBox tls = new CheckBox("HTTPS");
@@ -130,7 +130,7 @@ final class FuzzerTab extends Tab {
 
         var view = RawHttp.toView(source.request(), false);
         this.charset = view.bodyCharset();
-        requestArea.setText(view.text());      // never clipped: this text is what the attack sends
+        requestArea.setFullText(view.text());      // never clipped: this text is what the attack sends
         host.setText(source.host());
         port.setText(Integer.toString(source.port()));
         tls.setSelected(source.tls());
@@ -464,7 +464,7 @@ final class FuzzerTab extends Tab {
         List<FuzzerAttackDefinition.PayloadSource> sources = editors.stream()
                 .map(PayloadEditorBox::definition)
                 .toList();
-        return new FuzzerAttackDefinition(requestArea.getText(), charset, host.getText(),
+        return new FuzzerAttackDefinition(requestArea.fullText(), charset, host.getText(),
                 savedPort, tls.isSelected(), attackType.getValue(), sources, rulesEditor.rules().rules(),
                 savedConcurrency, applySessionRules.isSelected(), grepRegex.getText(), grepMode.getValue())
                 .withPipeline(applyRewrite.isSelected(), applyExtensions.isSelected());
@@ -473,7 +473,7 @@ final class FuzzerTab extends Tab {
     void restoreDefinition(FuzzerAttackDefinition definition) {
         charset = definition.charset();
         retainedEditors.clear();
-        requestArea.setText(definition.requestText());
+        requestArea.setFullText(definition.requestText());
         host.setText(definition.host());
         port.setText(Integer.toString(definition.port()));
         tls.setSelected(definition.tls());
@@ -505,7 +505,7 @@ final class FuzzerTab extends Tab {
         FuzzerTemplate t;
         // Explicit "apply environment" step: {{key}} in the template (not in payloads) before positions are read.
         String envName = environment.selected();
-        String templateText = requestArea.getText();
+        String templateText = requestArea.fullText();
         if (envName != null) {
             EnvironmentStore.Applied applied = engine.environments.applyText(templateText, envName);
             templateText = applied.text();
@@ -559,8 +559,8 @@ final class FuzzerTab extends Tab {
     private void startAttack() {
         refreshPositions();     // the environment's values may have been edited since the request was typed
         String envName = environment.selected();
-        String templateText = envName == null ? requestArea.getText()
-                : engine.environments.applyText(requestArea.getText(), envName).text();
+        String templateText = envName == null ? requestArea.fullText()
+                : engine.environments.applyText(requestArea.fullText(), envName).text();
         FuzzerTemplate t;
         try {
             t = FuzzerTemplate.parse(templateText);

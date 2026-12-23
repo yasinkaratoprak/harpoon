@@ -41,10 +41,12 @@ final class StreamingResponse {
                         pipe.addLast(handler);
                     }
                     pipe.addLast(new ReadTimeoutHandler(60));
+                    InterimFilter interim = new InterimFilter();
                     pipe.addLast(new ChannelInboundHandlerAdapter() {
                         @Override public void channelRead(ChannelHandlerContext ctx, Object value) {
                             if (!(value instanceof ByteBuf buffer)) { ctx.fireChannelRead(value); return; }
-                            byte[] bytes = new byte[buffer.readableBytes()]; buffer.getBytes(buffer.readerIndex(), bytes);
+                            byte[] read = new byte[buffer.readableBytes()]; buffer.getBytes(buffer.readerIndex(), read);
+                            byte[] bytes = interim.accept(read); // recorded without 1xx heads; the client side skips them below
                             // At most one 64 KiB socket read is in flight. Disk and client flush both gate the next read.
                             // A storage error only drops the spool: the client still gets every byte.
                             state.work = state.work.thenRunAsync(() -> capture.appendOrAbandon(bytes), workers);

@@ -1,14 +1,17 @@
 package com.harpoon.ui;
 
+import com.harpoon.core.AttackType;
 import com.harpoon.core.Engine;
 import com.harpoon.core.Entry;
-import com.harpoon.core.FuzzerEngine;
+import com.harpoon.core.EnvironmentStore;
 import com.harpoon.core.FuzzerAttackDefinition;
-import com.harpoon.core.AttackType;
+import com.harpoon.core.FuzzerEngine;
 import com.sun.net.httpserver.HttpServer;
 import javafx.collections.ObservableList;
 import javafx.scene.control.Button;
+import javafx.scene.control.Label;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +34,6 @@ import static com.harpoon.ui.UiTestSupport.await;
 import static com.harpoon.ui.UiTestSupport.field;
 import static com.harpoon.ui.UiTestSupport.fx;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A running Fuzzer attack against a local server that holds every answer until the test releases it. */
@@ -88,6 +90,45 @@ class FuzzerRunTest {
         FuzzerEngine.Handle handle = fx(() -> field(tab, "running"));
         fx(() -> pane.getTabs().remove(tab));
         assertTrue(handle.cancelled().get(), "the attack goes on without a tab to stop it");
+    }
+
+    @Test
+    void editingTheRequestDuringAnAttackDoesNotOfferStartAgain() throws Exception {
+        FuzzerTab tab = newTab("/{x}");
+        Button start = field(tab, "start");
+        Button stop = field(tab, "stop");
+        TextArea request = field(tab, "requestArea");
+        startAndWaitForTheFirstRequest(tab);
+        fx(() -> {
+            assertTrue(start.isDisabled());
+            request.appendText("x");
+            assertTrue(start.isDisabled(), "a second attack could start and the first one no longer be stopped");
+            stop.fire();
+            return null;
+        });
+        release.countDown();
+        await("Start to be enabled again", () -> !start.isDisabled());
+        assertEquals("Stopped: 0 / 3", fx(() -> ((Label) field(tab, "progress")).getText()));
+    }
+
+    @Test
+    void theChosenEnvironmentIsAppliedToWhatIsSent() throws Exception {
+        engine.environments.put(new EnvironmentStore.Environment("staging",
+                List.of(new EnvironmentStore.Variable("user", "alice", false))));
+        release.countDown();
+        FuzzerTab tab = newTab("/{{user}}/{x}");
+        EnvironmentPicker environment = field(tab, "environment");
+        ObservableList<FuzzerEngine.Result> results = field(tab, "results");
+        await("the environment in the list", () -> environment.combo().getItems().contains("staging"));
+        fx(() -> {
+            environment.combo().setValue("staging");
+            return null;
+        });
+        String announced = fx(() -> environment.indicator().getText());
+        startAndWaitForTheFirstRequest(tab);
+        await("all results", () -> results.size() == 3);
+        assertEquals(List.of("/alice/p1", "/alice/p2", "/alice/p3"), received);
+        assertTrue(announced.contains("user"), "says what will be replaced as soon as it is chosen: " + announced);
     }
 
     private FuzzerTab newTab(String path) throws Exception {

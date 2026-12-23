@@ -98,6 +98,9 @@ final class FuzzerTab extends Tab {
     private Charset charset;
     private final Consumer<Entry> sendToRequester;
     private FuzzerEngine.Handle running;
+    /** True from Start until the last answer of the attack is in (or was given up after Stop). */
+    private boolean attacking;
+    private int positionCount;
     private final ComboBox<String> savedAttacks = new ComboBox<>();
     private final Button saveAttack = new Button("Save attack as…");
     private final Button loadAttack = new Button("Load attack");
@@ -115,6 +118,7 @@ final class FuzzerTab extends Tab {
         this.sourceEntryId = source.id();
         this.projectDir = engine.projectDir();
         this.environment = new EnvironmentPicker(engine.environments);
+        environment.combo().valueProperty().addListener((o, old, v) -> refreshPositions());
         pipelineInfo.getStyleClass().add("hint-label");
         this.sendToRequester = sendToRequester;
         setClosable(true);
@@ -498,18 +502,19 @@ final class FuzzerTab extends Tab {
         } else {
             environment.show(null);
         }
-        attackEnvironment = envName;
         try {
             t = FuzzerTemplate.parse(templateText);
         } catch (IllegalArgumentException e) {
             // Kullanıcı henüz ikinci § işaretini yazmamış olabilir; mevcut payload kutularını SİLME,
             // yalnızca uyarı göster ve Start butonunu devre dışı bırak.
             positionInfo.setText("Error: " + e.getMessage());
-            start.setDisable(true);
+            positionCount = 0;
+            updateStart();
             return;
         }
         positionInfo.setText(t.positionCount + " position(s) found");
-        start.setDisable(t.positionCount == 0);
+        positionCount = t.positionCount;
+        updateStart();
 
         AttackType type = attackType.getValue();
         boolean sharedList = type == AttackType.SINGLE || type == AttackType.UNIFORM;
@@ -534,10 +539,19 @@ final class FuzzerTab extends Tab {
         }
     }
 
+    /** One attack at a time: editing the request while one runs must not offer Start again. */
+    private void updateStart() {
+        start.setDisable(attacking || positionCount == 0);
+    }
+
     private void startAttack() {
+        refreshPositions();     // the environment's values may have been edited since the request was typed
+        String envName = environment.selected();
+        String templateText = envName == null ? requestArea.getText()
+                : engine.environments.applyText(requestArea.getText(), envName).text();
         FuzzerTemplate t;
         try {
-            t = FuzzerTemplate.parse(requestArea.getText());
+            t = FuzzerTemplate.parse(templateText);
         } catch (IllegalArgumentException e) {
             progress.setText("Error: " + e.getMessage());
             return;
@@ -607,7 +621,9 @@ final class FuzzerTab extends Tab {
         }
 
         results.clear();
-        start.setDisable(true);
+        attackEnvironment = envName;
+        attacking = true;
+        updateStart();
         stop.setDisable(false);
         int total = combos.size();
         int[] done = {0};
@@ -633,8 +649,12 @@ final class FuzzerTab extends Tab {
                     progress.setText(done[0] + " / " + total);
                 }),
                 () -> Platform.runLater(() -> {
-                    start.setDisable(false);
+                    attacking = false;
+                    updateStart();
                     stop.setDisable(true);
+                    if (running != null && running.cancelled().get()) {
+                        progress.setText("Stopped: " + done[0] + " / " + total);
+                    }
                 }));
     }
 

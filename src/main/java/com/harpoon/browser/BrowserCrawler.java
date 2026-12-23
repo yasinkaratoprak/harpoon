@@ -179,7 +179,7 @@ public final class BrowserCrawler implements AutoCloseable {
             }
             URI base = CrawlUrls.normalize(page.url(), dom.path("url").asText(page.url().toString())).orElse(page.url());
             visited++;
-            listener.accept(new CrawlerEngine.Discovered(page.url().toString(), page.url().getHost(), depth,
+            listener.accept(new CrawlerEngine.Discovered(page.url().toString(), CrawlUrls.host(page.url()), depth,
                     statuses.getOrDefault(withoutFragment(page.url()), 0), true));
             if (consecutiveTimeouts >= MAX_CONSECUTIVE_TIMEOUTS)
                 throw new IOException(consecutiveTimeouts + " pages in a row did not reach network idle within " + options.pageTimeoutMillis()
@@ -216,7 +216,7 @@ public final class BrowserCrawler implements AutoCloseable {
     private void installCookies() throws Exception {
         List<Map<String, Object>> cookies = new ArrayList<>();
         for (var c : options.cookies()) {
-            if (c.expired(System.currentTimeMillis()) || !(c.hostOnly() ? seed.getHost().equals(c.domain()) : CookieJar.domainMatches(seed.getHost(), c.domain()))) continue;
+            if (c.expired(System.currentTimeMillis()) || !(c.hostOnly() ? CrawlUrls.host(seed).equals(c.domain()) : CookieJar.domainMatches(CrawlUrls.host(seed), c.domain()))) continue;
             Map<String, Object> value = new HashMap<>();
             value.put("name", c.name()); value.put("value", c.value()); value.put("path", c.path());
             value.put("secure", c.secure()); value.put("httpOnly", c.httpOnly());
@@ -230,7 +230,7 @@ public final class BrowserCrawler implements AutoCloseable {
     private boolean allowed(URI uri) { return CrawlUrls.allowed(seed, uri, scope, options.sameOrigin()); }
     private void enqueue(URI uri, int d, boolean follow, boolean form) {
         if (discovered.size() >= MAX_DISCOVERED) return;
-        if (discovered.add(uri.toString())) listener.accept(new CrawlerEngine.Discovered(uri.toString(), uri.getHost(), d, form ? -1 : 0, false));
+        if (discovered.add(uri.toString())) listener.accept(new CrawlerEngine.Discovered(uri.toString(), CrawlUrls.host(uri), d, form ? -1 : 0, false));
         if (follow && d <= options.maxDepth() && allowed(uri) && queued.add(uri.toString())) queue.addLast(new Page(uri, d));
     }
     private void event(CdpEvent e) {
@@ -288,15 +288,15 @@ public final class BrowserCrawler implements AutoCloseable {
                 command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return;
             }
             URI uri = normalized.get();
-            if (guard != null && !guard.check(ScopeGuard.Source.CRAWLER, uri.getHost(), CrawlUrls.port(uri), null).allowed()) {
+            if (guard != null && !guard.check(ScopeGuard.Source.CRAWLER, CrawlUrls.host(uri), CrawlUrls.port(uri), null).allowed()) {
                 command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return;
             }
-            long remaining = options.delayMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastHostSend.getOrDefault(uri.getHost(), 0L));
+            long remaining = options.delayMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastHostSend.getOrDefault(CrawlUrls.host(uri), 0L));
             if (remaining > 0) Thread.sleep(remaining);
             check();
             if (gen != generation.get()) { failStale(id); return; }
             if (!allowed(uri)) { command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return; }
-            lastHostSend.put(uri.getHost(), System.nanoTime()); requestCount.incrementAndGet();
+            lastHostSend.put(CrawlUrls.host(uri), System.nanoTime()); requestCount.incrementAndGet();
             if (document) documentCount.incrementAndGet();
             command(session, "Fetch.continueRequest", Map.of("requestId", id));
         } catch (Exception ex) {

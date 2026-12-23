@@ -26,6 +26,35 @@ class BrowserCrawlerTest {
         assertFalse(CrawlUrls.allowed(base, URI.create("http://lab.test/"), scope(), true));
         assertFalse(CrawlUrls.allowed(base, URI.create("https://lab.test:444/"), scope(), true));
     }
+    @Test void charactersOnlyABrowserSendsRawAreEncodedInsteadOfLosingTheUrl() {
+        URI base = URI.create("https://lab.test/a/b");
+        assertEquals("https://lab.test/api?filter=%7B%22a%22:1%7D%7C%5E%60%5C", CrawlUrls.normalize(base, "/api?filter={%22a%22:1}|^`\\").orElseThrow().toString());
+        assertEquals("https://lab.test/x%5B1%5D%7C?ids[]=1&n=%27o%27&p=100%25#/r%7Bid%7D", CrawlUrls.normalize(base, "/x[1]|?ids[]=1&n='o'&p=100%#/r{id}").orElseThrow().toString());
+        assertEquals("https://lab.test/%C3%BCber/%F0%9F%99%82?q=%C5%9F", CrawlUrls.normalize(base, "/\u00fcber/\uD83D\uDE42?q=\u015f").orElseThrow().toString());
+        URI once = CrawlUrls.normalize(base, "/\u00fc{x}?q='%'").orElseThrow();
+        assertEquals(once, CrawlUrls.normalize(once, once.toString()).orElseThrow(), "normalizing again changes nothing");
+    }
+    @Test void hostsWithAnUnderscoreAreReadAndUnclearAuthoritiesStayRejected() {
+        URI base = URI.create("http://my_app:3000/a"), seed = CrawlUrls.normalize(base, "HTTP://My_App:3000/x{1}").orElseThrow();
+        assertEquals("http://my_app:3000/x%7B1%7D", seed.toString());
+        assertEquals("http://my_app/", CrawlUrls.normalize(base, "http://my_app:80").orElseThrow().toString());
+        Scope s = new Scope(); s.add("my_app");
+        assertTrue(CrawlUrls.allowed(seed, base, s, true));
+        assertFalse(CrawlUrls.allowed(seed, URI.create("http://my_app:3001/"), s, true));
+        assertFalse(CrawlUrls.allowed(seed, URI.create("http://other_app:3000/"), s, false));
+        for (String bad : List.of("http://my_app@evil.test/", "http://evil.test\\@my_app/", "http://my_app\\@evil.test/", "http://my_app%2eevil.test/",
+                "http://my_app{x}/", "http://my_app:0/", "http://my_app:70000/", "http://my_app:x/", "http://my_app /", "http://127.1/", "http:///my_app"))
+            assertTrue(CrawlUrls.normalize(base, bad).isEmpty(), bad);
+    }
+    @Test void aSeedWithAnUnderscoreHostAndNonAsciiPathIsCrawled() throws Exception {
+        Fake fake = new Fake(); Scope s = new Scope(); s.add("my_app");
+        List<CrawlerEngine.Discovered> found = new CopyOnWriteArrayList<>();
+        fake.links.put("http://my_app:3000/%C3%BCber/", List.of());
+        new BrowserCrawler(s, ScopeGuard.inMemory(s, null), URI.create("http://my_app:3000/\u00fcber/"), options(1, 0), found::add).run(fake, "page");
+        assertEquals(List.of("http://my_app:3000/%C3%BCber/"), fake.visited);
+        assertFalse(fake.failed.contains("navigation-1"));
+        assertTrue(found.stream().anyMatch(d -> d.visited() && d.host().equals("my_app")), found.toString());
+    }
     @Test void fakeTransportExtractsDedupesRespectsScopeDepthAndListsFormsAndXhr() throws Exception {
         Fake fake = new Fake(); List<CrawlerEngine.Discovered> found = new CopyOnWriteArrayList<>();
         new BrowserCrawler(scope(), null, URI.create("https://lab.test/"), options(5, 1), found::add).run(fake, "page");
@@ -129,7 +158,7 @@ class BrowserCrawlerTest {
         Consumer<CdpEvent> listener = e -> { };
         final List<String> visited = new CopyOnWriteArrayList<>(), calls = new CopyOnWriteArrayList<>(), failed = new CopyOnWriteArrayList<>();
         final Set<String> chatty = ConcurrentHashMap.newKeySet(); final Map<String, List<String>> links = new ConcurrentHashMap<>();
-        boolean closed, extraRequests, worker, webSocket, alwaysChatty; Runnable beforeRequest = () -> { };
+        boolean closed, extraRequests, worker, webSocket, alwaysChatty, redirectAndFrames; Runnable beforeRequest = () -> { };
         public Runnable subscribe(Consumer<CdpEvent> consumer) { listener = consumer; return () -> listener = e -> { }; }
         public void close() { closed = true; }
         void event(String method, Object params) { listener.accept(new CdpEvent(method, "page", Json.parse(Json.write(params)))); }
@@ -145,7 +174,12 @@ class BrowserCrawlerTest {
                 visited.add(url); beforeRequest.run();
                 if (alwaysChatty || chatty.contains(url))
                     event("Network.requestWillBeSent", Map.of("requestId", "poll-" + visited.size(), "request", Map.of("url", "https://lab.test/poll?" + visited.size())));
-                pause("navigation-" + visited.size(), url, "GET", "Document", "main");
+                pause("navigation-" + visited.size(), URI.create(url).toASCIIString(), "GET", "Document", "main"); // Chromium percent-encodes
+                if (redirectAndFrames) {
+                    event("Fetch.requestPaused", Map.of("requestId", "redirect-" + visited.size(), "redirectedRequestId", "navigation-" + visited.size(),
+                            "request", Map.of("url", "https://lab.test/login", "method", "GET"), "resourceType", "Document", "frameId", "main"));
+                    pause("frame-" + visited.size(), "https://lab.test/frame", "GET", "Document", "child");
+                }
                 if (extraRequests) {
                     pause("post", "https://lab.test/write", "POST", "Fetch", "main");
                     pause("outside", "https://evil.test/", "GET", "Fetch", "main");

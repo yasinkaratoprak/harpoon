@@ -208,6 +208,9 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
   - *Vulnerability Classification*: Built-in offline calculators for **CVSS v3.1** and **CVSS v4.0** with full vector generation, plus comprehensive **CWE** and **OWASP Top 10** catalog mappings.
   - *Reporting*: Generate standalone, self-contained HTML and Markdown assessment reports.
   - *Standard Formats*: Export findings to **SARIF 2.1.0** (for GitHub Code Scanning) and **DefectDojo Generic Findings**.
+- **Passive checks** (no extra traffic) cover missing or ineffective security headers, cookie flags, version headers,
+  leaked secrets, error details (stack traces, PHP/.NET/SQL errors), directory listings, password forms and Basic
+  authentication over plain HTTP, session tokens in URLs, and scripts or frames loaded over HTTP by an HTTPS page.
 - **Scans (Job Queue)**: Central scheduler for active vulnerability scans. Configure scan profiles, concurrency, request delays, and pause/resume jobs.
 - **Checks (Custom Rules)**: List, enable/disable and validate declarative `.hcheck.json` checks (the three bundled examples plus anything in your `checks/` folders), and run the enabled ones against the selected History rows with results in Issues. See **Custom Checks** below.
 - **GraphQL Workbench**: Specialized GraphQL security testing tool:

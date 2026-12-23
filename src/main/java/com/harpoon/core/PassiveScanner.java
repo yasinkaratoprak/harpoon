@@ -11,8 +11,9 @@ import java.util.regex.Pattern;
 
 /**
  * Yanıtları pasif olarak (yalnızca gözlem, hiçbir aktif istek/exploit üretmeden) tarayan
- * güvenlik kontrolü motoru. Eksik güvenlik başlıklarını, güvensiz çerezleri ve bilgi
- * sızıntısı başlıklarını bulgu olarak raporlar.
+ * güvenlik kontrolü motoru. Eksik güvenlik başlıklarını, güvensiz çerezleri, bilgi
+ * sızıntısı başlıklarını, hata ayrıntılarını, dizin listelerini ve şifresiz gönderilen
+ * kimlik bilgilerini bulgu olarak raporlar.
  */
 public final class PassiveScanner {
 
@@ -32,6 +33,8 @@ public final class PassiveScanner {
             checkSecurityHeaders(entry, h, issues);
             checkCookies(entry, h, issues);
             checkInfoLeak(entry, h, issues);
+            checkRequestExposure(entry, issues);
+            checkContent(entry, h, issues);
         } catch (RuntimeException e) {
             return List.of();
         } finally {
@@ -169,6 +172,88 @@ public final class PassiveScanner {
         if (poweredBy != null) {
             issues.add(issue(entry, Severity.INFO, "X-Powered-By header leaks information",
                     "X-Powered-By: " + poweredBy));
+        }
+    }
+
+    /** Only the name is captured: a finding must not repeat the credential. */
+    private static final Pattern TOKEN_IN_URL = Pattern.compile(
+            "(?i)[?&;](jsessionid|phpsessid|session_?id|access_token|id_token|auth_token|jwt)=[^&;#]{8}");
+
+    /** Credentials the request itself exposes: in clear text or in the address. */
+    private static void checkRequestExposure(Entry entry, List<Issue> issues) {
+        Matcher m = TOKEN_IN_URL.matcher(entry.path() == null ? "" : entry.path());
+        if (m.find()) {
+            issues.add(issue(entry, Severity.LOW, "Session token in URL", "The address carries \"" + m.group(1)
+                    + "\"; it ends up in browser history, server logs and Referer headers."));
+        }
+        if (!entry.tls() && entry.request() != null) {
+            String head = RawHttp.toView(entry.request(), false).text();
+            int end = head.indexOf("\n\n");
+            if (BASIC_AUTH.matcher(end < 0 ? head : head.substring(0, end)).find()) {
+                issues.add(issue(entry, Severity.MEDIUM, "Basic authentication over HTTP",
+                        "The user name and password are sent unencrypted with every request."));
+            }
+        }
+    }
+
+    private static final Pattern BASIC_AUTH = Pattern.compile("(?im)^authorization:\\s*basic\\s");
+    private static final Pattern PASSWORD_FIELD = Pattern.compile("(?i)<input\\s[^<>]{0,500}?type\\s*=\\s*[\"']?password\\b");
+    private static final Pattern HTTP_FORM = Pattern.compile("(?i)<form\\s[^<>]{0,500}?action\\s*=\\s*[\"']?http://");
+    private static final Pattern HTTP_SCRIPT = Pattern.compile("(?i)<(?:script|iframe)\\s[^<>]{0,500}?src\\s*=\\s*[\"']?http://");
+    private static final Pattern LISTING = Pattern.compile(
+            "(?i)<title>\\s*(?:Index of /|Directory listing for /)|>\\[To Parent Directory]</a>");
+
+    private record ErrorTrace(String name, Pattern pattern) {
+    }
+
+    /** Error output that names code, files or queries. Every repeat is bounded, so no page can stall a scan. */
+    private static final List<ErrorTrace> ERROR_TRACES = List.of(
+            new ErrorTrace("Java stack trace", Pattern.compile(
+                    "\\bat (?:[\\w$]{1,80}\\.){2,12}[\\w$<>]{1,80}\\((?:[\\w$]{1,80}\\.(?:java|kt|scala):\\d{1,6}|Native Method)\\)")),
+            new ErrorTrace("Python traceback", Pattern.compile("Traceback \\(most recent call last\\)")),
+            new ErrorTrace("PHP error", Pattern.compile("(?:Fatal error|Parse error|Warning|Notice|Deprecated)(?:</b>)?: "
+                    + "[^\\n]{1,500}? in (?:<b>)?[^\\s<>]{1,300}\\.php(?:</b>)? on line (?:<b>)?\\d")),
+            new ErrorTrace(".NET error page", Pattern.compile(
+                    "Server Error in '[^'\\n]{0,200}' Application|\\) in [^\\n]{1,300}\\.(?:cs|vb):line \\d")),
+            new ErrorTrace("Node.js stack trace", Pattern.compile(
+                    "\\bat [^()\\n]{1,120} \\([^()\\n]{1,300}\\.[cm]?js:\\d{1,6}:\\d{1,6}\\)")),
+            new ErrorTrace("database error", Pattern.compile("You have an error in your SQL syntax|\\bORA-\\d{5}: |"
+                    + "Unclosed quotation mark after the character string|SQLSTATE\\[\\w{5}]|PG::SyntaxError")));
+
+    /** What the page itself gives away or loads insecurely. */
+    private static void checkContent(Entry entry, HttpHeaders h, List<Issue> issues) {
+        String type = h.get("Content-Type") == null ? "" : h.get("Content-Type").toLowerCase(Locale.ROOT);
+        boolean html = type.contains("html");
+        if (!showsPage(entry) || !html && !type.contains("json") && !type.contains("text/plain") && !type.contains("xml")) {
+            return;
+        }
+        String body = body(entry);
+        int status = RawHttp.responseStatus(entry.response());
+        for (ErrorTrace trace : ERROR_TRACES) {
+            if (trace.pattern().matcher(body).find()) {
+                // Documentation shows stack traces too; only an error status makes it certain enough for MEDIUM.
+                issues.add(issue(entry, status >= 500 ? Severity.MEDIUM : Severity.LOW, "Error details disclosed",
+                        "The response contains a " + trace.name() + " (status " + status
+                                + "); it reveals code, paths or queries."));
+                break;
+            }
+        }
+        if (!html) {
+            return;
+        }
+        if (status < 300 && LISTING.matcher(body).find()) {
+            issues.add(issue(entry, Severity.LOW, "Directory listing",
+                    "The server lists the files of this directory."));
+        }
+        if (PASSWORD_FIELD.matcher(body).find() && (!entry.tls() || HTTP_FORM.matcher(body).find())) {
+            issues.add(issue(entry, Severity.MEDIUM, "Password form over HTTP", (entry.tls()
+                    ? "A page with a password field has a form that is sent to an http:// address"
+                    : "The page with the password field is served unencrypted")
+                    + "; the password can be read or the form changed on the way."));
+        }
+        if (entry.tls() && HTTP_SCRIPT.matcher(body).find()) {
+            issues.add(issue(entry, Severity.LOW, "Mixed active content",
+                    "An HTTPS page loads a script or frame from an http:// address."));
         }
     }
 

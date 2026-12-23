@@ -269,6 +269,20 @@ class CliTest {
         }
     }
 
+    // ---- NDJSON does not depend on the terminal's charset ----
+
+    @Test
+    void eventsStayReadableOnAnAsciiTerminal(@TempDir Path dir) throws Exception {
+        String name = "\u00e7\u0131kt\u0131.json";
+        Path plan = writePlan(dir, """
+                { "steps": [ { "type":"export", "format":"json", "file":"%s" } ] }
+                """.formatted(name));
+        // LC_ALL=C, as in many CI containers
+        assertEquals(0, Cli.run(new String[]{"run", "--plan", plan.toString(), "--project", dir.resolve("proj").toString()},
+                new PrintStream(out, true, StandardCharsets.US_ASCII), new PrintStream(err, true, StandardCharsets.UTF_8)), stdout());
+        assertTrue(stdout().lines().map(line -> com.harpoon.core.Json.parse(line).toString()).anyMatch(e -> e.contains(name)), stdout());
+    }
+
     // ---- the plan is a strict contract (item 4) ----
 
     @Test

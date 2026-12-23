@@ -781,7 +781,18 @@ public final class Cli {
     }
 
     private static void emit(PrintStream out, Map<String, Object> event) {
-        out.println(Json.write(event));
+        // ASCII only: with LC_ALL=C (common in CI) the stream would turn other characters in a path or message into '?'
+        String json = Json.write(event);
+        StringBuilder line = new StringBuilder(json.length());
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c < 0x7F) {
+                line.append(c);
+            } else {
+                line.append(String.format("\\u%04x", (int) c));
+            }
+        }
+        out.println(line);
     }
 
     /** Parsed command line. */

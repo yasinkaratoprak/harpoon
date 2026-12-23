@@ -51,7 +51,10 @@ class BrowserLauncherTest {
         assertTrue(BrowserLauncher.command(BrowserLauncher.Family.CHROMIUM, bin, profile, 18080, "abcdef=")
                 .contains("--ignore-certificate-errors-spki-list=abcdef="));
         assertEquals(List.of(b, "-no-remote", "-profile", pr, "about:blank"),
-                BrowserLauncher.command(BrowserLauncher.Family.FIREFOX, bin, profile, 18080, null));
+                BrowserLauncher.command(BrowserLauncher.Family.FIREFOX, bin, profile, 18080, null, false));
+        // On Windows firefox.exe is a launcher that exits at once unless it is told to wait for the browser.
+        assertEquals(List.of(b, "-wait-for-browser", "-no-remote", "-profile", pr, "about:blank"),
+                BrowserLauncher.command(BrowserLauncher.Family.FIREFOX, bin, profile, 18080, null, true));
     }
 
     @Test void firefoxPreferencesSetHttpHttpsAndDoNotBypassLoopback() throws Exception {

@@ -396,6 +396,8 @@ plan error (exit `2`), never a silent default. So are a key the plan, step or `t
 }
 ```
 
+- `crawl` ends with status `error` (exit `3`) when its start page cannot be fetched, with the reason in `detail`; pages
+  that fail later are skipped.
 - `import` supports `har` and `openapi` (3.0/3.1, JSON or YAML). An OpenAPI import turns each operation into one
   request for the scan steps, using the document's examples; required values without an example get a visible
   placeholder. The target is the document's first absolute `http(s)` server URL, or `"server": "https://…"` on the

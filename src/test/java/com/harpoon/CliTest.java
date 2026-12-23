@@ -399,6 +399,24 @@ class CliTest {
     }
 
     @Test
+    void aCrawlThatCannotFetchItsStartPageIsAnError(@TempDir Path dir) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", HttpExchange::close);     // hangs up without an answer
+        server.start();
+        try {
+            Path plan = writePlan(dir, """
+                    { "steps": [ { "type":"scope", "rules":["127.0.0.1"] },
+                                 { "type":"crawl", "url":"http://127.0.0.1:%d/" }, { "type":"wait", "ms":0 } ] }
+                    """.formatted(server.getAddress().getPort()));
+            assertEquals(3, run("run", "--plan", plan.toString(), "--temp-project"), stdout());
+            assertTrue(stdout().contains("The start page could not be fetched: "), stdout());
+            assertTrue(stdout().contains("\"index\":2,\"type\":\"wait\",\"status\":\"ok\""), "later steps still run: " + stdout());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void relativeExportPathCannotEscapeProject(@TempDir Path dir) throws Exception {
         Path project = dir.resolve("proj");
         Path plan = writePlan(dir, """

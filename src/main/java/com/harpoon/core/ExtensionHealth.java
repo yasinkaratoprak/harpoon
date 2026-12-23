@@ -6,7 +6,9 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Tek bir eklentinin hook hatalarının kaydı: sınırlı bir halka tampon (son {@link #RING_SIZE} hata),
@@ -60,15 +62,18 @@ public final class ExtensionHealth {
     private final ArrayDeque<Error> ring = new ArrayDeque<>();
     private int totalErrors;
     private int consecutiveFailures;
+    /** Failures in a row per hook: the default onResponse always works and must not hide an onRequest that never does. */
+    private final Map<Hook, Integer> hookFailures = new EnumMap<>(Hook.class);
     private String autoDisableReason;
 
-    /** Başarılı bir hook çağrısı: ardışık hata sayacı sıfırlanır (geçmiş korunur). */
-    synchronized void recordSuccess() {
+    /** A successful call: resets the overall counter and the one of this hook (the history stays). */
+    synchronized void recordSuccess(Hook hook) {
         consecutiveFailures = 0;
+        hookFailures.remove(hook);
     }
 
     /**
-     * Bir hata kaydeder. Ardışık hata sayısı {@code threshold}'a ulaşır ve eklenti henüz
+     * Bir hata kaydeder. Ardışık hata sayısı (toplamda ya da bu hook için) {@code threshold}'a ulaşır ve eklenti henüz
      * otomatik devre dışı bırakılmamışsa {@code true} döner; çağıran eklentiyi devre dışı bırakmalıdır.
      */
     synchronized boolean recordFailure(Hook hook, Throwable t, int threshold) {
@@ -83,8 +88,9 @@ public final class ExtensionHealth {
         }
         totalErrors++;
         consecutiveFailures++;
-        if (autoDisableReason == null && consecutiveFailures >= threshold) {
-            autoDisableReason = "quarantined after " + consecutiveFailures + " consecutive failures (last: " + hook.label() + ": "
+        int inARow = Math.max(consecutiveFailures, hookFailures.merge(hook, 1, Integer::sum));
+        if (autoDisableReason == null && inARow >= threshold) {
+            autoDisableReason = "quarantined after " + inARow + " consecutive failures (last: " + hook.label() + ": "
                     + summarize(t) + ")";
             return true;
         }
@@ -94,6 +100,7 @@ public final class ExtensionHealth {
     /** Yeniden etkinleştirme: ardışık sayaç ve otomatik devre dışı durumu sıfırlanır; hata geçmişi kalır. */
     synchronized void reset() {
         consecutiveFailures = 0;
+        hookFailures.clear();
         autoDisableReason = null;
     }
 
@@ -105,7 +112,8 @@ public final class ExtensionHealth {
     synchronized Snapshot snapshot() {
         List<Error> recent = new ArrayList<>(ring);
         Collections.reverse(recent);
-        return new Snapshot(totalErrors, consecutiveFailures, autoDisableReason, List.copyOf(recent));
+        int inARow = hookFailures.values().stream().mapToInt(Integer::intValue).reduce(consecutiveFailures, Math::max);
+        return new Snapshot(totalErrors, inARow, autoDisableReason, List.copyOf(recent));
     }
 
     private static String summarize(Throwable t) {

@@ -35,7 +35,7 @@ import java.util.function.Consumer;
  *
  * <p>Hata gözlemi ve karantina: her hata (zaman aşımı dahil) {@link ExtensionHealth} halkasına hook, süre ve akış
  * kimliğiyle, ayrıca tanı günlüğüne yazılır. {@link #DEFAULT_AUTO_DISABLE_THRESHOLD} (veya kurucuya verilen
- * eşik) kadar ARDIŞIK hatadan sonra eklenti karantinaya alınır (devre dışı); bir başarılı çağrı sayacı sıfırlar;
+ * eşik) kadar ARDIŞIK hatadan sonra eklenti karantinaya alınır (devre dışı); aynı hook'un başarılı bir çağrısı sayacı sıfırlar;
  * {@link #setEnabled} ile yeniden etkinleştirmek sayacı ve karantinayı sıfırlar.
  *
  * <p>Manifest: bir proje dosyasıyla kurulduğunda ({@link #ExtensionManager(Path)}) her yükleme, etkinleştirme,
@@ -706,7 +706,7 @@ public final class ExtensionManager implements AutoCloseable {
             return o;
         }).thenApply(o -> switch (o.kind()) {
             case OK -> {
-                s.health.recordSuccess();
+                s.health.recordSuccess(hook);
                 byte[] r = o.value();
                 // null ya da içerik olarak aynı sonuç "değişiklik yok" demektir: orijinal referans korunur.
                 yield r == null || Arrays.equals(r, current) ? current : r.clone();   // copy out

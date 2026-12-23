@@ -150,6 +150,7 @@ class RequestAreaTest {
             return null;
         });
         assertEquals(request(BODY), nextReceived());
+        awaitAnalysis(tab);
     }
 
     @Test
@@ -166,6 +167,13 @@ class RequestAreaTest {
         });
         String sent = new String(nextReceived().getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
         assertEquals("ad=\u015f\u011f", sent.substring(sent.indexOf("\r\n\r\n") + 4));
+        awaitAnalysis(tab);
+    }
+
+    /** Closing the server earlier would leave an error dialog open for the tests that follow. */
+    private static void awaitAnalysis(TokenAnalyzerTab tab) throws Exception {
+        Button analyze = field(tab, "analyzeButton");
+        UiTestSupport.await("the end of the analysis", () -> !analyze.isDisable());
     }
 
     private void target(Tab tab) throws Exception {

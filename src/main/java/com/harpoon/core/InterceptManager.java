@@ -366,8 +366,9 @@ public final class InterceptManager {
         synchronized (pending) {
             pending.put(h.id, h);
         }
-        if (shutDown) {
-            // shutdown() may have emptied the queue between the caller's check and the insert above: release now.
+        if (shutDown || !enabled) {
+            // shutdown() or "Intercept off" may have emptied the queue between the caller's check and the insert
+            // above: release now, nobody would decide it any more.
             decide(h, h.wire);
             return h.decision;
         }
@@ -562,7 +563,7 @@ public final class InterceptManager {
             pool.execute(() -> {
                 boolean m = false;
                 try {
-                    m = !shutDown && !f.isDone() && matches(rules, e);
+                    m = enabled && !shutDown && !f.isDone() && matches(rules, e);
                 } catch (RuntimeException | StackOverflowError ex) {
                     // a broken rule must not stop traffic
                     LOG.log(System.Logger.Level.DEBUG, "Intercept rule evaluation failed", ex);

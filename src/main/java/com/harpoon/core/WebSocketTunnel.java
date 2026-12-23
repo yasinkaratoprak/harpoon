@@ -76,6 +76,7 @@ public final class WebSocketTunnel {
     private static final int MAX_FRAME_PAYLOAD = 8 * 1024 * 1024;
     private static final int MAX_CONTROL_FRAME_PAYLOAD = 125;
     private static final int HANDSHAKE_TIMEOUT_SECONDS = 15;
+    private static final int FLUSH_TIMEOUT_SECONDS = 5;
     private static final WriteBufferWaterMark RELAY_WATER_MARK = new WriteBufferWaterMark(256 * 1024, 1024 * 1024);
 
     private static final AtomicLong NEXT_CONNECTION_ID = new AtomicLong(1);
@@ -183,12 +184,19 @@ public final class WebSocketTunnel {
                     upstreamHeaders.add(h.getKey(), h.getValue());
                 }
             }
+            // Netty reads only the first line of a header on both legs: repeated lines become one list.
+            for (var name : new CharSequence[] {HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS}) {
+                String all = WebSocketHandshake.joined(clientReq.headers(), name);
+                if (all != null) {
+                    clientReq.headers().set(name, all);
+                }
+            }
             String subprotocols = clientReq.headers().get(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL);
             // Tarayıcı permessage-deflate önerdiyse (normal tarayıcı davranışı) hedefe de biz öneririz; iki bacak ayrı anlaşılır.
             boolean deflate = upstream != null && upstream.webSocketDeflate()
                     && WsDeflate.offered(clientReq.headers().get(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS));
             var deflateOffer = deflate
-                    ? new io.netty.handler.codec.http.websocketx.extensions.compression.PerMessageDeflateClientExtensionHandshaker(MAX_FRAME_PAYLOAD)
+                    ? WsDeflate.clientOffer(MAX_FRAME_PAYLOAD)
                     : null;
             if (deflateOffer != null) {
                 upstreamHeaders.set(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS, WsDeflate.header(deflateOffer.newRequestData()));
@@ -196,7 +204,8 @@ public final class WebSocketTunnel {
 
             long connectionId = NEXT_CONNECTION_ID.getAndIncrement();
             WebSocketClientHandshaker clientHandshaker = WebSocketClientHandshakerFactory.newHandshaker(
-                    target, WebSocketVersion.V13, subprotocols, deflate, upstreamHeaders, MAX_FRAME_PAYLOAD);
+                    target, WebSocketVersion.V13, subprotocols, deflate, upstreamHeaders, MAX_FRAME_PAYLOAD,
+                    true, false, -1, false, false); // Netty's defaults, except no generated Origin
 
             Channel clientChannel = ctx.channel();
             ProxyHandler proxyHandler = upstream != null ? upstream.newProxyHandler() : null;
@@ -247,7 +256,8 @@ public final class WebSocketTunnel {
                                     try {
                                         clientHandshaker.finishHandshake(targetCtx.channel(), res);
                                         if (deflateOffer != null) {
-                                            var ext = WsDeflate.acceptClient(deflateOffer, res.headers().get(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS));
+                                            var ext = WsDeflate.acceptClient(deflateOffer,
+                                                    WebSocketHandshake.joined(res.headers(), HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS));
                                             if (ext != null) WsDeflate.install(targetCtx.pipeline(), ext.newExtensionEncoder(), ext.newExtensionDecoder());
                                         }
                                     } catch (RuntimeException e) {
@@ -428,16 +438,12 @@ public final class WebSocketTunnel {
             clientChannel.closeFuture().addListener(f -> {
                 cleanup(connectionId);
                 sessionRules.clearConnection(connectionId);
-                if (targetChannel.isActive()) {
-                    targetChannel.close();
-                }
+                closeWhenFlushed(targetChannel);
             });
             targetChannel.closeFuture().addListener(f -> {
                 cleanup(connectionId);
                 sessionRules.clearConnection(connectionId);
-                if (clientChannel.isActive()) {
-                    clientChannel.close();
-                }
+                closeWhenFlushed(clientChannel);
             });
             handshakeWrite.addListener(f -> {
                 if (!f.isSuccess()) {
@@ -455,6 +461,25 @@ public final class WebSocketTunnel {
             targetChannel.close();
             clientChannel.close();
         }
+    }
+
+    /**
+     * Closes {@code ch} once everything written to it has been sent, so the frames before a close frame are not lost;
+     * a peer that no longer reads keeps the connection for {@link #FLUSH_TIMEOUT_SECONDS} at most.
+     */
+    private static void closeWhenFlushed(Channel ch) {
+        if (!ch.isActive()) {
+            return;
+        }
+        try {
+            ScheduledFuture<?> limit = ch.eventLoop().schedule(() -> ch.close(), FLUSH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            ch.closeFuture().addListener(f -> limit.cancel(false));
+        } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
+            ch.close();
+            return;
+        }
+        ch.config().setAutoRead(false);
+        ch.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
     }
 
     private static void cleanup(long connectionId) {
@@ -676,19 +701,16 @@ public final class WebSocketTunnel {
                     emitHistory(next.opcode(), next.payload());
                     boolean handshakeDone = opposite != null && opposite.closeSentToPeer;
                     if (peer.isActive()) {
-                        ChannelFuture wf = peer.writeAndFlush(next.frame());
+                        peer.writeAndFlush(next.frame());
                         if (handshakeDone) {
-                            wf.addListener(ChannelFutureListener.CLOSE);
-                            releaseRemainingQueue();
-                            ctx.close();
+                            closeWhenFlushed(peer);
+                            closeWhenFlushed(ctx.channel());
                         } else {
                             // Karşı tarafın RFC 6455 Close yanıtını göndermesine fırsat tanı; yanıt gelmezse 2 sn sonra kapat.
                             ctx.channel().config().setAutoRead(false);
                             ctx.executor().schedule(() -> {
-                                if (peer.isActive()) {
-                                    peer.close();
-                                }
-                                ctx.close();
+                                closeWhenFlushed(peer);
+                                closeWhenFlushed(ctx.channel());
                             }, 2, TimeUnit.SECONDS);
                         }
                     } else {
@@ -768,9 +790,7 @@ public final class WebSocketTunnel {
             // bu taraf hangi sebeple kapanmış olursa olsun karşı tarafı da kapat, kayıtları temizle.
             releaseRemainingQueue();
             cleanup(connectionId);
-            if (peer.isActive()) {
-                peer.close();
-            }
+            closeWhenFlushed(peer);
         }
 
         @Override

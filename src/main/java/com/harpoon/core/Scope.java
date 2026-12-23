@@ -182,7 +182,8 @@ public final class Scope {
                 return false;
             }
         }
-        return !r.equals(".") && !r.contains("..");
+        // Hosts are compared without their root dot, so a rule that ends with one would never match.
+        return !r.endsWith(".") && !r.contains("..");
     }
 
     /**
@@ -252,7 +253,8 @@ public final class Scope {
         // "[2001:db8::1]" ve "[2001:db8::]/32": köşeli parantez yalnızca yazım kolaylığı, kural parantezsiz saklanır.
         if (r.startsWith("[")) {
             int close = r.indexOf(']');
-            if (close > 1) {
+            // Anything else after the bracket ("[::1]:443") must not be glued on: it would become another address.
+            if (close > 1 && (close == r.length() - 1 || r.charAt(close + 1) == '/')) {
                 return r.substring(1, close) + r.substring(close + 1);
             }
         }

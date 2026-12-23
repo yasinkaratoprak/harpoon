@@ -160,4 +160,29 @@ class ScopeTest {
         assertTrue(s.contains("api.example.com."));
         assertFalse(s.contains("example.org."));
     }
+
+    @Test
+    void aBracketedIpv6RuleWithAPortIsNotAnotherAddress() {
+        for (String bad : new String[] {"[2001:db8::1]:8080", "[::1]:443", "[10.0.0.1]5", "[[::1]]"}) {
+            assertFalse(Scope.isValidRule(bad), bad);
+            assertFalse(Scope.isAddressRule(bad), bad);
+        }
+        Scope s = new Scope();
+        s.add("[2001:db8::1]:8080");
+        s.add("[10.0.0.1]5");
+        assertFalse(s.contains("2001:db8::1:8080"));
+        assertFalse(s.contains("10.0.0.15"));
+        s.add("[2001:db8::1]");
+        s.add("[2001:db9::]/32");
+        assertTrue(s.contains("2001:db8::1"));
+        assertTrue(s.contains("2001:db9::7"));
+    }
+
+    @Test
+    void aRuleThatCanNeverMatchBecauseOfItsRootDotIsReportedAsInvalid() {
+        for (String bad : new String[] {"example.com.", "*.example.com.", "localhost.", "10.0.0.1."}) {
+            assertFalse(Scope.isValidRule(bad), bad);
+        }
+        assertTrue(Scope.isValidRule("example.com"));
+    }
 }

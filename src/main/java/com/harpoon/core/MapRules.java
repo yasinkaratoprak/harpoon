@@ -178,7 +178,9 @@ public final class MapRules {
         if (start.length == 3 && !r.pathFrom().isEmpty() && start[1].startsWith(r.pathFrom())) {
             String rest = start[1].substring(r.pathFrom().length());
             String to = r.pathTo().isEmpty() ? "/" : r.pathTo();
-            String newPath = to.endsWith("/") && rest.startsWith("/") ? to + rest.substring(1) : to + rest;
+            String newPath = to.endsWith("/") && rest.startsWith("/") ? to + rest.substring(1)
+                    : r.pathFrom().endsWith("/") && !to.endsWith("/") && !rest.isEmpty() && !rest.startsWith("/")
+                            && !rest.startsWith("?") ? to + "/" + rest : to + rest;
             if (newPath.isEmpty()) newPath = "/";
             head = start[0] + " " + newPath + " " + start[2] + text.substring(lineEnd);
         }
@@ -218,6 +220,10 @@ public final class MapRules {
             head.append(new String(line.strip().getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1)).append("\r\n");
         }
         if (!hasType && !contentType.isEmpty()) head.append("Content-Type: ").append(contentType).append("\r\n");
+        if (status < 200 || status == 204 || status == 304) {
+            // These never have a body (RFC 9112, 6.3): its bytes would be read as the start of the next response.
+            return head.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1);
+        }
         head.append("Content-Length: ").append(body.length).append("\r\n\r\n");
         byte[] h = head.toString().getBytes(StandardCharsets.ISO_8859_1);
         byte[] out = java.util.Arrays.copyOf(h, h.length + body.length);

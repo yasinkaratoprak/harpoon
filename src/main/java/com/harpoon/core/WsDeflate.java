@@ -5,6 +5,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelPipeline;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.compression.ZlibCodecFactory;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.ContinuationWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
@@ -63,6 +64,15 @@ final class WsDeflate {
             if (ext != null) return ext;
         }
         return null;
+    }
+
+    /**
+     * Harpoon's offer to the target: Netty's defaults, except that the target may answer with
+     * {@code client_no_context_takeover}, which RFC 7692 (7.1.1.2) allows without an offer.
+     */
+    static PerMessageDeflateClientExtensionHandshaker clientOffer(int maxAllocation) {
+        return new PerMessageDeflateClientExtensionHandshaker(6, ZlibCodecFactory.isSupportingWindowSizeAndMemLevel(),
+                PerMessageDeflateServerExtensionHandshaker.MAX_WINDOW_SIZE, true, false, maxAllocation);
     }
 
     /**

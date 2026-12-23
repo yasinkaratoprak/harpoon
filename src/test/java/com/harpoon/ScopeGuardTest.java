@@ -467,4 +467,24 @@ class ScopeGuardTest {
         assertTrue(again.rules().contains("2001:db8::/48"), "brackets are only input sugar: " + again.rules());
         assertTrue(again.contains("www.example.com"));
     }
+
+    @Test
+    void aCarriedOverrideLetsOnlyOneOfTwoConcurrentRequestsOut() throws Exception {
+        ScopeGuard g = ScopeGuard.inMemory(new Scope(), null);
+        g.setMode(ScopeGuard.Mode.BLOCK);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            for (int i = 0; i < 20_000; i++) {
+                ScopeGuard.Carried carried = ScopeGuard.withOverride("approved once", ScopeGuard::carry);
+                var start = new java.util.concurrent.CyclicBarrier(2);
+                java.util.concurrent.Callable<Boolean> send = () -> {
+                    start.await(30, TimeUnit.SECONDS);
+                    return carried.run(ScopeGuard.Source.REQUESTER, () -> g.checkCurrent("out.example", 80)).allowed();
+                };
+                var a = pool.submit(send);
+                var b = pool.submit(send);
+                assertTrue(a.get(30, TimeUnit.SECONDS) ^ b.get(30, TimeUnit.SECONDS), "exactly one request goes out, round " + i);
+                assertFalse(carried.hasOverride());
+            }
+        }
+    }
 }

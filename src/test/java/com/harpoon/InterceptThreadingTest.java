@@ -446,4 +446,30 @@ class InterceptThreadingTest {
         set.setTimeoutSeconds(999_999_999_999L);
         assertEquals(86_400, set.timeoutSeconds());
     }
+
+    @Test
+    void messagesStillBeingEvaluatedWhenInterceptIsSwitchedOffAreNotHeld() throws Exception {
+        InterceptManager im = new InterceptManager();
+        try {
+            im.setHoldAllRequests(false);
+            im.setListener(h -> { }); // a held message would wait for the user
+            // The first rule is slow on purpose (it runs into the regex step budget), the second one matches.
+            im.setRules(List.of(new Rule(true, RuleDirection.REQUEST, "body:re:\"(a+)+$\""),
+                    new Rule(true, RuleDirection.REQUEST, "body:secret")));
+            im.setEnabled(true);
+            byte[] slow = b("POST / HTTP/1.1\r\nHost: h\r\n\r\nsecret" + "a".repeat(40) + "!");
+            List<CompletableFuture<byte[]>> all = new ArrayList<>();
+            for (int i = 0; i < 200; i++) {
+                all.add(im.submit("example.com", 80, false, slow));
+            }
+            im.setEnabled(false);
+            im.releaseAll();
+            for (CompletableFuture<byte[]> f : all) {
+                assertSame(slow, f.get(30, TimeUnit.SECONDS), "sent unchanged");
+            }
+            assertEquals(0, im.pending().size());
+        } finally {
+            im.shutdown();
+        }
+    }
 }

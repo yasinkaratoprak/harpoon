@@ -1,5 +1,6 @@
 package com.harpoon;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import com.harpoon.core.Engine;
 import com.harpoon.core.Entry;
 import com.harpoon.core.MapRules;
@@ -209,5 +210,26 @@ class MapRulesTest {
         assertThrows(IllegalArgumentException.class, () -> mock("", true, "", "", 200, "", ""), "a host pattern is required");
         assertThrows(IllegalArgumentException.class, () -> new Rule(true, Kind.MAP_LOCAL, "", "*", "", "", 200, "", "", "", "", 0, "", "", false, "", ""));
         assertThrows(IllegalArgumentException.class, () -> mock("", true, "*", "", 200, "no colon line", ""));
+    }
+
+    @Test
+    void mapRemoteKeepsTheSlashBetweenTheNewPrefixAndTheRest() {
+        for (String[] c : new String[][] {{"/api/", "/v2", "/api/users", "/v2/users"}, {"/api/", "/v2", "/api/", "/v2"},
+                {"/api/", "/v2", "/api/?q=1", "/v2?q=1"}, {"/api", "/v2", "/api/users", "/v2/users"},
+                {"/api", "/v2/", "/api/users", "/v2/users"}, {"/api", "/v2", "/api2", "/v22"}, {"/api/", "", "/api/users", "/users"}}) {
+            Rule r = new Rule(true, Kind.MAP_REMOTE, "", "*", "", "", 200, "", "", "http", "h.test", 80, c[0], c[1], true, "", "");
+            byte[] out = MapRules.remote(r, ("GET " + c[2] + " HTTP/1.1\r\nHost: a\r\n\r\n").getBytes(StandardCharsets.UTF_8)).wire();
+            assertTrue(text(out).startsWith("GET " + c[3] + " HTTP/1.1"), String.join(" ", c) + ": " + text(out));
+        }
+    }
+
+    @Test
+    void responsesThatCannotHaveABodyAreMockedWithoutOne() {
+        for (int status : new int[] {101, 204, 304}) {
+            String out = text(MapRules.mock(mock("", true, "*", "", status, "X-A: 1", "ok")));
+            assertTrue(out.endsWith("X-A: 1\r\n\r\n") || out.endsWith("\r\n\r\n") && out.contains("X-A: 1"), out);
+            assertFalse(out.contains("Content-Length"), out);
+        }
+        assertTrue(text(MapRules.mock(mock("", true, "*", "", 200, "", ""))).contains("Content-Length: 0"));
     }
 }

@@ -21,6 +21,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Küçük bir "bant dışı etkileşim" (out-of-band) dinleyicisi: token başına gelen DNS sorgularını
@@ -62,6 +64,8 @@ public final class OobServer implements OobBackend, Closeable {
     private Thread dnsThread;
     private HttpServer httpServer;
     private HttpsServer apiServer;
+    /** One virtual thread per connection: a client that never finishes its request holds up nobody else. */
+    private ExecutorService httpExecutor;
     private volatile boolean running;
     private volatile String remoteApiKey;
     /** When set, {@code /api/*} is served only over HTTPS on {@link #apiTlsPort} (SR-02). */
@@ -176,7 +180,9 @@ public final class OobServer implements OobBackend, Closeable {
             if (remoteApiKey != null && apiTlsContext == null) {
                 httpServer.createContext(API_CONTEXT, this::handleApi);
             }
-            httpServer.setExecutor(null);
+            httpExecutor = Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("harpoon-oob-http-", 0).factory());
+            httpServer.setExecutor(httpExecutor);
             if (remoteApiKey != null && apiTlsContext != null) {
                 InetSocketAddress apiBind = bindAddr == null
                         ? new InetSocketAddress(apiTlsPort)
@@ -184,7 +190,7 @@ public final class OobServer implements OobBackend, Closeable {
                 apiServer = HttpsServer.create(apiBind, 0);
                 apiServer.setHttpsConfigurator(new HttpsConfigurator(apiTlsContext));
                 apiServer.createContext(API_CONTEXT, this::handleApi);
-                apiServer.setExecutor(null);
+                apiServer.setExecutor(httpExecutor);
             }
             httpServer.start();
             if (apiServer != null) {
@@ -209,6 +215,7 @@ public final class OobServer implements OobBackend, Closeable {
                     e.addSuppressed(stopFailure);
                 }
             }
+            stopHttpExecutor();
             dnsSocket = null;
             dnsThread = null;
             httpServer = null;
@@ -296,10 +303,18 @@ public final class OobServer implements OobBackend, Closeable {
         if (apiServer != null) {
             apiServer.stop(0);
         }
+        stopHttpExecutor();
         dnsSocket = null;
         dnsThread = null;
         httpServer = null;
         apiServer = null;
+    }
+
+    private void stopHttpExecutor() {
+        if (httpExecutor != null) {
+            httpExecutor.shutdownNow();
+            httpExecutor = null;
+        }
     }
 
     @Override
@@ -524,17 +539,20 @@ public final class OobServer implements OobBackend, Closeable {
         socket.send(new DatagramPacket(response, response.length, packet.getAddress(), packet.getPort()));
     }
 
-    /** Sorgu adı token.baseDomain deseniyle eşleşiyorsa (büyük/küçük harf duyarsız) token'ı döner, yoksa null. */
+    /**
+     * The token of a query for {@code <token>.<baseDomain>} (any case), or null when the name is not ours. Labels in
+     * front of the token are allowed: {@code $(whoami).<token>.<baseDomain>} is how a blind injection sends data out,
+     * and the event's detail keeps the whole name.
+     */
     private String matchToken(String qname) {
-        String qnameLower = qname.toLowerCase(Locale.ROOT);
-        String baseLower = baseDomain.toLowerCase(Locale.ROOT);
-        int dot = qnameLower.indexOf('.');
-        if (dot <= 0) {
+        String name = qname.toLowerCase(Locale.ROOT);
+        String suffix = "." + baseDomain.toLowerCase(Locale.ROOT);
+        if (!name.endsWith(suffix)) {
             return null;
         }
-        String label = qnameLower.substring(0, dot);
-        String rest = qnameLower.substring(dot + 1);
-        return rest.equals(baseLower) ? label : null;
+        String prefix = name.substring(0, name.length() - suffix.length());
+        String token = prefix.substring(prefix.lastIndexOf('.') + 1);
+        return token.isEmpty() ? null : token;
     }
 
     /** Gelen sorguyu yanıtlayan, {@code ip}'ye işaret eden minimal bir A kaydı yanıtı üretir. */

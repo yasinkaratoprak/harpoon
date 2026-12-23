@@ -541,6 +541,9 @@ public final class Cli {
             }
             int port = uri.getPort() > 0 ? uri.getPort() : (tls ? 443 : 80);
             String path = uri.getRawPath() == null || uri.getRawPath().isBlank() ? "/" : uri.getRawPath();
+            if (uri.getRawQuery() != null) {
+                path += "?" + uri.getRawQuery();
+            }
             RequestSender sender = engine.senderFor(ScopeGuard.Source.CRAWLER);
             int[] pages = {0};
             CrawlerEngine.crawlBlocking(sender, engine.scope, host, port, tls, path,

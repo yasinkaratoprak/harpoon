@@ -35,7 +35,7 @@ public final class ListenAddress {
         if (a.startsWith("[") && a.endsWith("]")) {
             a = a.substring(1, a.length() - 1);
         }
-        if (a.isEmpty() || !Scope.isAddressRule(a) || a.contains("/")) {
+        if (a.isEmpty() || a.startsWith("[") || !Scope.isAddressRule(a) || a.contains("/")) {
             throw new IllegalArgumentException("Listen address must be an IP address such as " + LOOPBACK + " or "
                     + ALL_INTERFACES + ": " + address);
         }

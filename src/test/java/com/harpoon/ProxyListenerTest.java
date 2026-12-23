@@ -154,4 +154,12 @@ class ProxyListenerTest {
             return out.toString(StandardCharsets.UTF_8);
         }
     }
+
+    @Test
+    void aBracketedAddressWithAPortIsRefused() {
+        for (String bad : new String[] {"[::1]:8080", "[[::1]]", "[2001:db8::1]:443"}) {
+            assertThrows(IllegalArgumentException.class, () -> ListenAddress.requireLiteral(bad), bad);
+            assertThrows(IllegalArgumentException.class, () -> ProxyClientFilter.parse(bad), bad);
+        }
+    }
 }

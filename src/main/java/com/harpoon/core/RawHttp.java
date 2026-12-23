@@ -184,14 +184,19 @@ public final class RawHttp {
                 || !originalLength.equals(Integer.toString(originalBody))) {
             return modified;
         }
-        String fixed = CONTENT_LENGTH.matcher(modifiedHead).replaceFirst("Content-Length: " + modifiedBody);
+        String fixed = CONTENT_LENGTH.matcher(modifiedHead).replaceAll("Content-Length: " + modifiedBody);
         return join(new StringBuilder(fixed).append("\r\n\r\n"),
                 Arrays.copyOfRange(modified, modifiedSplit + 4, modified.length));
     }
 
+    /** The Content-Length value (repeated identical ones count once), "a, b" for conflicting ones, or {@code null}. */
     private static String declaredContentLength(String head) {
         Matcher m = CONTENT_LENGTH.matcher(head);
-        return m.find() ? m.group(1).trim() : null;
+        java.util.Set<String> values = new java.util.LinkedHashSet<>();
+        while (m.find()) {
+            values.add(m.group(1).trim());
+        }
+        return values.isEmpty() ? null : String.join(", ", values);
     }
 
     private static void addHeaders(HttpHeaders headers, String[] lines) {
@@ -266,14 +271,13 @@ public final class RawHttp {
         if (CHUNKED.matcher(head).find()) {
             return head;
         }
-        Matcher m = CONTENT_LENGTH.matcher(head);
-        if (m.find()) {
-            String existing = m.group(1).trim();
+        String existing = declaredContentLength(head);
+        if (existing != null) {
             if (!isDigitsOrEmpty(existing)) {
-                // Kullanıcı/fuzzer sayısal olmayan bir Content-Length verdiyse üzerine yazma ve ikinci başlık ekleme.
+                // A non-numeric value or conflicting headers are deliberate: do not overwrite, do not add another one.
                 return head;
             }
-            return m.replaceFirst("Content-Length: " + length);
+            return CONTENT_LENGTH.matcher(head).replaceAll("Content-Length: " + length);
         }
         return length > 0 ? head + "\r\nContent-Length: " + length : head;
     }

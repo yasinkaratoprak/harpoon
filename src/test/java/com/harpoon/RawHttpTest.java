@@ -66,4 +66,19 @@ class RawHttpTest {
         assertEquals("GET / HTTP/1.1\r\nA: 1\r\n\r\n",
                 new String(RawHttp.fromView("GET / HTTP/1.1\r\nA: 1", StandardCharsets.UTF_8), StandardCharsets.UTF_8));
     }
+
+    @Test
+    void repeatedIdenticalContentLengthsStayInStep() {
+        String text = "POST / HTTP/1.1\nContent-Length: 5\nContent-Length: 5\n\nhello!";
+        String wire = "POST / HTTP/1.1\r\nContent-Length: 6\r\nContent-Length: 6\r\n\r\nhello!";
+        assertEquals(wire, new String(RawHttp.fromView(text, StandardCharsets.UTF_8), StandardCharsets.UTF_8));
+        byte[] original = text.replace("!", "").replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] modified = text.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8);
+        assertEquals(wire, new String(RawHttp.refreshStaleContentLength(original, modified), StandardCharsets.UTF_8));
+        // Conflicting values are a deliberate framing test and are sent as written.
+        String conflict = "POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 9\r\n\r\nhello!";
+        assertEquals(conflict, new String(RawHttp.fromView(conflict, StandardCharsets.UTF_8), StandardCharsets.UTF_8));
+        assertEquals(conflict, new String(RawHttp.refreshStaleContentLength(original,
+                conflict.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8));
+    }
 }

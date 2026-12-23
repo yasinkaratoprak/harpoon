@@ -9,8 +9,55 @@ All notable changes to Harpoon are listed here. The format follows
 ### Added
 - Passive scan: error details (stack traces, PHP/.NET/SQL errors), directory listings, password forms and Basic authentication over HTTP, session tokens in URLs and mixed active content. A `--fail-on` run may report more than before.
 - Scan jobs and CLI plans can run the enabled custom checks (checkbox in the scan dialog, `"customChecks": true` on a scan step); active ones only when marked safe, on GET/HEAD, within the job's request budget.
+- Requester: a Cancel button for a request that is waiting for its response.
+- A notice in the window when collections, tags or environments cannot be saved.
 
 ### Fixed
+- Requester keeps every exchange when you go back and send again, and names findings and saved requests after the tab.
+- Ports outside 1-65535 are refused with a message; they could leave Requester and Fuzzer unusable. An invalid upstream proxy is no longer saved.
+- Fuzzer sends requests over 400,000 characters complete, and opens results in Requester with the target that was attacked.
+- Intercept and WebSocket: "Forward all" and switching off now send your edits.
+- Local/Mock rules: the Enabled box, Remove, Up and Down work after a rule was switched on or off.
+- Cookie jar, Collections, OOB, Extensions and the audit trail keep selection, form or sort order while they update.
+- JWT shows the decoded header unchanged, search finds the right text after an edit, and Clear in Diff stops a running comparison.
+- AI assistant, OOB and OpenAPI show the actual reason of an error.
+- Empty tables and trees say what to do next; scan states are readable in the light theme.
+- Backups and Clear history finish while the project keeps recording traffic.
+- A project above the archive limits is refused at once instead of after copying gigabytes to the temporary folder.
+- Opening the same old project from two places at once no longer breaks History, findings or the audit trail.
+- Saving findings stays fast in projects with thousands of them.
+- A backlog of large messages no longer exhausts memory and loses History entries.
+- History keeps working after an error in a single read or write, and closing Harpoon during a long write no longer loses queued entries.
+- Responses whose header lines end with a bare LF are accepted instead of answered with 502.
+- A WebSocket target that cannot be reached or fails the handshake is answered with 502 and the reason.
+- Active scan: fewer false findings for encoded reflections, pages that mention SQL, WAF delays and block pages, and `Location` headers without a redirect status.
+- Active scan: finds script-context reflections, more database errors, directory traversal behind common filters and scheme-relative open redirects.
+- Active scan, custom checks and access control tests no longer send `If-None-Match` or `If-Modified-Since` from the recorded request, which hid findings behind a 304.
+- Access control test and identity matrix: login forms are recognised, a sign-in link is no longer taken for a refusal, and session rules that log the recorded user in do not affect the result.
+- Session macros: tokens with `+`, `&` or HTML entities reach the server unchanged, and a login that extracts nothing no longer overwrites the credential.
+- Session rules replace the credential in every matching header line, and a slow login macro no longer holds back responses of other hosts.
+- OAuth2: a refresh answered with an HTML error page falls back to client credentials.
+- Cookie jar: cookies typed for `bücher.example` or `example.com.` are sent, and requests with bare LF line endings keep their body.
+- A cookie jar, extension list or OAuth secrets file that cannot be read is no longer replaced by an empty one; a damaged file is kept with `.corrupt-` in its name.
+- Extensions: reloading an edited extension keeps its settings, and a project's extension list can no longer grant a capability the extension does not ask for.
+- OOB: URLs show the loopback address when the configured one is not on this computer.
+- DNS overrides and network shaping are saved in one step, so they are never read half-written.
+- Passive scan: more directory listings and stack traces are recognised, and words and paths are no longer reported as secrets.
+- Crawler: follows meta refresh and lists forms with an unquoted action.
+- Token Analyzer: repeated tokens lower the entropy estimate.
+- Fuzzer: number ranges near the limits of 64-bit integers, cartesian attacks with an empty payload set and markers that span lines work; payload rules can be moved during an attack, and attack names with a colon can be saved on Windows.
+- Pasted curl commands may contain host names with an underscore and Windows line breaks.
+- Mutation Matrix: the CSV export no longer cuts the header column.
+- Raw requester: late bytes of the previous response are no longer shown as the next one, and a `100 Continue` between two writes no longer cuts off a slow final response.
+- HTTP/2 expert view: server settings from several SETTINGS frames are merged.
+- Collections: a request sent at the moment Cancel is pressed is cancelled too.
+- Browser crawler: URLs with characters such as `{ } | [ ]`, non-ASCII start URLs and hosts with an underscore are crawled instead of blocked.
+- Browser crawler: redirects and frames no longer use up the page limit, and a page skipped during a long delay no longer stops the crawl.
+- Browser state: stored items named `key`, `length` and similar are read and kept in snapshots.
+- Browser launcher: Firefox on Windows is tracked until it closes, so its profile is not deleted while it runs.
+- `harpoon run` exits with 3 after Ctrl+C or SIGTERM and after an out-of-memory error, as documented; `crawl` accepts hosts with an underscore.
+- Actions: nothing runs after the project is closed, and every action has its own `auditId` in `actions.db`.
+- Project archives: export refuses files whose names differ only by case, because such an archive could not be restored.
 - Large HTTPS downloads no longer reach the browser with parts swapped, and a slow client no longer makes the response pile up in memory.
 - HTTP/2 targets may send more than 64 KiB ahead; many parallel downloads no longer fail with 502.
 - Slow uploads and paused downloads are no longer cut off after 60 seconds, and quiet event streams stay open.

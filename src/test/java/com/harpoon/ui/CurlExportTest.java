@@ -118,7 +118,9 @@ class CurlExportTest {
         assertFalse(post.contains("LOCAL FILE") || post.toLowerCase().contains("content-type"), post);
 
         String lines = received(dir, port -> entry(port, "PUT", "/", "Content-Type: text/plain\r\n", "it's\r\nline 2\n"));
-        assertTrue(lines.endsWith("\r\n\r\nit's\r\nline 2\n"), lines);
+        // The sh that comes with Git for Windows drops CR from the command itself.
+        String lineBreak = System.getProperty("os.name").startsWith("Windows") ? "\n" : "\r\n";
+        assertTrue(lines.endsWith("\r\n\r\nit's" + lineBreak + "line 2\n"), lines);
 
         assertTrue(received(dir, port -> withoutRequest(port, ODD_PATH)).startsWith("GET " + ODD_PATH + " HTTP/1.1\r\n"));
         // The server keeps the connection open, so a curl that waits for a body never ends.

@@ -256,4 +256,32 @@ class FuzzerEngineTest {
                 }, () -> { });
         assertTrue(latch.await(10, TimeUnit.SECONDS));
     }
+
+    @Test
+    void stopSendsNothingMoreWhileAnAnswerIsStillOutstanding() throws Exception {
+        FuzzerTemplate t = FuzzerTemplate.parse("GET /?q=§x§ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        List<List<String>> combos = AttackType.SINGLE.combinations(1, List.of(List.of("a", "b", "c")),
+                List.of(t.baseValue(0)));
+        var sent = new java.util.concurrent.atomic.AtomicInteger();
+        var worker = new java.util.concurrent.CompletableFuture<Thread>();
+        var answer = new java.util.concurrent.CompletableFuture<byte[]>();
+        CountDownLatch done = new CountDownLatch(1);
+        FuzzerEngine.Handle handle = FuzzerEngine.run((host, port, tls, wire) -> {
+            sent.incrementAndGet();
+            worker.complete(Thread.currentThread());
+            return answer;
+        }, "127.0.0.1", 1, false, t, StandardCharsets.UTF_8, combos, 1, r -> { }, done::countDown);
+
+        // The worker now waits for the only free slot, past the point where it looked at the stop flag.
+        Thread w = worker.get(10, TimeUnit.SECONDS);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (w.getState() != Thread.State.WAITING && System.nanoTime() < until) {
+            Thread.onSpinWait();
+        }
+        handle.cancel();
+        answer.complete("HTTP/1.1 200 OK\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+
+        assertTrue(done.await(10, TimeUnit.SECONDS), "a stopped run still ends");
+        assertEquals(1, sent.get(), "nothing is sent after Stop");
+    }
 }

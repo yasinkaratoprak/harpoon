@@ -51,6 +51,7 @@ public final class FuzzerEngine {
             for (List<String> values : combinations) {
                 id++;
                 final int rid = id;
+                gate.acquireUninterruptibly();     // before the check: Stop may come while waiting for a free slot
                 if (cancelled.get()) {
                     // Kalan (henüz gönderilmemiş) tüm kombinasyonlar tek seferde düşülür; boş döngü yok.
                     int unprocessed = combinations.size() - (rid - 1);
@@ -59,7 +60,6 @@ public final class FuzzerEngine {
                     }
                     break;
                 }
-                gate.acquireUninterruptibly();
                 long start = System.currentTimeMillis();
                 byte[] wire;
                 try {

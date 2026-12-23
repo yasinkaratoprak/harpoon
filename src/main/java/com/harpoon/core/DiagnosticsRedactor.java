@@ -39,10 +39,11 @@ public final class DiagnosticsRedactor {
 
     private static final String CREDENTIAL_NAME = "(?:api[_-]?key|(?:access|auth|refresh|id)[_-]?token|client[_-]?secret|password|passwd|secret)";
 
+    // Dize içindeki değerde kaçışlar iki kat yazılır (\\\"); değer yalnız tek kaçışlı tırnakta biter
     // JSON üyesi: "password":"...", "token":123 ya da dize içinde \"token\":\"...\"; tırnaklar kalır ki JSON geçerli kalsın
     private static final Pattern JSON_CREDENTIAL = Pattern.compile(
             "(?i)(?<![A-Za-z0-9])((?:" + CREDENTIAL_NAME + "|token)(\\\\?[\"'])\\s*:\\s*)(?:" + QUOTED_VALUE
-                    + "|\\\\\"[^\"\\\\]*+\\\\\"|\\\\?[\"'][^\\s\"',;\\\\]+|-?[0-9][0-9.eE+-]*)");
+                    + "|\\\\\"[^\"\\\\]*+(?:\\\\\\\\(?:\\\\\\\\|\\\\\"|[^\"\\\\])[^\"\\\\]*+){0,200}+\\\\\"|\\\\?[\"'][^\\s\"',;\\\\]+|-?[0-9][0-9.eE+-]*)");
 
     // Yaygın anahtar-değer parametreleri: api_key=..., password=..., secret: ...
     private static final Pattern GENERIC_CREDENTIAL = Pattern.compile(

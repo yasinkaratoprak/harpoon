@@ -7,8 +7,8 @@ import java.util.regex.Pattern;
 /** Heuristic defence in depth. The user reviews every payload, including project regex matches. */
 public final class AiRedactor {
     public record Result(String text, int count) { }
-    /** Quoted text in which a backslash escapes the next character, and the same inside a JSON string (\"...\"). */
-    private static final String QUOTED = "\"[^\"\\\\\\r\\n]{0,4096}+(?:\\\\.[^\"\\\\\\r\\n]{0,4096}+){0,200}+\"|\\\\\"[^\"\\\\\\r\\n]{0,4096}+\\\\\"";
+    /** Quoted text in which a backslash escapes the next character, and the same inside a JSON string (\"...\"), where escapes are doubled. */
+    private static final String QUOTED = "\"[^\"\\\\\\r\\n]{0,4096}+(?:\\\\.[^\"\\\\\\r\\n]{0,4096}+){0,200}+\"|\\\\\"[^\"\\\\\\r\\n]{0,4096}+(?:\\\\\\\\(?:\\\\\\\\|\\\\\"|[^\"\\\\\\r\\n])[^\"\\\\\\r\\n]{0,4096}+){0,200}+\\\\\"";
     private static final String VALUE = "(?:" + QUOTED + "|'[^'\\r\\n]{0,4096}'|[^\\s&,;<>]{1,4096})";
     private static final List<Pattern> BUILTIN = List.of(
             Pattern.compile("(?im)(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key)\\s*:[^\\r\\n]*(?:\\r?\\n[ \\t]+[^\\r\\n]*)*"),

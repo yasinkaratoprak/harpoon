@@ -33,7 +33,7 @@ public record AiSuggestion(Kind kind, long entryId, String text) {
 
     private static final Pattern LIST_MARKER = Pattern.compile("^(?:[-*•>]+|\\d{1,2}[.)])\\s+");
     private static final Pattern NOTE = Pattern.compile(
-            "(?i)^add (?:a )?note to (?:entry|request) #?(\\d{1,18})\\s*[:\\-–—]\\s*(.+)$");
+            "(?i)^[*`]*add (?:a )?note to (?:entry|request) [*`]*#?(\\d{1,18})[*`]*\\s*[:\\-–—][*`]*\\s*(.+)$");
     private static final Pattern REQUESTER = Pattern.compile(
             "(?i)^open (?:entry|request) #?(\\d{1,18}) in (?:the )?requester\\.?$");
 
@@ -64,11 +64,11 @@ public record AiSuggestion(Kind kind, long entryId, String text) {
             if (raw.length() > MAX_LINE_CHARS) {
                 continue;
             }
-            String line = raw.replace("*", "").replace("`", "").strip();
-            line = LIST_MARKER.matcher(line).replaceFirst("").strip();
+            // Markdown around the form is dropped; the note itself keeps its asterisks and backticks ("Allow-Origin: *").
+            String line = unwrap(LIST_MARKER.matcher(raw.strip()).replaceFirst("").strip());
             AiSuggestion s = null;
             Matcher note = NOTE.matcher(line);
-            Matcher requester = REQUESTER.matcher(line);
+            Matcher requester = REQUESTER.matcher(line.replace("*", "").replace("`", ""));
             if (note.matches()) {
                 String text = clean(note.group(2));
                 if (!text.isEmpty()) {
@@ -83,6 +83,15 @@ public record AiSuggestion(Kind kind, long entryId, String text) {
         }
         out.addAll(seen);
         return out;
+    }
+
+    private static String unwrap(String line) {
+        for (String mark : List.of("**", "*", "`")) {
+            if (line.length() > 2 * mark.length() && line.startsWith(mark) && line.endsWith(mark)) {
+                return line.substring(mark.length(), line.length() - mark.length()).strip();
+            }
+        }
+        return line;
     }
 
     /** One line of plain text: control characters removed, surrounding quotes dropped, length bounded. */

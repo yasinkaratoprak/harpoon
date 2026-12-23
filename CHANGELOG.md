@@ -74,6 +74,9 @@ All notable changes to Harpoon are listed here. The format follows
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
 - The command palette opens more than once per session.
+- AI prompts and the diagnostics log mask passwords and tokens in nested JSON to their end, also when they contain quotes or backslashes.
+- Notes proposed by the AI assistant keep `*` and backticks.
+- Checks with out-of-band callbacks no longer stop waiting for them when the requests themselves take long.
 - WebSocket replay never sends a second close frame, also when the server answers the first one at once.
 - Checklist: changing the status or the linked entries keeps a note that is not saved yet, and the filter works in Turkish.
 - Findings: the same CWE or OWASP category can be given to several findings in a row.

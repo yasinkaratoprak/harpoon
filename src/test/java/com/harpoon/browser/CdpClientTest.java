@@ -262,4 +262,46 @@ class CdpClientTest {
         assertFalse(Loopback.isLoopbackHost("localhost"));
         assertFalse(Loopback.isLoopbackHost(null));
     }
+
+    /** A handshake answered after the caller has given up must not leave an open connection behind. */
+    @Test
+    void aHandshakeAnsweredAfterTheCallerWasInterruptedIsClosed() throws Exception {
+        try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            Thread caller = new Thread(() -> {
+                try {
+                    CdpClient.connect("ws://127.0.0.1:" + server.getLocalPort() + "/devtools/browser/x").close();
+                } catch (java.io.IOException expected) {
+                    // interrupted
+                }
+            });
+            caller.start();
+            try (var socket = server.accept()) {
+                socket.setSoTimeout(10_000);
+                var in = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(),
+                        java.nio.charset.StandardCharsets.ISO_8859_1));
+                String key = null;
+                for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine()) {
+                    if (line.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:")) {
+                        key = line.substring(line.indexOf(':') + 1).strip();
+                    }
+                }
+                caller.interrupt();
+                caller.join(10_000);
+                String accept = java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-1")
+                        .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+                socket.getOutputStream().write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                        + "Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n")
+                        .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+                int read;
+                try {
+                    read = in.read();
+                } catch (java.net.SocketTimeoutException stillOpen) {
+                    read = 0;
+                } catch (java.io.IOException reset) {
+                    read = -1;
+                }
+                assertEquals(-1, read, "the client must close the connection");
+            }
+        }
+    }
 }

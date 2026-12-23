@@ -301,7 +301,8 @@ public final class NetworkControls {
                     case CLOSE -> ctx.close(p.promise());
                 }
             }
-            if (!queue.isEmpty()) schedule(ctx);
+            // A finished write may have queued the next one above and started the timer already.
+            if (!queue.isEmpty() && !scheduled) schedule(ctx);
         }
 
         @Override

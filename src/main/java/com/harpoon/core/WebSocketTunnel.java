@@ -221,7 +221,7 @@ public final class WebSocketTunnel {
                             if (tls) {
                                 p.addLast(WebSocketHandshake.tls(upstream, ch, host, port));
                             }
-                            p.addLast(new HttpClientCodec(16384, 32768, 8192));
+                            p.addLast(new HttpClientCodec(RawHttp.responseDecoderConfig(8192), false, false));
                             // As for any other response: a refusal can carry a whole error page.
                             p.addLast(new Upstream.ResponseAggregator(HttpMethod.GET));
                             p.addLast(new SimpleChannelInboundHandler<FullHttpResponse>() {

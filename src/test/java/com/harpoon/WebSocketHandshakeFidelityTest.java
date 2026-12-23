@@ -161,4 +161,81 @@ class WebSocketHandshakeFidelityTest {
             group.shutdownGracefully(0, 1, TimeUnit.SECONDS);
         }
     }
+
+    /**
+     * The browser closes, the target still sends {@code frames} of 64 KiB and its own close frame, all while the
+     * browser reads nothing; {@code browser} continues once Harpoon has relayed the target's close frame.
+     */
+    private void closeWithTrailingFrames(int frames, Peer browser) throws Exception {
+        Engine engine = new Engine(dir.resolve("global"), dir.resolve("project"), e -> { });
+        CompletableFuture<Void> targetClosed = new CompletableFuture<>();
+        try (ServerSocket server = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            int proxy;
+            try (ServerSocket s = new ServerSocket(0)) {
+                proxy = s.getLocalPort();
+            }
+            engine.setWsFrameListener(f -> {
+                if (f.direction().equals("S2C") && f.opcode().equals("CLOSE")) {
+                    targetClosed.complete(null);
+                }
+            });
+            engine.startProxy("127.0.0.1", proxy);
+            CompletableFuture<Void> done = new CompletableFuture<>();
+            CompletableFuture<String> seen = target(server, "", s -> {
+                assertEquals(0x88, s.getInputStream().read(), "the browser's close frame");
+                for (int i = 0; i < frames; i++) {
+                    s.getOutputStream().write(new byte[] {(byte) 0x82, 127, 0, 0, 0, 0, 0, 1, 0, 0});
+                    s.getOutputStream().write(new byte[65536]);
+                }
+                s.getOutputStream().write(new byte[] {(byte) 0x88, 2, 3, (byte) 0xe8});
+                done.get(30, TimeUnit.SECONDS);
+            });
+            String host = "127.0.0.1:" + server.getLocalPort();
+            try (Socket s = new Socket()) {
+                s.setReceiveBufferSize(8192);
+                s.connect(new java.net.InetSocketAddress("127.0.0.1", proxy), 10_000);
+                s.setSoTimeout(10_000);
+                s.getOutputStream().write(("GET http://" + host + "/ws HTTP/1.1\r\nHost: " + host
+                        + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                        + "Sec-WebSocket-Version: 13\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                String head = readHead(s.getInputStream());
+                assertTrue(head.startsWith("HTTP/1.1 101"), head);
+                s.getOutputStream().write(new byte[] {(byte) 0x88, (byte) 0x82, 0, 0, 0, 0, 3, (byte) 0xe8});
+                targetClosed.get(10, TimeUnit.SECONDS);
+                browser.talk(s);
+            } finally {
+                done.complete(null);
+            }
+            seen.get(10, TimeUnit.SECONDS);
+        } finally {
+            engine.close();
+        }
+    }
+
+    @Test
+    void framesSentBeforeTheTargetsCloseFrameAllReachABusyBrowser() throws Exception {
+        int frames = 14;
+        closeWithTrailingFrames(frames, s -> {
+            byte[] all = s.getInputStream().readAllBytes();
+            assertEquals(frames * (10 + 65536) + 4, all.length, "every frame and the close frame");
+            assertEquals((byte) 0x88, all[all.length - 4]);
+        });
+    }
+
+    @Test
+    void aBrowserThatStopsReadingDoesNotKeepTheConnectionOpen() throws Exception {
+        closeWithTrailingFrames(14, s -> {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            boolean closed = false;
+            while (!closed && System.nanoTime() < deadline) {
+                try {
+                    s.getOutputStream().write(0);
+                    TimeUnit.MILLISECONDS.sleep(50);
+                } catch (IOException e) {
+                    closed = true;
+                }
+            }
+            assertTrue(closed, "Harpoon gave up on the browser");
+        });
+    }
 }

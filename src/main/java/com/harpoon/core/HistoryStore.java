@@ -360,11 +360,19 @@ public final class HistoryStore implements AutoCloseable {
                     e.responseBody() == null ? e.response() : bodies.load(e.responseBody()), e.durationMillis());
         } catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
     }
-    private Entry spool(Entry e) throws java.io.IOException {
-        byte[] req = e.request(), res = e.response(); BodyStore.Ref rq = e.requestBody(), rs = e.responseBody();
-        if (rq == null && req != null && req.length > bodies.threshold()) { var value = bodies.store(req); req = value.preview(); rq = value.reference(); }
-        if (rs == null && res != null && res.length > bodies.threshold()) { var value = bodies.store(res); res = value.preview(); rs = value.reference(); }
-        return new Entry(e.id(), e.timeMillis(), e.tls(), e.host(), e.port(), e.method(), e.path(), e.status(), req, res, e.durationMillis(), rq, rs);
+    private Entry spool(Entry e) {
+        var req = spool(e.request(), e.requestBody()); var res = spool(e.response(), e.responseBody());
+        return new Entry(e.id(), e.timeMillis(), e.tls(), e.host(), e.port(), e.method(), e.path(), e.status(),
+                req.preview(), res.preview(), e.durationMillis(), req.reference(), res.reference());
+    }
+    /** Like proxied traffic, a message that cannot be stored (disk limit, disk error) is kept as a flagged preview. */
+    private BodyStore.Stored spool(byte[] wire, BodyStore.Ref reference) {
+        if (reference != null || wire == null || wire.length <= bodies.threshold()) return new BodyStore.Stored(wire, reference);
+        try { return bodies.store(wire); }
+        catch (java.io.IOException ex) {
+            LOGGER.warn("HistoryStore: only a preview of a {}-byte message is kept", wire.length, ex);
+            return new BodyStore.Stored(BodyStore.incomplete(wire, wire.length, "storage error: " + ex.getMessage()), null);
+        }
     }
     private <T> CompletableFuture<T> read(Function<Connection, T> fn) {
         CompletableFuture<T> f = new CompletableFuture<>();
@@ -455,14 +463,58 @@ public final class HistoryStore implements AutoCloseable {
         }
     }
 
+    /** Writes the batch in one transaction; if that fails, entry by entry, so only the entry at fault is lost. */
     private void insertBatch(List<PendingAdd> batch) {
+        List<Entry> stored = new ArrayList<>(batch.size());
+        for (PendingAdd item : batch) {
+            stored.add(spool(item.entry()));
+        }
+        try {
+            announce(batch, insert(stored));
+            return;
+        } catch (SQLException | RuntimeException ex) {
+            if (batch.size() > 1) {
+                LOGGER.warn("HistoryStore: a batch of {} entries failed, storing them one by one", batch.size(), ex);
+            } else {
+                logLost(batch.getFirst().entry(), ex);
+                return;
+            }
+        }
+        for (int i = 0; i < batch.size(); i++) {
+            try {
+                announce(List.of(batch.get(i)), insert(List.of(stored.get(i))));
+            } catch (SQLException | RuntimeException ex) {
+                logLost(batch.get(i).entry(), ex);
+            }
+        }
+    }
+
+    private static void logLost(Entry e, Exception ex) {
+        LOGGER.error("HistoryStore: failed to insert an entry (id=" + e.id() + ", host=" + e.host() + ")", ex);
+    }
+
+    private static void announce(List<PendingAdd> batch, List<Entry> assigned) {
+        for (int i = 0; i < assigned.size(); i++) {
+            Consumer<Entry> cb = batch.get(i).done();
+            if (cb == null) {
+                continue;
+            }
+            try {
+                cb.accept(assigned.get(i));
+            } catch (RuntimeException ex) {
+                LOGGER.error("HistoryStore: a listener failed for entry " + assigned.get(i).id(), ex);
+            }
+        }
+    }
+
+    /** One transaction: all entries are stored and returned with their ids, or none is. */
+    private List<Entry> insert(List<Entry> batch) throws SQLException {
         List<Entry> assigned = new ArrayList<>(batch.size());
         try {
             db.setAutoCommit(false);
             try (PreparedStatement ps = db.prepareStatement(INSERT_SQL, Statement.RETURN_GENERATED_KEYS);
                  PreparedStatement meta = db.prepareStatement(META_INSERT_SQL)) {
-                for (PendingAdd item : batch) {
-                    Entry e = spool(item.entry());
+                for (Entry e : batch) {
                     ps.setLong(1, e.timeMillis());
                     ps.setInt(2, e.tls() ? 1 : 0);
                     ps.setString(3, e.host());
@@ -500,26 +552,19 @@ public final class HistoryStore implements AutoCloseable {
                 }
             }
             db.commit();
-        } catch (SQLException | java.io.IOException ex) {
+            return assigned;
+        } catch (SQLException | RuntimeException ex) {
             try {
                 db.rollback();
-            } catch (SQLException ignored) {
+            } catch (SQLException rollbackFailed) {
+                ex.addSuppressed(rollbackFailed);
             }
-            long firstId = batch.isEmpty() ? 0 : batch.get(0).entry().id();
-            String firstHost = batch.isEmpty() ? "none" : batch.get(0).entry().host();
-            LOGGER.error("HistoryStore: failed to insert batch of " + batch.size()
-                    + " entries (first entry id=" + firstId + ", host=" + firstHost + ")", ex);
-            return;
+            throw ex;
         } finally {
             try {
                 db.setAutoCommit(true);
-            } catch (SQLException ignored) {
-            }
-        }
-        for (int i = 0; i < assigned.size(); i++) {
-            Consumer<Entry> cb = batch.get(i).done();
-            if (cb != null) {
-                cb.accept(assigned.get(i));
+            } catch (SQLException ex) {
+                LOGGER.warn("HistoryStore: could not leave the transaction", ex);
             }
         }
     }

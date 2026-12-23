@@ -358,12 +358,14 @@ public final class RawH1Sender {
             }
             x.pieces = WireText.pieces(x.request, o.splits(), o.chunkSize());
             exchanges.incrementAndGet();
-            current = x;
             if (fresh) {
+                current = x;
                 connect(x);
             } else {
                 Channel ch = channel;
                 ch.eventLoop().execute(() -> {
+                    // Only here: bytes read before this task still belong to the previous response (see startWrites).
+                    current = x;
                     armHardLimit(x, ch);
                     startWrites(x);
                 });

@@ -261,7 +261,7 @@ Harpoon stores configuration and engagement data strictly on the local filesyste
 ├── tls-secrets/                             <-- Per-host client keystore passwords (0600)
 ├── logs/                                    <-- Rotating redacted diagnostics logs (0700 / 0600)
 ├── checks/                                  <-- User global declarative checks (*.hcheck.json)
-└── extension-approvals.json                 <-- Approved extension source hashes
+└── extension-approvals.txt                  <-- Approved extension source hashes
 
 <project-folder>/                            <-- Engagement-Specific Directory
 ├── history.db                               <-- SQLite message history & meta index (WAL mode)
@@ -273,14 +273,14 @@ Harpoon stores configuration and engagement data strictly on the local filesyste
 ├── notebook.txt                            <-- Saved requests / Notebook vault
 ├── savedfilters.txt                         <-- Named History filter presets
 ├── hosts.txt                                <-- Static DNS hostname-to-IP overrides
-├── maprules.json                            <-- Map Local / Map Remote / Mock rules
-├── cookies.json                             <-- Observed & edited Cookie Jar state
+├── maplocal.txt                             <-- Map Local / Map Remote / Mock rules
+├── cookiejar.db                             <-- Observed & edited Cookie Jar state
 ├── tls-profiles.json                        <-- Per-host TLS settings
 ├── ws-sessions.json                         <-- Saved WebSocket replay sessions
 ├── checklist.json                           <-- OWASP WSTG v4.2 checklist progress
 ├── requester.db                              <-- Saved Requester collections (SQLite)
 ├── environments.json                        <-- Named environments & variables
-├── scans.db                                 <-- Active scan job queue (SQLite)
+├── scan-jobs.db                             <-- Active scan job queue (SQLite)
 ├── findings.db                              <-- Issue findings repository (SQLite)
 ├── checks/                                  <-- Project declarative checks (*.hcheck.json)
 ├── audit.db                                 <-- Append-only scope guard audit (SQLite)

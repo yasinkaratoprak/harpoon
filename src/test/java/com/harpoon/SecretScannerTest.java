@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SecretScannerTest {
@@ -121,5 +122,17 @@ class SecretScannerTest {
         assertTrue(elapsedMs < 5000, "SecretScanner.scan() should finish quickly, took " + elapsedMs + "ms");
         assertEquals(0, issues.stream().filter(i -> i.title().contains("JWT")).count(),
                 "this adversarial input contains no real dots, so it should not match as a JWT");
+    }
+
+    @Test
+    void wordsNextToASecretNameAreNotSecrets() {
+        for (String body : List.of("{\"forgot_password\":\"/account/forgot-password/reset\"}",
+                "{\"password\":\"forgotPasswordResetInstructions\"}", "data-secret=\"toggle-password-visibility-button-2\"",
+                "api_key=YOUR_API_KEY_GOES_HERE_PLEASE", "{\"api_key\":\"/api/v2/documentation/authentication\"}")) {
+            assertTrue(SecretScanner.scan(entry(body)).isEmpty(), body + ": " + SecretScanner.scan(entry(body)));
+        }
+        for (String body : List.of("password=SuperSecretProd2026Pass", "secret=9f8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")) {
+            assertFalse(SecretScanner.scan(entry(body)).isEmpty(), body);
+        }
     }
 }

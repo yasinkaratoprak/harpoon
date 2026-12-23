@@ -34,7 +34,7 @@ class BrowserStateChromiumSmokeTest {
         site.createContext("/app", exchange -> {
             exchange.getResponseHeaders().add("Set-Cookie", "sid=server-session; Path=/; HttpOnly");
             CdpClientChromiumSmokeTest.respond(exchange, "text/html",
-                    "<!doctype html><title>State</title><script>localStorage.setItem('seed','1');sessionStorage.setItem('tab','a');</script>");
+                    "<!doctype html><title>State</title><script>localStorage.setItem('key','abc');localStorage.setItem('length','9');localStorage.setItem('seed','1');sessionStorage.setItem('tab','a');</script>");
         });
         site.start();
         String origin = "http://127.0.0.1:" + site.getAddress().getPort();
@@ -55,6 +55,9 @@ class BrowserStateChromiumSmokeTest {
             }
             assertNotNull(state);
             assertEquals(origin, state.origin());
+            assertTrue(state.local().contains(new BrowserStateInspector.Item("key", "abc"))
+                    && state.local().contains(new BrowserStateInspector.Item("length", "9")),
+                    "items named like a member of Storage are read too: " + state.local());
             assertTrue(state.cookies().stream().anyMatch(c -> c.name().equals("sid") && c.httpOnly()), state.cookies().toString());
             assertEquals(List.of(new BrowserStateInspector.Item("tab", "a")), state.session());
 

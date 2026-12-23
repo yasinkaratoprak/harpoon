@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
  * Yalnızca kullanıcının AÇIKÇA Kapsam'a (Scope) eklediği hedeflere karşı, salt okunur /
@@ -46,7 +47,7 @@ import java.util.function.Supplier;
  * <p><b>İstek bütçesi (belgelenmiş).</b> Taban çizgisi bir kez gönderilir ve tüm kontrollerce paylaşılır.
  * Her farksal kontrol en fazla {@value DifferentialProbe#DEFAULT_ROUNDS} karışık sıralı kontrol/mutasyon turu
  * çalıştırır, ama ilk turda sinyal yoksa orada durur: sinyalsiz (olağan) durumda kontrol başına 2 istek, sinyal
- * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–6, hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 2–6
+ * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 2–6
  * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 2–6 (yalnız URL benzeri parametreler), OOB 1 istek;
  * kayıt başına ayrıca CORS 2–6 ve Host 2–6 istek. Toplam, {@link ScanSafety} tarafından kayıt başına
  * {@value #MAX_REQUESTS_PER_ENTRY} istekte sabitlenir; tavana ulaşılırsa o kayıt için tarama durur.
@@ -291,11 +292,108 @@ public final class ActiveScanner {
         String controlValue = "mzk" + Long.toHexString(ThreadLocalRandom.current().nextLong() & 0xffffffffL);
         ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
                 () -> probe.with(controlValue), () -> probe.with(marker), DifferentialProbe.reflection(marker));
-        if (r.confirmed()) {
-            issues.add(newIssue(Severity.MEDIUM, "Reflected parameter: " + paramName,
-                    "The parameter value was reflected unchanged in the response (possible XSS indicator): "
-                            + c.entry().path(), c, r.evidence()));
+        if (!r.confirmed()) {
+            return;
         }
+        String title = "Reflected parameter: " + paramName;
+        byte[] reflected = evidenceResponse(r, "mutation");
+        String type = responseHeader(reflected, "Content-Type");
+        if (!responseBody(reflected).toLowerCase(Locale.ROOT).contains(marker)) {
+            issues.add(newIssue(Severity.LOW, title, "The parameter value was reflected in a response header, not in "
+                    + "the body: " + c.entry().path(), c, r.evidence()));
+            return;
+        }
+        if (type != null && !type.isBlank() && !rendersMarkup(type)) {
+            issues.add(newIssue(Severity.LOW, title, "The parameter value was reflected in a response of type "
+                    + singleLine(type, 80) + ", which a browser does not render as a page: " + c.entry().path(),
+                    c, r.evidence()));
+            return;
+        }
+        // One more request tells an exploitable reflection from an encoded one.
+        byte[] req = probe.with(marker + MARKUP_PROBE);
+        Severity severity = Severity.MEDIUM;
+        String what = "The parameter value was reflected unchanged in the response (possible XSS indicator); "
+                + "how the page treats markup characters could not be determined: ";
+        List<Issue.Evidence> evidence = new ArrayList<>(r.evidence());
+        CancellationException stopped = null;
+        try {
+            ScanSafety.Timed o = req == null ? null : sendOnce(c.safety(), c.entry(), req);
+            String body = o == null ? "" : responseBody(o.response());
+            if (body.contains(marker)) {
+                boolean breaksOut = markupSurvives(body, marker);
+                severity = breaksOut ? Severity.MEDIUM : Severity.LOW;
+                what = breaksOut
+                        ? "The parameter value was reflected with markup characters that work at that place in the page "
+                        + "(possible XSS indicator): "
+                        : "The parameter value was reflected, but the markup characters that matter at that place in the "
+                        + "page came back encoded or removed: ";
+                evidence.add(new Issue.Evidence("markup probe", req, o.response(), o.millis()));
+            }
+        } catch (CancellationException stop) {
+            stopped = stop;     // the reflection itself is proven: report it, then stop
+        } catch (RuntimeException e) {
+            // this one request failed; the reflection itself is proven, only its context stays unknown
+        }
+        issues.add(newIssue(severity, title, what + c.entry().path(), c, evidence));
+        if (stopped != null) {
+            throw stopped;
+        }
+    }
+
+    /** Inert markup characters appended to a reflected marker: both quotes and an unknown element. */
+    private static final String MARKUP_PROBE = "'\"<hpn>";
+    private static final Pattern URL_ATTRIBUTE = Pattern.compile("(?i)\\b(?:href|src|action|formaction|data)\\s*=\\s*[\"']?$");
+
+    private static boolean rendersMarkup(String contentType) {
+        String t = contentType.toLowerCase(Locale.ROOT);
+        return t.contains("html") || t.contains("xml") || t.contains("svg");
+    }
+
+    /**
+     * Whether, at any place the marker came back, a character that ends the surrounding context came back with it:
+     * {@code <} anywhere; inside a tag or a script the quote that delimits the value; at the start of a URL attribute
+     * nothing is needed ({@code javascript:}).
+     */
+    static boolean markupSurvives(String body, String marker) {
+        String lower = body.toLowerCase(Locale.ROOT);
+        for (int i = body.indexOf(marker); i >= 0; i = body.indexOf(marker, i + 1)) {
+            int after = i + marker.length();
+            String tail = body.substring(after, Math.min(body.length(), after + 60));
+            int element = tail.indexOf("<hpn");
+            if (element >= 0 && element <= 20) {
+                return true;
+            }
+            boolean inScript = lower.lastIndexOf("<script", i) > lower.lastIndexOf("</script", i);
+            boolean inTag = body.lastIndexOf('<', i) > body.lastIndexOf('>', i);
+            if (!inTag && !inScript) {
+                continue;
+            }
+            if (inTag && URL_ATTRIBUTE.matcher(body.substring(Math.max(0, i - 40), i)).find()) {
+                return true;
+            }
+            int start = i - 1;
+            while (start >= 0 && "\"'`=<>\n".indexOf(body.charAt(start)) < 0) {
+                start--;
+            }
+            char delimiter = start < 0 ? '\n' : body.charAt(start);
+            if (inTag && delimiter == '=') {
+                return true;                    // an unquoted attribute ends at a space
+            }
+            // MARKUP_PROBE is '"<hpn>: only what stands before the element name belongs to the value
+            int name = tail.indexOf("hpn");
+            String value = name < 0 ? tail.substring(0, Math.min(tail.length(), 2)) : tail.substring(0, name);
+            int quote = delimiter == '"' || delimiter == '\'' ? value.indexOf(delimiter) : -1;
+            if (quote >= 0 && !(inScript && quote > 0 && value.charAt(quote - 1) == '\\')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String responseBody(byte[] response) {
+        String text = safeResponseText(response);
+        int split = text.indexOf("\n\n");
+        return split < 0 ? "" : text.substring(split + 2);
     }
 
     // ---- (b) Error signature: does a database error trace appear after a quote (compared with the baseline) ----

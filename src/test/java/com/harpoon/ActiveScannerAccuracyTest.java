@@ -4,6 +4,7 @@ import com.harpoon.core.ActiveScanner;
 import com.harpoon.core.Entry;
 import com.harpoon.core.Issue;
 import com.harpoon.core.Scope;
+import com.harpoon.core.Severity;
 import com.harpoon.core.Upstream;
 import com.harpoon.core.scan.ScanControl;
 import com.sun.net.httpserver.HttpExchange;
@@ -23,6 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** False positives and false negatives of the active scanner, each against a small local application. */
 class ActiveScannerAccuracyTest {
@@ -44,6 +46,42 @@ class ActiveScannerAccuracyTest {
     void tearDown() {
         server.stop(0);
         group.shutdownGracefully();
+    }
+
+    // ---- reflection: what the page does with markup characters decides how serious it is ----
+
+    @Test
+    void aReflectionThatIsNotEncodedIsMedium() throws Exception {
+        page("/raw", "text/html", q -> "<p>You searched for " + q + "</p>");
+        Issue i = reflection(scan("/raw?q=shoes"));
+        assertEquals(Severity.MEDIUM, i.severity(), i.detail());
+        assertTrue(i.evidence().stream().anyMatch(e -> e.label().equals("markup probe")), i.evidence().toString());
+    }
+
+    @Test
+    void anEncodedReflectionIsOnlyLow() throws Exception {
+        page("/enc", "text/html", q -> "<p>You searched for " + escape(q) + "</p>"
+                + "<input name=\"q\" value=\"" + escape(q) + "\">");
+        Issue i = reflection(scan("/enc?q=shoes"));
+        assertEquals(Severity.LOW, i.severity(), i.detail());
+    }
+
+    @Test
+    void theContextDecidesWhetherAQuoteMatters() throws Exception {
+        page("/attr", "text/html", q -> "<input value=\"" + q.replace("<", "&lt;").replace(">", "&gt;") + "\">");
+        assertEquals(Severity.MEDIUM, reflection(scan("/attr?q=shoes")).severity(), "the attribute can be closed");
+        page("/text", "text/html", q -> "<p class=\"r\">" + q.replace("<", "&lt;").replace(">", "&gt;") + "</p>");
+        assertEquals(Severity.LOW, reflection(scan("/text?q=shoes")).severity(), "a quote is harmless between tags");
+        page("/href", "text/html", q -> "<a href=\"" + escape(q) + "\">back</a>");
+        assertEquals(Severity.MEDIUM, reflection(scan("/href?q=shoes")).severity(), "javascript: needs no quote");
+    }
+
+    @Test
+    void aReflectionInAJsonAnswerIsOnlyLow() throws Exception {
+        page("/json", "application/json", q -> "{\"q\":\"" + q.replace("\"", "\\\"") + "\"}");
+        Issue i = reflection(scan("/json?q=shoes"));
+        assertEquals(Severity.LOW, i.severity(), i.detail());
+        assertTrue(i.detail().contains("application/json"), i.detail());
     }
 
     // ---- which parameter is probed ----
@@ -68,6 +106,15 @@ class ActiveScannerAccuracyTest {
             String q = raw == null || !raw.startsWith("q=") ? "" : URLDecoder.decode(raw.substring(2), StandardCharsets.UTF_8);
             respond(ex, type, body.apply(q));
         });
+    }
+
+    private static Issue reflection(List<Issue> issues) {
+        return issues.stream().filter(i -> i.title().equals("Reflected parameter: q")).findFirst()
+                .orElseThrow(() -> new AssertionError("expected a reflection finding: " + issues));
+    }
+
+    private static String escape(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
 
     private List<Issue> scan(String target) throws Exception {

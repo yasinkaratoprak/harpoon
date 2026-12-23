@@ -8,14 +8,9 @@ import com.harpoon.core.scan.ScanControl;
 import com.harpoon.core.scan.ScanSafety;
 
 import java.net.URI;
-import java.net.URLEncoder;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -239,30 +234,18 @@ public final class ActiveScanner {
             parameters = parameters.subList(0, MAX_PARAMETERS);
         }
 
-        RawHttp.View view = RawHttp.toView(entry.request(), false);
-        String originalText = view.text();
-        Charset cs = view.bodyCharset();
-
         // 3. Her parametre için, sırayla, farksal kontrolleri uygula.
-        Map<String, Integer> seenMatches = new HashMap<>();
         try {
             byte[] rawRequest = entry.request();
             for (InsertionPoint p : parameters) {
                 if (safety.isCancelled()) {
                     return issues;
                 }
-                String paramName = p.name();
-                String original = p.originalValue();
-                int matchIndex = seenMatches.merge(paramName + "\u0000" + original, 1, Integer::sum) - 1;
-                // Metin tabanlı yerleştirme, değerin istekte tarayıcının göndermediği bir kodlamayla durduğu
-                // durumda (ör. ?page=http://host/ — ':' ve '/' kodlanmamış) parametreyi bulamaz. O zaman parametre
-                // sessizce atlanmaz: insertion point'in ham bayt aralığı kullanılır.
-                Probe probe = replacement -> {
-                    byte[] req = probeRequest(originalText, cs, paramName, original, replacement, matchIndex);
-                    return req != null ? req
-                            : RawHttp.refreshStaleContentLength(rawRequest, InsertionPoints.withValue(rawRequest, p, replacement));
-                };
-                applyChecks(c, issues, paramName, original, probe);
+                // Always the parameter's own byte range: looking for "name=value" as text finds another parameter
+                // whose name merely ends the same (xid=1 for id=%31).
+                Probe probe = replacement -> RawHttp.refreshStaleContentLength(rawRequest,
+                        InsertionPoints.withValue(rawRequest, p, replacement));
+                applyChecks(c, issues, p.name(), p.originalValue(), probe);
             }
 
             // 3b. Genişletilmiş profil (varsayılan KAPALI): JSON, XML, multipart, çerez, başlık ve yol noktaları.
@@ -762,53 +745,6 @@ public final class ActiveScanner {
     private static boolean looksLikeUrlOrPath(String value) {
         String d = value.toLowerCase(Locale.ROOT);
         return d.startsWith("http://") || d.startsWith("https://") || d.startsWith("//") || d.startsWith("/");
-    }
-
-    private static byte[] probeRequest(String originalText, Charset cs, String paramName, String original, String replacement,
-                                     int matchIndex) {
-        String needle = paramName + "=" + encodeValue(original);
-        int i = findParameterPosition(originalText, needle, matchIndex);
-        if (i < 0 && matchIndex == 0) {
-            i = originalText.indexOf(needle);
-        }
-        if (i < 0) {
-            return null;
-        }
-        String newText = originalText.substring(0, i) + paramName + "=" + encodeValue(replacement)
-                + originalText.substring(i + needle.length());
-        try {
-            return RawHttp.fromView(newText, cs);
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static int findParameterPosition(String textValue, String needle, int targetIndex) {
-        int found = 0;
-        int searchStart = 0;
-        while (searchStart <= textValue.length() - needle.length()) {
-            int i = textValue.indexOf(needle, searchStart);
-            if (i < 0) {
-                return -1;
-            }
-            boolean leftBound = i == 0 || textValue.charAt(i - 1) == '?' || textValue.charAt(i - 1) == '&'
-                    || textValue.charAt(i - 1) == '\n';
-            int sag = i + needle.length();
-            boolean rightBound = sag == textValue.length() || textValue.charAt(sag) == '&' || textValue.charAt(sag) == ' '
-                    || textValue.charAt(sag) == '\r' || textValue.charAt(sag) == '\n';
-            if (leftBound && rightBound) {
-                if (found == targetIndex) {
-                    return i;
-                }
-                found++;
-            }
-            searchStart = i + 1;
-        }
-        return -1;
-    }
-
-    private static String encodeValue(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     private static String safeResponseText(byte[] responseWire) {

@@ -62,8 +62,18 @@ public sealed interface Matcher permits Matcher.Status, Matcher.Word, Matcher.Re
     }
 
     static boolean find(Pattern pattern, String text, long budgetMillis) {
+        return search(pattern, text, budgetMillis, java.util.regex.Matcher::find);
+    }
+
+    /** Any use of a matcher ({@code find()} and its groups, say) under the deadline {@link #find} has. */
+    static <T> T search(Pattern pattern, String text, java.util.function.Function<java.util.regex.Matcher, T> use) {
+        return search(pattern, text, REGEX_BUDGET_MILLIS, use);
+    }
+
+    private static <T> T search(Pattern pattern, String text, long budgetMillis,
+                                java.util.function.Function<java.util.regex.Matcher, T> use) {
         try {
-            return pattern.matcher(new DeadlineText(text, System.nanoTime() + budgetMillis * 1_000_000L)).find();
+            return use.apply(pattern.matcher(new DeadlineText(text, System.nanoTime() + budgetMillis * 1_000_000L)));
         } catch (StackOverflowError e) {
             throw new MatchAbortedException("regex recursed too deeply on this response: " + shortPattern(pattern));
         }

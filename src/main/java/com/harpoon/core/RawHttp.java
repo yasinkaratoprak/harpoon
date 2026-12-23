@@ -245,11 +245,12 @@ public final class RawHttp {
      *                            (ör. Fuzzer doğrudan Content-Length değerini fuzz ederken)
      */
     public static byte[] fromView(String text, Charset bodyCharset, boolean updateContentLength) {
-        String t = text.replace("\r\n", "\n");
-        int i = t.indexOf("\n\n");
-        String head = i < 0 ? t : t.substring(0, i);
-        byte[] body = (i < 0 ? "" : t.substring(i + 2)).getBytes(bodyCharset);
-        head = head.replace("\n", "\r\n");
+        // Only the header lines are normalised: a CRLF in the body (multipart, binary) is content.
+        Matcher blankLine = BLANK_LINE.matcher(text);
+        boolean hasBody = blankLine.find();
+        String head = hasBody ? text.substring(0, blankLine.start()) : text;
+        byte[] body = (hasBody ? text.substring(blankLine.end()) : "").getBytes(bodyCharset);
+        head = head.replace("\r\n", "\n").replace("\n", "\r\n");
         if (updateContentLength) {
             head = fixContentLength(head, body.length);
         }
@@ -257,6 +258,7 @@ public final class RawHttp {
         return join(sb, body);
     }
 
+    private static final Pattern BLANK_LINE = Pattern.compile("\\r?\\n\\r?\\n");
     private static final Pattern CONTENT_LENGTH = Pattern.compile("(?im)^content-length:[ \\t]*([^\\r\\n]*)$");
     private static final Pattern CHUNKED = Pattern.compile("(?im)^transfer-encoding:.*chunked");
 

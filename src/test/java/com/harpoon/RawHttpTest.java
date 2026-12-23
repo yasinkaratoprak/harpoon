@@ -44,4 +44,26 @@ class RawHttpTest {
                 new String(RawHttp.fromView(view.text(), view.bodyCharset()), StandardCharsets.ISO_8859_1));
         assertEquals(wire.length > 0, true);
     }
+
+    @Test
+    void bodyBytesSurviveTheTextFormAndTypedLineBreaksStillWork() {
+        for (String body : new String[] {
+                "--b\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nhi\r\n--b--\r\n",
+                "\u0089PNG\r\n\u001a\n\u0000\u00ff\r\n", "mixed\nand\r\nlone\r", "\r\nstarts with a line break"}) {
+            String wire = "POST /up HTTP/1.1\r\nHost: h\r\nContent-Length: " + body.length() + "\r\n\r\n" + body;
+            var view = RawHttp.toView(wire.getBytes(StandardCharsets.ISO_8859_1), false);
+            assertEquals(wire, new String(RawHttp.fromView(view.text(), view.bodyCharset()), StandardCharsets.ISO_8859_1));
+            String edited = view.text().replace("Host: h\n", "Host: h\nX-Added: 1\n");
+            assertEquals(wire.replace("Host: h\r\n", "Host: h\r\nX-Added: 1\r\n"),
+                    new String(RawHttp.fromView(edited, view.bodyCharset()), StandardCharsets.ISO_8859_1));
+        }
+        // Headers end up with CRLF whichever line breaks the text has; the body starts after the first blank line.
+        for (String head : new String[] {"POST / HTTP/1.1\nA: 1\n\n", "POST / HTTP/1.1\r\nA: 1\r\n\r\n",
+                "POST / HTTP/1.1\r\nA: 1\n\r\n", "POST / HTTP/1.1\nA: 1\r\n\n"}) {
+            assertEquals("POST / HTTP/1.1\r\nA: 1\r\nContent-Length: 6\r\n\r\nx\n\ny\r\n",
+                    new String(RawHttp.fromView(head + "x\n\ny\r\n", StandardCharsets.UTF_8), StandardCharsets.UTF_8));
+        }
+        assertEquals("GET / HTTP/1.1\r\nA: 1\r\n\r\n",
+                new String(RawHttp.fromView("GET / HTTP/1.1\r\nA: 1", StandardCharsets.UTF_8), StandardCharsets.UTF_8));
+    }
 }

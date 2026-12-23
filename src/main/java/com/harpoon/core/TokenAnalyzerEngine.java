@@ -1,5 +1,7 @@
 package com.harpoon.core;
 
+import com.harpoon.core.check.Matcher;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -8,7 +10,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -136,9 +137,10 @@ public final class TokenAnalyzerEngine {
             try {
                 byte[] resp = upstream.send(host, port, tls, requestWire).join();
                 String textValue = RawHttp.toView(resp, true).text();
-                Matcher m = extractRegex.matcher(textValue);
-                if (m.find() && m.groupCount() >= 1 && m.group(1) != null) {
-                    tokens.add(m.group(1));
+                String token = Matcher.search(extractRegex, textValue,
+                        m -> m.find() && m.groupCount() >= 1 ? m.group(1) : null);
+                if (token != null) {
+                    tokens.add(token);
                 }
             } catch (RuntimeException e) {
                 // bu örnek (ör. bağlantı hatası, ayrıştırma hatası) atlanır, toplama devam eder

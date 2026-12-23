@@ -430,7 +430,7 @@ final class ChecklistTab extends Tab {
                     checklist.exportMarkdown(file.toPath());
                     Ui.showAlert(Alert.AlertType.INFORMATION, "Checklist successfully exported to:\n" + file.getAbsolutePath());
                 } catch (Exception ex) {
-                    Ui.showAlert(Alert.AlertType.ERROR, "Failed to export checklist: " + ex.getMessage());
+                    Ui.showAlert(Alert.AlertType.ERROR, "Failed to export checklist: " + Ui.message(ex));
                 }
             }
         }

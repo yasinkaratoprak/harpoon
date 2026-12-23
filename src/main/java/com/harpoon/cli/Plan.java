@@ -134,6 +134,7 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
         if (root == null || !root.isObject()) {
             throw new PlanException(fileName + ": the plan must be a JSON object");
         }
+        onlyKnown(root, fileName, "requestBudget", "failOn", "steps");
         // Strict contract: a requestBudget that is present must be a non-negative integer (0 = unlimited), never a
         // string or a fraction that silently collapses to "unlimited".
         int budget = requireInt(root, "requestBudget", 0, true, fileName);
@@ -155,8 +156,19 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
         }
         long timeout = requireLong(node, "timeoutMs", 0, path);
         String type = node.get("type").asText().trim().toLowerCase(Locale.ROOT);
+        switch (type) {
+            case "scope" -> onlyKnown(node, path, "type", "timeoutMs", "rules");
+            case "import" -> onlyKnown(node, path, "type", "timeoutMs", "format", "file", "server");
+            case "crawl" -> onlyKnown(node, path, "type", "timeoutMs", "url", "maxPages", "maxDepth");
+            case "passive-scan" -> onlyKnown(node, path, "type", "timeoutMs", "customChecks");
+            case "active-scan" -> onlyKnown(node, path, "type", "timeoutMs", "profile", "customChecks");
+            case "export" -> onlyKnown(node, path, "type", "timeoutMs", "format", "file");
+            case "wait" -> onlyKnown(node, path, "type", "timeoutMs", "ms");
+            case "action" -> onlyKnown(node, path, "type", "timeoutMs", "action", "target", "params");
+            default -> { }  // reported below
+        }
         return switch (type) {
-            case "scope" -> new Scope(timeout, strings(node, "rules", path));
+            case "scope" -> new Scope(timeout, scopeRules(node, path));
             case "import" -> new Import(timeout, importFormat(node, path), required(node, "file", path),
                     optional(node, "server", path));
             case "crawl" -> new Crawl(timeout, required(node, "url", path),
@@ -170,6 +182,16 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
             case "action" -> new Action(timeout, actionType(node, path), target(node, path), params(node, path));
             default -> throw new PlanException(path + ": unknown step type \"" + type + "\"");
         };
+    }
+
+    /** A misspelled key ({@code "maxPage"}) would otherwise run the plan with a default nobody asked for. */
+    private static void onlyKnown(JsonNode node, String path, String... known) {
+        for (Map.Entry<String, JsonNode> field : node.properties()) {
+            if (!List.of(known).contains(field.getKey())) {
+                throw new PlanException(path + ": unknown key \"" + field.getKey() + "\" (known: "
+                        + String.join(", ", known) + ")");
+            }
+        }
     }
 
     /**
@@ -251,6 +273,7 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
         if (!t.isObject()) {
             throw new PlanException(path + ".target: expected an object");
         }
+        onlyKnown(t, path + ".target", "id", "host", "method", "path");
         long id = 0;
         if (t.hasNonNull("id")) {
             if (!t.get("id").isIntegralNumber() || t.get("id").asLong() <= 0) {
@@ -341,13 +364,18 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
         return v.asText();
     }
 
-    private static List<String> strings(JsonNode node, String field, String path) {
-        JsonNode v = node.get(field);
+    /** The rules of a scope step; one that can never match a host would leave the run without the scope it names. */
+    private static List<String> scopeRules(JsonNode node, String path) {
+        JsonNode v = node.get("rules");
         if (v == null || !v.isArray()) {
-            throw new PlanException(path + "." + field + ": expected an array of strings");
+            throw new PlanException(path + ".rules: expected an array of strings");
         }
         List<String> out = new ArrayList<>();
         for (JsonNode n : v) {
+            if (!n.isTextual() || !com.harpoon.core.Scope.isValidRule(n.asText())) {
+                throw new PlanException(path + ".rules[" + out.size() + "]: not a valid scope rule: " + n
+                        + " (use a domain, *.domain, an IP address or a CIDR block, without scheme, port or path)");
+            }
             out.add(n.asText());
         }
         return out;

@@ -90,7 +90,7 @@ public final class LogViewerPane extends BorderPane {
                 }
                 return lines;
             } catch (IOException e) {
-                return List.of("Failed to read log file: " + e.getMessage());
+                return List.of("Failed to read log file: " + Ui.message(e));
             }
         }).thenAccept(lines -> Platform.runLater(() -> {
             logArea.setText(String.join("\n", lines));
@@ -99,7 +99,7 @@ public final class LogViewerPane extends BorderPane {
             refreshBtn.setDisable(false);
         })).exceptionally(err -> {
             Platform.runLater(() -> {
-                statusLabel.setText("Error: " + err.getMessage());
+                statusLabel.setText("Error: " + Ui.message(err));
                 refreshBtn.setDisable(false);
             });
             return null;
@@ -124,7 +124,7 @@ public final class LogViewerPane extends BorderPane {
                 try {
                     Desktop.getDesktop().open(targetDir.toFile());
                 } catch (Exception ex) {
-                    Platform.runLater(() -> statusLabel.setText("Failed to open folder: " + ex.getMessage()));
+                    Platform.runLater(() -> statusLabel.setText("Failed to open folder: " + Ui.message(ex)));
                 }
             });
         } else {

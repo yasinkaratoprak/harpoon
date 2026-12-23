@@ -584,6 +584,25 @@ class UiSmokeTest {
     }
 
     @Test
+    void decoderClearEmptiesTheInputToo() throws Exception {
+        DecoderTab tab = fx(DecoderTab::new);
+        TextArea input = field(tab, "input");
+        VBox stageStack = field(tab, "stageStack");
+        Button preset = findButton(tab.getContent(), EncodingPreset.PERCENT_ENCODE.label());
+        Button clear = findButton(tab.getContent(), "Clear");
+        fx(() -> {
+            input.setText("secret");
+            preset.fire();
+            clear.fire();
+            assertEquals("", input.getText());
+            assertEquals(1, stageStack.getChildren().size());
+            preset.fire();
+            assertEquals("", ((TextArea) ((VBox) stageStack.getChildren().get(1)).getChildren().get(1)).getText());
+            return null;
+        });
+    }
+
+    @Test
     void decoderShowsEncodingPresetButtonsAndAddsTheExpectedStage() throws Exception {
         DecoderTab tab = fx(DecoderTab::new);
         Button preset = findButton(tab.getContent(), EncodingPreset.PERCENT_ENCODE.label());
@@ -740,6 +759,26 @@ class UiSmokeTest {
             return null;
         });
         assertTrue(fx(result::getText).contains("OUT OF SCOPE"), fx(result::getText));
+    }
+
+    @Test
+    void scopeRuleTesterUnderstandsIpv6() throws Exception {
+        ScopeTab tab = fx(() -> new ScopeTab(engine.scope));
+        TextField testField = field(tab, "testField");
+        Label result = field(tab, "testResult");
+        for (String input : List.of("2001:db8::7", "[2001:db8::7]", "[2001:db8::7]:8443", "https://[2001:db8::7]:8443/a?b",
+                "http://user@[2001:db8::7]/{id}")) {
+            assertEquals("✗ OUT OF SCOPE (2001:db8::7)", fx(() -> {
+                testField.setText(input);
+                return result.getText();
+            }), input);
+        }
+        for (String input : List.of("my_app.example:8080", "http://my_app.example:8080/{id}", "my_app.example?q=a:b")) {
+            assertEquals("✗ OUT OF SCOPE (my_app.example)", fx(() -> {
+                testField.setText(input);
+                return result.getText();
+            }), input);
+        }
     }
 
     @Test

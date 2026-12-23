@@ -1,6 +1,7 @@
 package com.harpoon.core;
 
 import io.netty.bootstrap.Bootstrap;
+import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInitializer;
@@ -10,10 +11,22 @@ import io.netty.channel.EventLoopGroup;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
+import io.netty.handler.codec.http.DefaultHttpContent;
+import io.netty.handler.codec.http.DefaultHttpRequest;
+import io.netty.handler.codec.http.DefaultLastHttpContent;
+import io.netty.handler.codec.http.EmptyHttpHeaders;
+import io.netty.handler.codec.http.FullHttpMessage;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpClientCodec;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpHeaders;
+import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.handler.codec.http.HttpResponse;
+import io.netty.handler.codec.http.HttpUtil;
+import io.netty.handler.codec.http2.DefaultHttp2WindowUpdateFrame;
+import io.netty.handler.codec.http2.Http2CodecUtil;
 import io.netty.handler.codec.http2.Http2FrameCodecBuilder;
 import io.netty.handler.codec.http2.Http2GoAwayFrame;
 import io.netty.handler.codec.http2.Http2MultiplexHandler;
@@ -26,7 +39,6 @@ import io.netty.handler.proxy.ProxyHandler;
 import io.netty.handler.proxy.Socks5ProxyHandler;
 import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler;
-import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.resolver.NoopAddressResolverGroup;
 
 import java.io.IOException;
@@ -50,6 +62,27 @@ public final class Upstream implements RequestSender {
      */
     static Http2Settings http2Settings() {
         return Http2Settings.defaultSettings().maxHeaderListSize(65_536);
+    }
+
+    /**
+     * What a target may send before it hears from Harpoon, about as much as browsers allow. The default of 64 KiB, for
+     * one response and for all of a connection, slows distant targets down and makes them queue parallel responses;
+     * Node.js refuses further streams above 10 MB of that. Responses are collected in memory up to {@link #MAX_BODY}.
+     */
+    private static final int STREAM_WINDOW = 6 * 1024 * 1024;
+    private static final int CONNECTION_WINDOW = 16 * 1024 * 1024;
+
+    /**
+     * Trailer fields of the responses {@link #send} returned, by array identity: the wire format is head and body only,
+     * but the proxy still has to pass trailers on. Weak, so an entry lives as long as its response.
+     */
+    private static final java.util.Map<byte[], HttpHeaders> TRAILERS =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** The trailer fields received with {@code response} (the very array a send completed with); empty when none. */
+    static HttpHeaders trailers(byte[] response) {
+        HttpHeaders trailers = TRAILERS.get(response);
+        return trailers == null ? EmptyHttpHeaders.INSTANCE : trailers;
     }
 
     private static final int DEFAULT_READ_TIMEOUT_SECONDS = 60;
@@ -202,7 +235,7 @@ public final class Upstream implements RequestSender {
             Thread.ofVirtual().start(() -> { try { capture.close(); } catch (IOException ignored) { } });
             return CompletableFuture.failedFuture(new TlsContexts.IOExceptionForTls(refused));
         }
-        var transport = StreamingResponse.send(group, newProxyHandler(), network, ch -> contexts.handler(ch.alloc(), host, port, true), host, port, tls, request, capture, sink::apply);
+        var transport = StreamingResponse.send(group, newProxyHandler(), network, ch -> contexts.handler(ch.alloc(), host, port, true), host, port, tls, request, readTimeoutSeconds, capture, sink::apply);
         if (!tls) return transport;
         var result = new CompletableFuture<BodyStore.Stored>();
         transport.whenComplete((stored, error) -> {
@@ -360,7 +393,7 @@ public final class Upstream implements RequestSender {
                                             // yerine kendi bağımsız HTTP/1.1 bağlantılarını açar.
                                             h2Ready.complete(null);
                                         }
-                                        configureHttp1Client(ctx.pipeline(), result);
+                                        configureHttp1Client(ctx.pipeline(), request, result);
                                         ctx.channel().writeAndFlush(request);
                                     } else {
                                         alpnHandled.set(false);
@@ -387,7 +420,7 @@ public final class Upstream implements RequestSender {
                                 }
                             });
                         } else {
-                            configureHttp1Client(p, result);
+                            configureHttp1Client(p, request, result);
                         }
                     }
 
@@ -436,11 +469,12 @@ public final class Upstream implements RequestSender {
         if (retry != null) retry.run(); else result.completeExceptionally(failure);
     }
 
-    private void configureHttp1Client(io.netty.channel.ChannelPipeline p, CompletableFuture<byte[]> result) {
+    private void configureHttp1Client(io.netty.channel.ChannelPipeline p, FullHttpRequest request,
+                                      CompletableFuture<byte[]> result) {
         p.addLast(new RawRequestTarget());
         p.addLast(new HttpClientCodec(RawHttp.decoderConfig(8192), false, false));
-        p.addLast(new ReadTimeoutHandler(readTimeoutSeconds));
-        p.addLast(new HttpObjectAggregator(MAX_BODY));
+        p.addLast(new AnswerTimeout(readTimeoutSeconds));
+        p.addLast(new ResponseAggregator(request.method()));
         p.addLast(new Collector(result, false));
     }
 
@@ -449,8 +483,9 @@ public final class Upstream implements RequestSender {
                                       FullHttpRequest request, CompletableFuture<byte[]> result, Runnable retry) {
         var parent = ctx.channel();
         // Streams above the target's MAX_CONCURRENT_STREAMS wait for a free one instead of failing.
-        parent.pipeline().addLast(Http2FrameCodecBuilder.forClient().initialSettings(http2Settings())
+        parent.pipeline().addLast(Http2FrameCodecBuilder.forClient().initialSettings(http2Settings().initialWindowSize(STREAM_WINDOW))
                 .encoderEnforceMaxConcurrentStreams(true).build());
+        parent.writeAndFlush(new DefaultHttp2WindowUpdateFrame(CONNECTION_WINDOW - Http2CodecUtil.DEFAULT_WINDOW_SIZE));
         // GOAWAY mevcut stream'lerin bitmesine izin verir ama yeni stream kabul edilmez. Bu parent'ı
         // havuzdan anında çıkarıyoruz; böylece sonraki istek yeni bir h2 bağlantısına gider.
         parent.pipeline().addLast(new SimpleChannelInboundHandler<Http2GoAwayFrame>() {
@@ -482,9 +517,9 @@ public final class Upstream implements RequestSender {
                 .handler(new ChannelInitializer<Channel>() {
                     @Override protected void initChannel(Channel stream) {
                         var p = stream.pipeline();
-                        p.addLast(new ReadTimeoutHandler(readTimeoutSeconds));
+                        p.addLast(new AnswerTimeout(readTimeoutSeconds));
                         p.addLast(new Http2StreamFrameToHttpObjectCodec(false));
-                        p.addLast(new HttpObjectAggregator(MAX_BODY));
+                        p.addLast(new ResponseAggregator(request.method()));
                         p.addLast(new Collector(result, false, retry));
                     }
                 })
@@ -496,8 +531,28 @@ public final class Upstream implements RequestSender {
                         retryOrFail(result, retry, open.cause());
                         return;
                     }
-                    ((Channel) open.getNow()).writeAndFlush(request);
+                    writeInParts((Channel) open.getNow(), request);
                 });
+    }
+
+    private static final int UPLOAD_PART = 64 * 1024;
+
+    /**
+     * Writes a large upload in parts: a stream reports nothing between the start and the end of one write, so
+     * {@link AnswerTimeout} would take a slow upload written at once for a silent server.
+     */
+    private static void writeInParts(Channel stream, FullHttpRequest request) {
+        ByteBuf body = request.content();
+        if (body.readableBytes() <= UPLOAD_PART) {
+            stream.writeAndFlush(request);
+            return;
+        }
+        stream.write(new DefaultHttpRequest(request.protocolVersion(), request.method(), request.uri(), request.headers()));
+        while (body.readableBytes() > UPLOAD_PART) {
+            stream.write(new DefaultHttpContent(body.readRetainedSlice(UPLOAD_PART)));
+        }
+        stream.writeAndFlush(new DefaultLastHttpContent(body.readRetainedSlice(body.readableBytes())));
+        request.release();
     }
 
     private record H2Key(String host, int port, String proxy, long tlsRevision) {
@@ -505,6 +560,33 @@ public final class Upstream implements RequestSender {
             return new H2Key(host, port, proxy.mode() + "|" + proxy.host() + "|" + proxy.port()
                     + "|" + proxy.username() + "|" + proxy.password(), revision);
         }
+    }
+
+    /**
+     * Aggregates a response without Netty's "content-length: 0" on one that never has a body (HEAD, 204, 304): it
+     * would claim that the resource itself is empty.
+     */
+    static final class ResponseAggregator extends HttpObjectAggregator {
+        private final boolean head;
+
+        ResponseAggregator(HttpMethod requestMethod) {
+            super(MAX_BODY);
+            this.head = HttpMethod.HEAD.equals(requestMethod);
+        }
+
+        @Override
+        protected void finishAggregation(FullHttpMessage aggregated) throws Exception {
+            boolean declared = HttpUtil.isContentLengthSet(aggregated);
+            super.finishAggregation(aggregated);
+            if (!declared && aggregated instanceof HttpResponse response && bodiless(head, response.status().code())) {
+                aggregated.headers().remove(HttpHeaderNames.CONTENT_LENGTH);
+            }
+        }
+    }
+
+    /** Whether a response with this status never has a body (RFC 9112, 6.3). */
+    static boolean bodiless(boolean head, int status) {
+        return head || status < 200 || status == 204 || status == 304;
     }
 
     private static final class Collector extends SimpleChannelInboundHandler<FullHttpResponse> {
@@ -537,7 +619,11 @@ public final class Upstream implements RequestSender {
                 // asıl nihai yanıt aynı bağlantı/stream üzerinden ardından gelecektir.
                 return;
             }
-            result.complete(RawHttp.toWire(res));
+            byte[] wire = RawHttp.toWire(res);
+            if (!res.trailingHeaders().isEmpty()) {
+                TRAILERS.put(wire, res.trailingHeaders().copy());
+            }
+            result.complete(wire);
             ctx.close();
             if (closeParent && ctx.channel().parent() != null) ctx.channel().parent().close();
         }

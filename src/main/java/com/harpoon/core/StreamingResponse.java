@@ -7,7 +7,6 @@ import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.handler.codec.http.*;
 import io.netty.handler.proxy.ProxyHandler;
-import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.util.ReferenceCountUtil;
 import java.io.IOException;
 import java.util.concurrent.*;
@@ -16,7 +15,7 @@ import java.util.concurrent.*;
 final class StreamingResponse {
     interface Sink { CompletionStage<Void> write(HttpObject object); }
     static CompletableFuture<BodyStore.Stored> send(EventLoopGroup group, ProxyHandler proxy, NetworkControls network, java.util.function.Function<SocketChannel, io.netty.handler.ssl.SslHandler> tlsHandler,
-            String host, int port, boolean tls, byte[] wire, BodyStore.Capture capture, Sink sink) {
+            String host, int port, boolean tls, byte[] wire, int timeoutSeconds, BodyStore.Capture capture, Sink sink) {
         FullHttpRequest request;
         try {
             request = RawHttp.parseRequest(wire);
@@ -29,6 +28,8 @@ final class StreamingResponse {
         final class State {
             CompletableFuture<Void> work = CompletableFuture.completedFuture(null);
             CompletableFuture<Void> writes = CompletableFuture.completedFuture(null);
+            /** Parts of the last socket read that the client has not taken yet; TLS makes several of one read. */
+            int parts;
             boolean terminal, interim;
             void fail(ChannelHandlerContext ctx, Throwable error) { if (!terminal) { terminal = true; result.completeExceptionally(error); } ctx.close(); }
         }
@@ -47,7 +48,7 @@ final class StreamingResponse {
                         parameters.setApplicationProtocols(new String[]{"http/1.1"}); handler.engine().setSSLParameters(parameters);
                         pipe.addLast(handler);
                     }
-                    pipe.addLast(new ReadTimeoutHandler(60));
+                    pipe.addLast(new AnswerTimeout(timeoutSeconds));
                     InterimFilter interim = new InterimFilter();
                     pipe.addLast(new ChannelInboundHandlerAdapter() {
                         @Override public void channelRead(ChannelHandlerContext ctx, Object value) {
@@ -56,15 +57,17 @@ final class StreamingResponse {
                             byte[] bytes = interim.accept(read); // recorded without 1xx heads; the client side skips them below
                             // At most one 64 KiB socket read is in flight. Disk and client flush both gate the next read.
                             // A storage error only drops the spool: the client still gets every byte.
-                            state.work = state.work.thenRunAsync(() -> capture.appendOrAbandon(bytes), workers);
-                            state.work.whenComplete((ignored, error) -> ctx.executor().execute(() -> {
-                                if (error != null || result.isDone()) { buffer.release(); if (error != null) state.fail(ctx, error); return; }
+                            // One chain, so that a part is passed on only after the part before it.
+                            state.parts++;
+                            state.work = state.work.thenRunAsync(() -> capture.appendOrAbandon(bytes), workers).handleAsync((ignored, error) -> {
+                                if (error != null || result.isDone()) { buffer.release(); if (error != null) state.fail(ctx, error); return null; }
                                 ctx.fireChannelRead(buffer);
                                 state.writes.whenComplete((sent, failure) -> ctx.executor().execute(() -> {
                                     if (failure != null) state.fail(ctx, failure);
-                                    else if (!state.terminal && !result.isDone()) ctx.read();
+                                    else if (--state.parts == 0 && !state.terminal && !result.isDone()) ctx.read();
                                 }));
-                            }));
+                                return null;
+                            }, ctx.executor());
                         }
                     });
                     pipe.addLast(new RawRequestTarget());
@@ -74,6 +77,11 @@ final class StreamingResponse {
                             if (object.decoderResult().isFailure()) { state.fail(ctx, new IOException("Malformed upstream response")); return; }
                             if (object instanceof HttpResponse response) state.interim = response.status().code() < 200 && response.status().code() != 101;
                             if (state.interim) return;
+                            // An event stream may be quiet for as long as nothing happens on the server.
+                            if (object instanceof HttpResponse response && ctx.pipeline().get(AnswerTimeout.class) != null
+                                    && response.headers().get(HttpHeaderNames.CONTENT_TYPE, "").regionMatches(true, 0, "text/event-stream", 0, 17)) {
+                                ctx.pipeline().remove(AnswerTimeout.class);
+                            }
                             HttpObject retained = ReferenceCountUtil.retain(object);
                             state.writes = state.writes.handle((ignored, failure) -> {
                                 if (failure != null) { ReferenceCountUtil.release(retained); throw new CompletionException(failure); }

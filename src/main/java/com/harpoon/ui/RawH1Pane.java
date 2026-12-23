@@ -315,7 +315,7 @@ final class RawH1Pane extends BorderPane {
             return;
         }
         if (err != null) {
-            status.setText("Failed: " + err.getMessage());
+            status.setText("Failed: " + Ui.message(err));
             updateButtons();
             return;
         }

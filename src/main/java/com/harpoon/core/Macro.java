@@ -1,10 +1,11 @@
 package com.harpoon.core;
 
+import com.harpoon.core.check.Matcher;
+
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -133,13 +134,11 @@ public final class Macro implements SessionAction {
     private static String extract(String regex, byte[] responseWire) {
         try {
             String body = RawHttp.toView(responseWire, true).text();
-            Matcher m = Pattern.compile(regex).matcher(body);
-            if (m.find()) {
-                String g = m.groupCount() >= 1 ? m.group(1) : m.group(0);
-                return g == null ? "" : g;
-            }
+            String g = Matcher.search(Pattern.compile(regex), body,
+                    m -> m.find() ? m.group(m.groupCount() >= 1 ? 1 : 0) : null);
+            return g == null ? "" : g;
         } catch (RuntimeException e) {
-            // geçersiz regex ya da ayrıştırma hatası: değişken boş kalır, akış durmaz
+            // geçersiz regex, zaman sınırını aşan regex ya da ayrıştırma hatası: değişken boş kalır, akış durmaz
         }
         return "";
     }

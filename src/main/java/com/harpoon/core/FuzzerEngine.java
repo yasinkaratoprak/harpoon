@@ -1,12 +1,17 @@
 package com.harpoon.core;
 
+import com.harpoon.core.check.Matcher;
+
 import java.nio.charset.Charset;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Şablondaki pozisyonlara payload kombinasyonlarını uygulayıp eş zamanlı istek gönderir. */
@@ -25,6 +30,22 @@ public final class FuzzerEngine {
     /** Response regex check: either flags responses that match (MATCH) or extracts the first capture group (EXTRACT). */
     public record GrepConfig(Pattern pattern, Mode mode) {
         public enum Mode { MATCH, EXTRACT }
+    }
+
+    /**
+     * Runs the response regex, which may take its whole time limit on every answer: on the network threads that would
+     * hold up the proxy and every other tool. Shared by all attacks; idle threads end.
+     */
+    private static final Executor GREP = grepPool();
+
+    private static Executor grepPool() {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> {
+            Thread t = new Thread(r, "fuzzer-grep");
+            t.setDaemon(true);
+            return t;
+        });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
     }
 
     private FuzzerEngine() {
@@ -73,7 +94,7 @@ public final class FuzzerEngine {
                     continue;
                 }
                 byte[] sentWire = wire;
-                upstream.send(host, port, tls, wire).whenComplete((res, err) -> {
+                upstream.send(host, port, tls, wire).whenCompleteAsync((res, err) -> {
                     gate.release();
                     if (!cancelled.get()) {
                         if (err == null) {
@@ -83,13 +104,14 @@ public final class FuzzerEngine {
                             if (grep != null) {
                                 try {
                                     String text = RawHttp.toView(res, true).text();
-                                    Matcher m = grep.pattern().matcher(text);
-                                    boolean found = m.find();
                                     if (grep.mode() == GrepConfig.Mode.MATCH) {
-                                        grepMatch = found;
+                                        grepMatch = Matcher.find(grep.pattern(), text);
                                     } else {
-                                        grepExtract = found ? (m.groupCount() >= 1 ? m.group(1) : m.group(0)) : null;
+                                        grepExtract = Matcher.search(grep.pattern(), text,
+                                                m -> m.find() ? m.group(m.groupCount() >= 1 ? 1 : 0) : null);
                                     }
+                                } catch (Matcher.MatchAbortedException e) {
+                                    grepError = "response regex failed: " + e.getMessage();
                                 } catch (RuntimeException | StackOverflowError e) {
                                     // Escaping from here would lose the result and leave the run unfinished for ever.
                                     grepError = "response regex failed: " + e.getClass().getSimpleName();
@@ -105,7 +127,7 @@ public final class FuzzerEngine {
                     if (remaining.decrementAndGet() == 0) {
                         onDone.run();
                     }
-                });
+                }, grep == null ? Runnable::run : GREP);
             }
         }, "fuzzer-worker");
         worker.setDaemon(true);

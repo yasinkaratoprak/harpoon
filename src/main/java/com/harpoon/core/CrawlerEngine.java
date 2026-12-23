@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -126,7 +127,8 @@ public final class CrawlerEngine {
      * (duraklat / sürdür / iptal, host başına hız, istek bütçesi). {@link ScanControl#allows} bir linki
      * reddederse (ör. çıkış/logout adresi) link listelenir ama ziyaret edilmez.
      *
-     * @throws IllegalStateException kapsam boşsa ya da seedHost kapsam dışındaysa (hiç istek gönderilmez)
+     * @throws IllegalStateException kapsam boşsa ya da seedHost kapsam dışındaysa (hiç istek gönderilmez); or when the
+     *                               start page could not be fetched, so nothing was crawled
      */
     public static void crawlBlocking(RequestSender upstream, Scope scope, String seedHost, int seedPort, boolean seedTls,
                                      String seedPath, Options options, ScanControl control, Consumer<Entry> onEntry,
@@ -135,8 +137,16 @@ public final class CrawlerEngine {
             throw new IllegalStateException(
                     "Add the start host to Scope before crawling: " + seedHost);
         }
-        new Crawl(upstream, scope, options, onEntry, onDiscovered, new AtomicBoolean(), control)
-                .run(seedTls, seedHost, seedPort, normalize(seedPath));
+        Crawl crawl = new Crawl(upstream, scope, options, onEntry, onDiscovered, new AtomicBoolean(), control);
+        crawl.run(seedTls, seedHost, seedPort, normalize(seedPath));
+        if (crawl.startFailure != null && !control.isCancelled()) {
+            Throwable cause = crawl.startFailure;
+            while (cause instanceof CompletionException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            throw new IllegalStateException("The start page could not be fetched: "
+                    + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage()), cause);
+        }
     }
 
     // ---- yardımcılar ----
@@ -316,6 +326,9 @@ public final class CrawlerEngine {
         /** Form targets already listed; kept apart from {@link #seen}, because a link may still lead there. */
         private final Set<String> listedForms = new HashSet<>();
         private int request = 0;
+        private boolean fetched;
+        /** Why the start page could not be fetched; null when it was (or was never tried). */
+        private RuntimeException startFailure;
 
         Crawl(RequestSender upstream, Scope scope, Options options, Consumer<Entry> onEntry,
               Consumer<Discovered> onDiscovered, AtomicBoolean cancelled, ScanControl control) {
@@ -350,14 +363,17 @@ public final class CrawlerEngine {
                 } catch (CancellationException e) {
                     break; // iptal ya da istek bütçesi bitti
                 } catch (RuntimeException e) {
+                    failed(e);
                     continue; // ör. host artık kapsamda değil; sıradaki hedefe geç
                 }
                 byte[] resp;
                 try {
                     resp = incoming.join();
                 } catch (RuntimeException e) {
+                    failed(e);
                     continue; // sayfa alınamadı; sıradaki hedefe geç
                 }
+                fetched = true;
                 long elapsedMs = (System.nanoTime() - t0[0]) / 1_000_000L;
                 int statusCode = RawHttp.responseStatus(resp);
 
@@ -368,6 +384,13 @@ public final class CrawlerEngine {
                         t.host(), t.depth(), statusCode, true));
 
                 processLinks(resp, t);
+            }
+        }
+
+        /** Until the start page has been fetched it is the only target, so the failure is its own. */
+        private void failed(RuntimeException e) {
+            if (!fetched) {
+                startFailure = e;
             }
         }
 

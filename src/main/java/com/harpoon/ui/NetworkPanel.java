@@ -142,7 +142,7 @@ final class NetworkPanel extends VBox {
             try {
                 network.save();
             } catch (Exception ex) {
-                Platform.runLater(() -> status.setText("Could not save network settings: " + ex.getMessage()));
+                Platform.runLater(() -> status.setText("Could not save network settings: " + Ui.message(ex)));
             }
         });
     }

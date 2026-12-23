@@ -19,7 +19,7 @@ import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpClientCodec;
 import io.netty.handler.codec.http.HttpHeaderNames;
-import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
@@ -105,18 +105,38 @@ public final class WebSocketTunnel {
                                Consumer<WsFrame> onFrame, WebSocketInterceptManager intercept,
                                RewriteRules rewriteRules, ExtensionManager extensions, WebSocketSessionRules sessionRules,
                                Upstream upstream) {
+        return bridge(ctx, upgradeWire, host, port, tls, onFrame, intercept, rewriteRules, extensions, sessionRules, upstream,
+                answer -> { });
+    }
+
+    /**
+     * @param onAnswer called exactly once with the target's answer to the upgrade request (its 101 or its refusal), or
+     *                 with {@code null} when none came
+     */
+    static long bridge(ChannelHandlerContext ctx, byte[] upgradeWire, String host, int port, boolean tls,
+                               Consumer<WsFrame> onFrame, WebSocketInterceptManager intercept,
+                               RewriteRules rewriteRules, ExtensionManager extensions, WebSocketSessionRules sessionRules,
+                               Upstream upstream, Consumer<byte[]> onAnswer) {
         FullHttpRequest clientReq;
         try {
             clientReq = RawHttp.parseRequest(upgradeWire);
         } catch (RuntimeException e) {
+            onAnswer.accept(null);
             ctx.close();
             return 0L;
         }
 
+        AtomicBoolean answerReported = new AtomicBoolean();
+        Consumer<byte[]> answered = wire -> {
+            if (answerReported.compareAndSet(false, true)) {
+                onAnswer.accept(wire);
+            }
+        };
         // clientReq tam olarak bir kez serbest bırakılsın diye: birden fazla hata yolu aynı isteği
         // paylaşıyor (bkz. aşağıdaki çeşitli catch/listener dalları).
         AtomicBoolean reqReleased = new AtomicBoolean(false);
         Runnable releaseReq = () -> {
+            answered.accept(null); // every way out ends here; no effect once the target has answered
             if (reqReleased.compareAndSet(false, true)) {
                 clientReq.release();
             }
@@ -202,11 +222,13 @@ public final class WebSocketTunnel {
                                 p.addLast(WebSocketHandshake.tls(upstream, ch, host, port));
                             }
                             p.addLast(new HttpClientCodec(16384, 32768, 8192));
-                            p.addLast(new HttpObjectAggregator(65536));
+                            // As for any other response: a refusal can carry a whole error page.
+                            p.addLast(new Upstream.ResponseAggregator(HttpMethod.GET));
                             p.addLast(new SimpleChannelInboundHandler<FullHttpResponse>() {
                                 @Override
                                 protected void channelRead0(ChannelHandlerContext targetCtx, FullHttpResponse res) {
                                     cancelHandshakeTimeout.run();
+                                    answered.accept(res.decoderResult().isFailure() ? null : RawHttp.toWire(res));
                                     if (res.status().code() != 101) {
                                         // Hedef yükseltmeyi reddetti (ör. 401/403/404): HTTP yanıtını istemciye ilet.
                                         releaseReq.run();

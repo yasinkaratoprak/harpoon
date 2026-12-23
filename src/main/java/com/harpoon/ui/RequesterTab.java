@@ -200,7 +200,7 @@ final class RequesterTab extends Tab {
                             return;
                         }
                         if (err != null) {
-                            String errMsg = "Error: " + err.getMessage();
+                            String errMsg = "Error: " + Ui.message(err);
                             String st = "Failed (" + ms + " ms)";
                             response.showPlain(errMsg);
                             status.setText(st);

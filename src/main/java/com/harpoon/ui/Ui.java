@@ -496,6 +496,12 @@ final class Ui {
         return dialog;
     }
 
+    /** What to tell the user about a failure; exceptions such as ClosedChannelException carry no message of their own. */
+    static String message(Throwable error) {
+        String message = error.getMessage();
+        return message == null || message.isBlank() ? error.getClass().getSimpleName() : message;
+    }
+
     /** Aktif Mızrak temasıyla stillendirilmiş bir Alert oluşturup gösterir. */
     static void showAlert(Alert.AlertType type, String message) {
         Alert alert = new Alert(type, message);
@@ -631,6 +637,25 @@ final class Ui {
         SortedList<T> sorted = new SortedList<>(rows);
         sorted.comparatorProperty().bind(table.comparatorProperty());
         table.setItems(sorted);
+    }
+
+    /**
+     * Replaces one row of a table that shows {@code rows} (directly or {@link #sortable sorted}) and keeps the selected
+     * row selected: for JavaFX the new object is another row, so it would drop the selection on every update.
+     */
+    static <T> void replaceRow(TableView<T> table, ObservableList<T> rows, int index, T row) {
+        T selected = table.getSelectionModel().getSelectedItem();
+        T keep = selected == rows.get(index) ? row : selected;
+        rows.set(index, row);
+        if (selected == null || table.getSelectionModel().getSelectedItem() == keep) {
+            return;
+        }
+        for (int i = 0; i < table.getItems().size(); i++) {
+            if (table.getItems().get(i) == keep) {
+                table.getSelectionModel().clearAndSelect(i);
+                return;
+            }
+        }
     }
 
     /** Çok büyük gövdeler arayüzü dondurmasın diye gösterimi keser. */

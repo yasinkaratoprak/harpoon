@@ -169,29 +169,40 @@ final class CrawlerTab extends Tab {
             return;
         }
 
+        start.setDisable(true);
         ScanJob.Crawl seed = new ScanJob.Crawl(h, p, tls.isSelected(), path, mp, md);
         try {
             engine.scans.submitCrawl(null, ScanProfile.SAFE_ACTIVE, seed, false)
-                    .whenComplete((job, err) -> Platform.runLater(() -> {
-                        if (err != null) {
-                            Throwable c = err.getCause() != null ? err.getCause() : err;
-                            Ui.showAlert(Alert.AlertType.WARNING, c.getMessage());
-                            return;
+                    .whenComplete((job, err) -> {
+                        // Listen before the UI thread gets its turn: a small crawl can be over by then.
+                        if (err == null) {
+                            engine.scans.watchCrawl(job.id(), d -> Platform.runLater(() -> {
+                                upsert(d);
+                                updateProgress();
+                            }));
                         }
-                        jobId = job.id();
-                        // Keşfedilen linkler canlı olarak bu işten dinlenir (başka crawl işleri listeyi kirletmesin).
-                        engine.scans.watchCrawl(jobId, d -> Platform.runLater(() -> {
-                            upsert(d);
-                            updateProgress();
-                        }));
-                        start.setDisable(true);
-                        stop.setDisable(false);
-                        progress.setText("Crawl queued…");
-                    }));
+                        Platform.runLater(() -> crawlSubmitted(job, err));
+                    });
         } catch (IllegalStateException ex) {
             // Ör. kapsam dışı/boş kapsam seed'i: tarama başlatılmaz.
+            start.setDisable(false);
             Ui.showAlert(Alert.AlertType.WARNING, ex.getMessage());
         }
+    }
+
+    private void crawlSubmitted(ScanJob job, Throwable err) {
+        if (err != null) {
+            start.setDisable(false);
+            Throwable c = err.getCause() != null ? err.getCause() : err;
+            Ui.showAlert(Alert.AlertType.WARNING, c.getMessage());
+            return;
+        }
+        jobId = job.id();
+        stop.setDisable(false);
+        progress.setText("Crawl queued…");
+        // The end of a crawl that finished before its id was known here was not recognised as this tab's: look again.
+        engine.scans.job(jobId).filter(now -> now.state().terminal())
+                .ifPresent(ended -> Platform.runLater(() -> onJobEvent(ended)));
     }
 
     private void startBrowser(String host, int port, String path, int pages, int depth) {

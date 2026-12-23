@@ -28,6 +28,8 @@ final class StreamingResponse {
         final class State {
             CompletableFuture<Void> work = CompletableFuture.completedFuture(null);
             CompletableFuture<Void> writes = CompletableFuture.completedFuture(null);
+            /** Parts of the last socket read that the client has not taken yet; TLS makes several of one read. */
+            int parts;
             boolean terminal, interim;
             void fail(ChannelHandlerContext ctx, Throwable error) { if (!terminal) { terminal = true; result.completeExceptionally(error); } ctx.close(); }
         }
@@ -55,15 +57,17 @@ final class StreamingResponse {
                             byte[] bytes = interim.accept(read); // recorded without 1xx heads; the client side skips them below
                             // At most one 64 KiB socket read is in flight. Disk and client flush both gate the next read.
                             // A storage error only drops the spool: the client still gets every byte.
-                            state.work = state.work.thenRunAsync(() -> capture.appendOrAbandon(bytes), workers);
-                            state.work.whenComplete((ignored, error) -> ctx.executor().execute(() -> {
-                                if (error != null || result.isDone()) { buffer.release(); if (error != null) state.fail(ctx, error); return; }
+                            // One chain, so that a part is passed on only after the part before it.
+                            state.parts++;
+                            state.work = state.work.thenRunAsync(() -> capture.appendOrAbandon(bytes), workers).handleAsync((ignored, error) -> {
+                                if (error != null || result.isDone()) { buffer.release(); if (error != null) state.fail(ctx, error); return null; }
                                 ctx.fireChannelRead(buffer);
                                 state.writes.whenComplete((sent, failure) -> ctx.executor().execute(() -> {
                                     if (failure != null) state.fail(ctx, failure);
-                                    else if (!state.terminal && !result.isDone()) ctx.read();
+                                    else if (--state.parts == 0 && !state.terminal && !result.isDone()) ctx.read();
                                 }));
-                            }));
+                                return null;
+                            }, ctx.executor());
                         }
                     });
                     pipe.addLast(new RawRequestTarget());

@@ -832,4 +832,37 @@ class ExtensionApiV2Test {
         }
         System.clearProperty(flag);
     }
+
+    @Test
+    void aFailingStaticInitialiserDoesNotStopTheOtherExtensionsFromLoading(@TempDir Path dir) throws Exception {
+        Path broken = dir.resolve("Broken.java");
+        Files.writeString(broken, """
+                import com.harpoon.core.HarpoonExtensionV2;
+                public class Broken implements HarpoonExtensionV2 {
+                    static final int LIMIT = Integer.parseInt("not a number");
+                }
+                """);
+        Path good = dir.resolve("Good.java");
+        Files.writeString(good, """
+                import com.harpoon.core.HarpoonExtensionV2;
+                public class Good implements HarpoonExtensionV2 { }
+                """);
+        Path manifest = dir.resolve(ExtensionManifest.FILE_NAME);
+        ExtensionApprovals approvals = ExtensionApprovals.inMemory();
+        List<ExtensionManifest.Entry> entries = new ArrayList<>();
+        for (Path p : List.of(broken, good)) {
+            String hash = ExtensionManifest.sha256(p);
+            approvals.approve(p, hash);
+            entries.add(new ExtensionManifest.Entry(p.getFileName().toString().replace(".java", ""),
+                    p.toAbsolutePath().toString(), hash, true, Set.of(), 2, Map.of()));
+        }
+        ExtensionManifest.write(manifest, entries);
+        try (ExtensionManager m = new ExtensionManager(manifest, 5, approvals)) {
+            m.restore();
+            assertEquals(ExtensionManager.State.RUNNING, info(m, "Good").state());
+            ExtensionManager.Info info = info(m, "Broken");
+            assertEquals(ExtensionManager.State.FAILED_TO_LOAD, info.state());
+            assertTrue(info.manifestStatus().contains("not a number"), info.manifestStatus());
+        }
+    }
 }

@@ -95,7 +95,7 @@ public final class ExtensionManager implements AutoCloseable {
             Set<ExtensionContext.Capability> req;
             try {
                 req = legacy != null || ext.requestedCapabilities() == null ? Set.of() : Set.copyOf(ext.requestedCapabilities());
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | LinkageError e) {
                 req = Set.of();
             }
             this.requested = req;
@@ -759,7 +759,7 @@ public final class ExtensionManager implements AutoCloseable {
         String name;
         try {
             name = ext.name();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             name = instance.getClass().getSimpleName();
         }
         return new Slot(name == null || name.isBlank() ? instance.getClass().getSimpleName() : name,

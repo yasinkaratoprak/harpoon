@@ -128,15 +128,13 @@ public final class HistoryStore implements AutoCloseable {
             s.execute("CREATE INDEX IF NOT EXISTS meta_ts ON meta(ts)");
             s.execute("CREATE INDEX IF NOT EXISTS meta_host ON meta(host)");
             s.execute("CREATE INDEX IF NOT EXISTS meta_status ON meta(status)");
-        } catch (SQLException | RuntimeException e) {
-            SqlConnections.closeAfterFailure(db, e);
-            throw e;
-        }
-        try (Statement s = db.createStatement()) {
             java.util.Set<String> columns = new java.util.HashSet<>();
             try (ResultSet rs = s.executeQuery("PRAGMA table_info(messages)")) { while (rs.next()) columns.add(rs.getString("name")); }
             if (!columns.contains("request_ref")) s.execute("ALTER TABLE messages ADD COLUMN request_ref TEXT");
             if (!columns.contains("response_ref")) s.execute("ALTER TABLE messages ADD COLUMN response_ref TEXT");
+        } catch (SQLException | RuntimeException e) {
+            SqlConnections.closeAfterFailure(db, e);
+            throw e;
         }
         // v1 -> v2 (ve eski sürümlerin meta'ya yazmadığı kayıtlar): ilk iş olarak yazıcı iş parçacığında tamamlanır.
         ops.add(new MigrateOp());

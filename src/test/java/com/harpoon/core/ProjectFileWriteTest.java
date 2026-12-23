@@ -42,6 +42,12 @@ class ProjectFileWriteTest {
         assertReplaced("scope.txt", f -> TextLines.write(f, List.of("app.test")));
         assertEquals("app.test\n", Files.readString(dir.resolve("scope.txt")));
         assertReplaced("wstg.json", f -> Json.writePretty(f, Map.of("a", 1)));
+        assertReplaced("capture.txt", f -> CapturePolicy.loadOrCreate(f).setMode(CapturePolicy.Mode.IN_SCOPE_ONLY));
+        assertReplaced(InterceptManager.FILE_NAME, f -> {
+            InterceptManager intercept = new InterceptManager();
+            intercept.save(f);
+            intercept.shutdown();
+        });
         assertReplaced(EnvironmentStore.JSON_FILE, f -> {
             EnvironmentStore store = EnvironmentStore.open(dir);
             store.put(new EnvironmentStore.Environment("dev", List.of()));

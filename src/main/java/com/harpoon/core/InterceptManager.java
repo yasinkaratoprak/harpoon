@@ -5,7 +5,6 @@ import com.harpoon.query.HttpQuery;
 import com.harpoon.query.QueryContext;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -692,12 +691,10 @@ public final class InterceptManager {
             if (rules.isEmpty() && holdAllRequests && timeoutSeconds == 0 && !Files.exists(file)) {
                 return; // varsayılan ayarlar için dosya oluşturma
             }
-            if (file.getParent() != null) {
-                Files.createDirectories(file.getParent());
-            }
-            Files.writeString(file, Json.writePretty(m), StandardCharsets.UTF_8);
+            Json.writePretty(file, m);
         } catch (IOException | RuntimeException e) {
-            // kalıcılık kritik değil
+            // the in-memory rules stay authoritative
+            LOG.log(System.Logger.Level.WARNING, "Could not save " + file, e);
         }
     }
 }

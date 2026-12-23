@@ -228,4 +228,18 @@ class AiAssistantTest {
         if (Files.getFileStore(global).supportsFileAttributeView("posix"))
             assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(global.resolve("ai-provider.key")));
     }
+
+    @Test void masksEscapedQuotesNestedJsonAndXmlElements() {
+        var redactor = new AiRedactor(List.of());
+        for (String input : List.of("{\"password\":\"ab\\\"LEAK1\",\"x\":1}", "{\"db_token\":\"ab\\\"LEAK1 LEAK2\"}",
+                "{\"body\":\"{\\\"password\\\":\\\"LEAK1 LEAK2\\\"}\"}", "<password>LEAK1</password>",
+                "<wsse:Password Type=\"x#PasswordText\">LEAK1 LEAK2</wsse:Password>", "<apiKey><![CDATA[LEAK1]]></apiKey>")) {
+            var r = redactor.redact(input);
+            assertFalse(r.text().contains("LEAK"), r.text());
+            assertTrue(r.count() > 0);
+        }
+        String harmless = "<title>Reset your account</title><p>ok</p>";
+        assertEquals(harmless, redactor.redact(harmless).text());
+        assertTrue(redactor.redact("{\"password\":\"a\\\"b\",\"ok\":\"kept\"}").text().contains("\"ok\":\"kept\""));
+    }
 }

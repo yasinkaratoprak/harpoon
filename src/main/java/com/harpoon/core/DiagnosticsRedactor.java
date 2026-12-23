@@ -34,10 +34,19 @@ public final class DiagnosticsRedactor {
     private static final Pattern JWT = Pattern.compile(
             "\\beyJ[A-Za-z0-9_-]{10,300}\\.[A-Za-z0-9_-]{10,3000}\\.[A-Za-z0-9_-]{10,300}\\b");
 
+    // Tırnaklı değer: ters eğik çizgi sonraki karakteri kaçışlar; tekrar sayısı yığın taşmasın diye sınırlı
+    private static final String QUOTED_VALUE = "\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,200}+\"|'[^'\\r\\n]*+'";
+
+    private static final String CREDENTIAL_NAME = "(?:api[_-]?key|(?:access|auth|refresh|id)[_-]?token|client[_-]?secret|password|passwd|secret)";
+
+    // JSON üyesi: "password":"...", "token":123 ya da dize içinde \"token\":\"...\"; tırnaklar kalır ki JSON geçerli kalsın
+    private static final Pattern JSON_CREDENTIAL = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])((?:" + CREDENTIAL_NAME + "|token)(\\\\?[\"'])\\s*:\\s*)(?:" + QUOTED_VALUE
+                    + "|\\\\\"[^\"\\\\]*+\\\\\"|\\\\?[\"'][^\\s\"',;\\\\]+|-?[0-9][0-9.eE+-]*)");
+
     // Yaygın anahtar-değer parametreleri: api_key=..., password=..., secret: ...
     private static final Pattern GENERIC_CREDENTIAL = Pattern.compile(
-            "(?i)\\b((?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|secret)"
-                    + "\\s*[:=]\\s*)[\"']?[^\\s\"',;]+[\"']?");
+            "(?i)(?<![A-Za-z0-9])(" + CREDENTIAL_NAME + "\\s*[:=]\\s*)(?:" + QUOTED_VALUE + "|[\"']?[^\\s\"',;]+[\"']?)");
 
     // PEM formatında özel anahtar blokları
     private static final Pattern PEM_PRIVATE_KEY = Pattern.compile(
@@ -74,6 +83,7 @@ public final class DiagnosticsRedactor {
         s = BEARER_TOKEN.matcher(s).replaceAll("$1[REDACTED]");
 
         // 6. Anahtar=Değer kimlik bilgileri
+        s = JSON_CREDENTIAL.matcher(s).replaceAll("$1$2[REDACTED]$2");
         s = GENERIC_CREDENTIAL.matcher(s).replaceAll("$1[REDACTED]");
 
         // 7. Satır içi başlık kalıntıları

@@ -7,10 +7,12 @@ import java.util.regex.Pattern;
 /** Heuristic defence in depth. The user reviews every payload, including project regex matches. */
 public final class AiRedactor {
     public record Result(String text, int count) { }
-    private static final String VALUE = "(?:\"[^\"\\r\\n]{0,4096}\"|'[^'\\r\\n]{0,4096}'|[^\\s&,;<>]{1,4096})";
+    /** Quoted text in which a backslash escapes the next character, and the same inside a JSON string (\"...\"). */
+    private static final String QUOTED = "\"[^\"\\\\\\r\\n]{0,4096}+(?:\\\\.[^\"\\\\\\r\\n]{0,4096}+){0,200}+\"|\\\\\"[^\"\\\\\\r\\n]{0,4096}+\\\\\"";
+    private static final String VALUE = "(?:" + QUOTED + "|'[^'\\r\\n]{0,4096}'|[^\\s&,;<>]{1,4096})";
     private static final List<Pattern> BUILTIN = List.of(
             Pattern.compile("(?im)(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key)\\s*:[^\\r\\n]*(?:\\r?\\n[ \\t]+[^\\r\\n]*)*"),
-            Pattern.compile("(?i)(?:[\\\"']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|secret|client[_-]?secret|session[_-]?id)[\\\"']?\\s*[:=]\\s*)(?:\\\"[^\\\"]*\\\"|'[^']*'|[^\\s&,;<>]+)"),
+            Pattern.compile("(?i)(?:[\\\"']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|secret|client[_-]?secret|session[_-]?id)\\\\?[\\\"']?\\s*[:=]\\s*)(?:" + QUOTED + "|\\\"[^\\\"\\\\]*\\\"|'[^']*'|[^\\s&,;<>]+)"),
             Pattern.compile("(?i)\\bBearer\\s+[^\\s\\\"'<>]+"),
             Pattern.compile("\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\b"),
             Pattern.compile("\\b(?:sk-[A-Za-z0-9_-]{8,}|AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{16,})\\b"),
@@ -21,11 +23,14 @@ public final class AiRedactor {
             // Hidden/other inputs with a secret-ish name: masks from <input up to the end of the value attribute, either order.
             Pattern.compile("(?i)<input\\b(?=[^>]{0,300}?\\bname\\s*=\\s*[\"']?[\\w.\\[\\]-]{0,40}?(?:csrf|xsrf|token|secret|passw|pwd|auth(?!or)|session|signature|nonce)[\\w.\\[\\]-]{0,40}+[\"'\\s>/])[^>]{0,500}?\\bvalue\\s*=\\s*(?:\"[^\"]{0,2000}\"|'[^']{0,2000}'|[^\\s>]{1,2000})"),
             // Secret-ish word anywhere in a key name (aws_secret_access_key, PHPSESSID, csrf_token ...); ':' '=' or %3A/%3D separator.
-            Pattern.compile("(?i)(?<![A-Za-z0-9_.-])[\"']?[A-Za-z0-9_.-]{0,40}?(?:secret|passw|pwd|token|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential|session|sessid)[A-Za-z0-9_.-]{0,40}[\"']?\\s{0,4}(?:[:=]|%3[AD])[ \\t]{0,4}" + VALUE),
+            Pattern.compile("(?i)(?<![A-Za-z0-9_.-])[\"']?[A-Za-z0-9_.-]{0,40}?(?:secret|passw|pwd|token|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential|session|sessid)[A-Za-z0-9_.-]{0,40}\\\\?[\"']?\\s{0,4}(?:[:=]|%3[AD])[ \\t]{0,4}" + VALUE),
             // Very generic names: only as whole key names.
-            Pattern.compile("(?i)(?<![A-Za-z0-9_.-])[\"']?(?:pwd|pass|auth|credentials?|csrf|xsrf|signature|sig|otp|pin|sid|connect\\.sid|private_key)[\"']?\\s{0,4}(?:[:=]|%3[AD])[ \\t]{0,4}" + VALUE),
+            Pattern.compile("(?i)(?<![A-Za-z0-9_.-])[\"']?(?:pwd|pass|auth|credentials?|csrf|xsrf|signature|sig|otp|pin|sid|connect\\.sid|private_key)\\\\?[\"']?\\s{0,4}(?:[:=]|%3[AD])[ \\t]{0,4}" + VALUE),
             // 'code' is common (HTTP status): only long values such as OAuth codes.
             Pattern.compile("(?i)(?<![A-Za-z0-9_.-])[\"']?code[\"']?\\s{0,4}(?:[:=]|%3[AD])[ \\t]{0,4}[\"']?[^\\s&,;<>\"']{10,4096}"),
+            // XML elements with a secret-ish name, such as SOAP's <wsse:Password>.
+            Pattern.compile("(?i)<(?:[\\w.-]{1,40}:)?[\\w.-]{0,40}?(?:secret|passw|pwd|token|api[_-]?key|credential|sessid)[\\w.-]{0,40}(?:\\s[^<>]{0,300})?>"
+                    + "\\s{0,20}(?:<!\\[CDATA\\[[\\s\\S]{0,4096}?\\]\\]>|[^<]{1,4096})(?=\\s{0,20}</)"),
             // URL userinfo: keep scheme and host.
             Pattern.compile("(?<=://)[^\\s/@:\"'<>]{1,200}:[^\\s/@\"'<>]{1,200}(?=@)"),
             // Well-known token shapes.

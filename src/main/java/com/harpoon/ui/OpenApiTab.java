@@ -100,7 +100,7 @@ final class OpenApiTab extends Tab {
         var operation=current;String base=server.getEditor().getText();var values=values();var media=content.getValue();String text=body.rawText();long version=selectionVersion, inputs=inputVersion;
         Thread.ofVirtual().name("openapi-request-build").start(()->{
             try{var request=OpenApiResolver.resolve(operation,base,values,media,text.isEmpty()?null:text);var view=RawHttp.toView(request.wire(),false);Platform.runLater(()->{if(version!=selectionVersion||inputs!=inputVersion)return;generated=request;preview.showHeadAndBody(view.text(),view.bodyCharset());status.setText(request.warnings().isEmpty()?"Request prepared; not sent.":String.join(" · ",request.warnings()));});}
-            catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not build request: "+ex.getMessage()));}
+            catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not build request: "+Ui.message(ex)));}
         });
     }
     private void send(Consumer<Entry> destination) {
@@ -117,7 +117,7 @@ final class OpenApiTab extends Tab {
                     entries.add(entry);
                 }
                 Platform.runLater(()->{entries.forEach(destination);status.setText("Prepared "+entries.size()+" imported requests; no traffic sent and scope unchanged.");});
-            }catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not prepare templates: "+ex.getMessage()));}
+            }catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not prepare templates: "+Ui.message(ex)));}
         });
     }
 }

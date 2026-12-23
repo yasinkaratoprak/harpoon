@@ -306,7 +306,7 @@ final class OobTab extends Tab {
             Platform.runLater(() -> {
                 refreshStatus();
                 if (finalFailure != null) {
-                    Ui.showAlert(Alert.AlertType.ERROR, "Failed to start: " + finalFailure.getMessage());
+                    Ui.showAlert(Alert.AlertType.ERROR, "Failed to start: " + Ui.message(finalFailure));
                 }
             });
         });
@@ -366,7 +366,7 @@ final class OobTab extends Tab {
             client = new RemoteOobClient(domain, apiUrl, apiKey, remoteFingerprintField.getText().trim(),
                     remoteAllowPlainHttp.isSelected());
         } catch (RuntimeException e) {
-            warn("Invalid configuration: " + e.getMessage());
+            warn("Invalid configuration: " + Ui.message(e));
             return;
         }
 
@@ -382,7 +382,7 @@ final class OobTab extends Tab {
             Platform.runLater(() -> {
                 connectRemoteButton.setDisable(false);
                 if (finalFailure != null) {
-                    Ui.showAlert(Alert.AlertType.ERROR, "Could not connect: " + finalFailure.getMessage());
+                    Ui.showAlert(Alert.AlertType.ERROR, "Could not connect: " + Ui.message(finalFailure));
                     return;
                 }
                 activeOob.get().stop();
@@ -452,7 +452,7 @@ final class OobTab extends Tab {
         try {
             parsed = OobAcceptFrom.parse(acceptFromField.getText());
         } catch (IllegalArgumentException e) {
-            warn(e.getMessage());
+            warn(Ui.message(e));
             return;
         }
         accept = parsed;
@@ -467,7 +467,7 @@ final class OobTab extends Tab {
                 try {
                     parsed.save(dir);
                 } catch (IOException e) {
-                    Platform.runLater(() -> warn("The accept-from list is in use but could not be saved: " + e.getMessage()));
+                    Platform.runLater(() -> warn("The accept-from list is in use but could not be saved: " + Ui.message(e)));
                 }
             });
         }

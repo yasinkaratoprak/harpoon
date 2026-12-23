@@ -57,6 +57,7 @@ class ProjectArchiverTest {
             try (var c = DriverManager.getConnection("jdbc:sqlite:" + db); var s = c.createStatement()) {
                 s.execute("PRAGMA journal_mode=WAL"); s.execute("PRAGMA synchronous=OFF"); s.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v BLOB)");
                 s.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200) INSERT INTO t(v) SELECT zeroblob(100000) FROM n");
+                s.execute("PRAGMA busy_timeout=0");     // the backup must never lock the project's writes out, not even briefly
                 Future<Void> traffic = pool.submit(() -> {
                     while (!stop.get()) { s.execute("INSERT INTO t(v) VALUES(zeroblob(10))"); written.countDown(); java.util.concurrent.locks.LockSupport.parkNanos(200_000); }
                     return null;

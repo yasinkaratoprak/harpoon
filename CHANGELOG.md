@@ -73,7 +73,8 @@ All notable changes to Harpoon are listed here. The format follows
 - HAR import: decoded request bodies are no longer sent with the `Content-Encoding`, `Transfer-Encoding` and length of the encoded ones, IPv6 hosts match recorded ones, and `http/1.1` is written as `HTTP/1.1`. URLs of IPv6 hosts are shown and exported with brackets.
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
-- The diagnostics log works in folders with `%` in their name.
+- The diagnostics log works in folders with `%` in their name, and masks tokens with long (RSA) signatures.
+- A backup no longer locks the project while it starts, which could lose History entries on a slow disk.
 - Clear history removes the stored bodies on Windows also while one of them is open, and reading an entry just before it no longer fails.
 - Opening a project whose body files are missing reports an error instead of waiting forever, and a full disk no longer leaves partial body files behind.
 - Remote OOB collectors under a path (`https://host/oob`) are reached there, also with an upper-case scheme.

@@ -49,7 +49,7 @@ import java.util.regex.Pattern;
  * <p><b>İstek bütçesi (belgelenmiş).</b> Taban çizgisi bir kez gönderilir ve tüm kontrollerce paylaşılır.
  * Her farksal kontrol en fazla {@value DifferentialProbe#DEFAULT_ROUNDS} karışık sıralı kontrol/mutasyon turu
  * çalıştırır, ama ilk turda sinyal yoksa orada durur: sinyalsiz (olağan) durumda kontrol başına 2 istek, sinyal
- * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2 (iz görülürse doğrulama için 2 daha), zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 6–11
+ * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2 (iz görülürse doğrulama için 2 daha), zamanlama 6–12 (sayısal değerlerde 12–18; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 6–11
  * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 2–6 (yalnız URL benzeri parametreler), OOB 1 istek;
  * kayıt başına ayrıca CORS 2–6 ve Host 2–6 istek. Toplam, {@link ScanSafety} tarafından kayıt başına
  * {@value #MAX_REQUESTS_PER_ENTRY} istekte sabitlenir; tavana ulaşılırsa o kayıt için tarama durur.
@@ -73,6 +73,11 @@ public final class ActiveScanner {
      * {@code OR}, so it neither widens the result set nor multiplies the delay on a large table.
      */
     record TimePayload(String dbms, boolean quoted, String suffix) {
+
+        /** The same statement asking for no delay at all. */
+        String zeroDelaySuffix() {
+            return suffix.replace("SLEEP(5)", "SLEEP(0)").replace("0:0:5", "0:0:0");
+        }
     }
 
     /** Payloads tried by the timing check, in order; the first confirmed one ends the check for the parameter. */
@@ -132,6 +137,7 @@ public final class ActiveScanner {
     private Supplier<OobBackend> oobSupplier;
     private String oobBindHost;
     private InsertionPoints.Profile profile = InsertionPoints.Profile.LEGACY;
+    private long delayThresholdMs = DELAY_THRESHOLD_MS;
 
     public ActiveScanner(RequestSender upstream, Scope scope) {
         this.upstream = upstream;
@@ -146,6 +152,12 @@ public final class ActiveScanner {
 
     public ActiveScanner withExtendedInsertionPoints(boolean extended) {
         this.profile = extended ? InsertionPoints.Profile.ALL : InsertionPoints.Profile.LEGACY;
+        return this;
+    }
+
+    /** Another threshold for the timing check, so a test does not have to wait for real five-second delays. */
+    ActiveScanner withDelayThreshold(long millis) {
+        this.delayThresholdMs = millis;
         return this;
     }
 
@@ -562,16 +574,45 @@ public final class ActiveScanner {
         for (TimePayload payload : timePayloadsFor(original)) {
             ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
                     () -> probe.with(original), () -> probe.with(original + payload.suffix()),
-                    DifferentialProbe.timing(DELAY_THRESHOLD_MS));
+                    DifferentialProbe.timing(delayThresholdMs));
             if (r.confirmed()) {
+                List<Issue.Evidence> evidence = new ArrayList<>(r.evidence());
+                if (slowWithoutADelay(c, probe, original + payload.zeroDelaySuffix(), r, evidence)) {
+                    return;     // the target delays this kind of text; the other payloads would look the same
+                }
                 String reason = r.reasons().isEmpty() ? "" : " (" + r.reasons().get(0) + ")";
                 issues.add(newIssue(Severity.HIGH, "Time-based injection indicator: " + paramName,
                         "Response time rose consistently over baseline and control after adding a "
                                 + payload.dbms() + " delay (" + (payload.quoted() ? "string" : "numeric")
-                                + " context)" + reason + ": " + c.entry().path(), c, r.evidence()));
+                                + " context)" + reason + ": " + c.entry().path(), c, evidence));
                 return;
             }
         }
+    }
+
+    /**
+     * Whether the statement is as slow when it asks for a zero delay: then a WAF holds back anything that looks like
+     * SQL, or every unknown value is slow, and no database slept. One slow answer may be load, so it is asked twice.
+     */
+    private boolean slowWithoutADelay(Ctx c, Probe probe, String value, ProbeResult r, List<Issue.Evidence> evidence) {
+        byte[] req = probe.with(value);
+        if (req == null) {
+            return false;
+        }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                ScanSafety.Timed o = sendOnce(c.safety(), c.entry(), req);
+                if (o.millis() - r.controlTiming().median() < delayThresholdMs) {
+                    evidence.add(new Issue.Evidence("zero delay", req, o.response(), o.millis()));
+                    return false;
+                }
+            } catch (CancellationException stop) {
+                throw stop;
+            } catch (RuntimeException e) {
+                return false;       // not comparable: the confirmed rounds stand
+            }
+        }
+        return true;
     }
 
     // ---- (d) Dizin gezinme: üst dizin geçişi yanıtı, kontrolün değiştirmediği biçimde değiştiriyor mu (farksal) ----

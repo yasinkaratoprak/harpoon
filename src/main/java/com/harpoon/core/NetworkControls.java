@@ -207,7 +207,7 @@ public final class NetworkControls {
         StringBuilder text = new StringBuilder("# Harpoon DNS overrides: hostname address (IPv4 or IPv6), one per line.\n"
                 + "# Only the connection target changes; Host, SNI and certificate checks keep the name.\n");
         for (HostOverride o : overrides) text.append(o.host()).append(' ').append(o.address()).append('\n');
-        Files.writeString(dir.resolve(HOSTS_FILE), text, StandardCharsets.UTF_8);
+        PrivateFiles.replace(dir.resolve(HOSTS_FILE), text.toString().getBytes(StandardCharsets.UTF_8));
         shaping.save(dir.resolve(SHAPING_FILE));
     }
 

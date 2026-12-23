@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -77,14 +78,18 @@ class StreamingTlsOrderTest {
         BodyStore bodies = new BodyStore(dir);
         List<CompletableFuture<BodyStore.Stored>> streams = new ArrayList<>();
         AtomicLong misplaced = new AtomicLong();
+        byte[] expected = StreamingKeepAliveTest.pattern(LENGTH);
         for (int i = 0; i < 8; i++) {
             long[] at = {0};
             streams.add(stream(bodies, object -> {
                 if (object instanceof HttpContent part) {
-                    while (part.content().isReadable()) {
-                        if (part.content().readByte() != (byte) (at[0]++ % 251)) {
-                            misplaced.incrementAndGet();
-                        }
+                    // Whole parts at a time: byte by byte, 192 MB took up to a minute on a CI runner.
+                    byte[] got = new byte[part.content().readableBytes()];
+                    part.content().readBytes(got);
+                    int from = (int) at[0];
+                    at[0] += got.length;
+                    if (at[0] > LENGTH || !Arrays.equals(got, 0, got.length, expected, from, from + got.length)) {
+                        misplaced.incrementAndGet();
                     }
                 }
                 ReferenceCountUtil.release(object);
@@ -94,7 +99,7 @@ class StreamingTlsOrderTest {
         for (CompletableFuture<BodyStore.Stored> done : streams) {
             done.get(60, TimeUnit.SECONDS);
         }
-        assertEquals(0, misplaced.get(), "bytes at the wrong place");
+        assertEquals(0, misplaced.get(), "parts at the wrong place");
     }
 
     @Test

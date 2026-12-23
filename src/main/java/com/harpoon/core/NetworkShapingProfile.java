@@ -75,6 +75,6 @@ public record NetworkShapingProfile(boolean enabled, long readBytesPerSecond, lo
         String text = "# Harpoon network shaping for outbound connections (0 = no limit)\n"
                 + "enabled=" + enabled + "\nreadBytesPerSecond=" + readBytesPerSecond
                 + "\nwriteBytesPerSecond=" + writeBytesPerSecond + "\nlatencyMs=" + latencyMs + "\njitterMs=" + jitterMs + "\n";
-        Files.writeString(file, text, StandardCharsets.UTF_8);
+        PrivateFiles.replace(file, text.getBytes(StandardCharsets.UTF_8));
     }
 }

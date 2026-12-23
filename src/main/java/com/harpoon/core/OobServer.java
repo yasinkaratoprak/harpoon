@@ -539,17 +539,20 @@ public final class OobServer implements OobBackend, Closeable {
         socket.send(new DatagramPacket(response, response.length, packet.getAddress(), packet.getPort()));
     }
 
-    /** Sorgu adı token.baseDomain deseniyle eşleşiyorsa (büyük/küçük harf duyarsız) token'ı döner, yoksa null. */
+    /**
+     * The token of a query for {@code <token>.<baseDomain>} (any case), or null when the name is not ours. Labels in
+     * front of the token are allowed: {@code $(whoami).<token>.<baseDomain>} is how a blind injection sends data out,
+     * and the event's detail keeps the whole name.
+     */
     private String matchToken(String qname) {
-        String qnameLower = qname.toLowerCase(Locale.ROOT);
-        String baseLower = baseDomain.toLowerCase(Locale.ROOT);
-        int dot = qnameLower.indexOf('.');
-        if (dot <= 0) {
+        String name = qname.toLowerCase(Locale.ROOT);
+        String suffix = "." + baseDomain.toLowerCase(Locale.ROOT);
+        if (!name.endsWith(suffix)) {
             return null;
         }
-        String label = qnameLower.substring(0, dot);
-        String rest = qnameLower.substring(dot + 1);
-        return rest.equals(baseLower) ? label : null;
+        String prefix = name.substring(0, name.length() - suffix.length());
+        String token = prefix.substring(prefix.lastIndexOf('.') + 1);
+        return token.isEmpty() ? null : token;
     }
 
     /** Gelen sorguyu yanıtlayan, {@code ip}'ye işaret eden minimal bir A kaydı yanıtı üretir. */

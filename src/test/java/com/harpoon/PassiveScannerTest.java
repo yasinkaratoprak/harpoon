@@ -111,6 +111,49 @@ class PassiveScannerTest {
         assertFalse(issues.stream().anyMatch(i -> i.title().toLowerCase().contains("cookie")), issues.toString());
     }
 
+    private static List<Issue> html(boolean tls, String statusLine, String headers, String body) {
+        return PassiveScanner.scan(entry(tls, "HTTP/1.1 " + statusLine + "\r\nContent-Type: text/html\r\n" + headers
+                + "\r\n" + body));
+    }
+
+    @Test
+    void aHeaderThatSwitchesTheProtectionOffIsReported() {
+        assertTrue(has(html(true, "200 OK", "Strict-Transport-Security: max-age=0\r\n", "<p>x"), "Strict-Transport"));
+        assertTrue(has(html(true, "200 OK", "Strict-Transport-Security: includeSubDomains\r\n", "<p>x"),
+                "Strict-Transport"), "max-age is mandatory");
+        assertFalse(has(html(true, "200 OK", "Strict-Transport-Security: includeSubDomains; Max-Age=\"600\"\r\n", "<p>x"),
+                "Strict-Transport"));
+        assertTrue(has(html(true, "200 OK", "X-Frame-Options: ALLOW-FROM https://a.example\r\n", "<p>x"),
+                "X-Frame-Options"), "browsers ignore ALLOW-FROM");
+        assertFalse(has(html(true, "200 OK", "X-Frame-Options: sameorigin\r\n", "<p>x"), "X-Frame-Options"));
+    }
+
+    @Test
+    void pageHeadersAreNotExpectedOnResponsesThatShowNoPage() {
+        for (String status : List.of("302 Found", "304 Not Modified")) {
+            List<Issue> issues = html(false, status, "Location: /home\r\n", "");
+            assertTrue(issues.isEmpty(), status + ": " + issues);
+        }
+        assertTrue(has(html(false, "404 Not Found", "", "<p>x"), "Content-Security-Policy"), "an error page is a page");
+    }
+
+    @Test
+    void aPolicyInAMetaElementCounts() {
+        String meta = "<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; frame-ancestors 'none'\">";
+        List<Issue> issues = html(false, "200 OK", "", meta);
+        assertFalse(has(issues, "Content-Security-Policy"), issues.toString());
+        assertTrue(has(issues, "X-Frame-Options"), "frame-ancestors is ignored in a meta element");
+    }
+
+    @Test
+    void aCookieDeletedWithTheOldDateFormatIsNotReported() {
+        for (String expires : List.of("Thu, 01-Jan-1970 00:00:01 GMT", "Thursday, 01-Jan-70 00:00:01 GMT")) {
+            List<Issue> issues = PassiveScanner.scan(entry(true, "HTTP/1.1 200 OK\r\nStrict-Transport-Security: max-age=9\r\n"
+                    + "Set-Cookie: sid=deleted; expires=" + expires + "\r\n\r\n"));
+            assertTrue(issues.isEmpty(), issues.toString());
+        }
+    }
+
     @Test
     void infoLeakHeaders() {
         String wire = "HTTP/1.1 200 OK\r\n"

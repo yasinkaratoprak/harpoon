@@ -15,10 +15,12 @@ import io.netty.handler.codec.http2.Http2StreamFrameToHttpObjectCodec;
 import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
+import io.netty.handler.codec.http.EmptyHttpHeaders;
 import io.netty.handler.codec.http.FullHttpMessage;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpHeaders;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpRequest;
@@ -542,6 +544,9 @@ public final class ProxyServer implements AutoCloseable {
 
             // Tarayıcı bağlantısı kapanırsa tutulan istek/yanıt kuyrukta sonsuza dek beklemez: düşürülür.
             InterceptManager.ClientLink client = clientLink(ctx);
+            // Trailers are not part of the wire format the stages work on: they go from here straight to the client.
+            java.util.concurrent.atomic.AtomicReference<HttpHeaders> trailers =
+                    new java.util.concurrent.atomic.AtomicReference<>(EmptyHttpHeaders.INSTANCE);
             intercept.submitRequest(h, p, t, wire, client).thenCompose(decision -> {
                 byte[] finalWire = decision == null ? null : decision.wire();
                 if (finalWire == null) {
@@ -554,14 +559,16 @@ public final class ProxyServer implements AutoCloseable {
                 MapRules rules = mapRules;
                 var rule = rules == null ? java.util.Optional.<MapRules.Rule>empty() : rules.match(h, method, path);
                 if (rule.isPresent()) {
-                    return applyMapRule(rule.get(), h, p, t, method, path, finalWire, flowId, decision.holdResponse(), start, client);
+                    return applyMapRule(rule.get(), h, p, t, method, path, finalWire, flowId, decision.holdResponse(), start, client, trailers::set);
                 }
                 if (canStream(h, decision.holdResponse())) {
                     streamResponse(ctx, h, p, t, method, path, finalWire, keepAlive, start, flowId);
                     return java.util.concurrent.CompletableFuture.<byte[]>completedFuture(STREAMING);
                 }
                 // Kapsam kapısı bu isteği proxy (tarayıcı) trafiği olarak görür.
-                return proxySend(flowId, () -> pipeline.sender(PROXY).send(h, p, t, finalWire)).thenCompose(res -> pipeline.prepareResponse(PROXY,
+                return proxySend(flowId, () -> pipeline.sender(PROXY).send(h, p, t, finalWire)).whenComplete((res, err) -> {
+                            if (res != null) trailers.set(Upstream.trailers(res));
+                        }).thenCompose(res -> pipeline.prepareResponse(PROXY,
                                 new ExtensionContext.Flow(ExtensionContext.Direction.RESPONSE, h, p, t, path, flowId), res)
                         // Yanıt breakpoint'i: Rewrite Rules + eklentilerden SONRA, tarayıcıya gitmeden önce.
                         // Kural/istek bayrağı yoksa aynı iş parçacığında hemen devam eder (bugünkü davranış).
@@ -593,8 +600,17 @@ public final class ProxyServer implements AutoCloseable {
                                 + rootMessage(unreadable) + ")", false);
                         return;
                     }
+                    boolean bodiless = Upstream.bodiless("HEAD".equals(method), response.status().code());
+                    if (!bodiless && !trailers.get().isEmpty()) {
+                        response.headers().remove(HttpHeaderNames.CONTENT_LENGTH); // only a chunked body has trailers
+                        HttpUtil.setTransferEncodingChunked(response, true);
+                        response.trailingHeaders().add(trailers.get());
+                    }
+                    // A rule can leave a body without any length: then only the end of the connection delimits it.
+                    boolean delimited = bodiless || HttpUtil.isContentLengthSet(response)
+                            || HttpUtil.isTransferEncodingChunked(response);
                     var f = ctx.writeAndFlush(response);
-                    f.addListener(keepAlive ? thenNext(ctx) : io.netty.channel.ChannelFutureListener.CLOSE);
+                    f.addListener(keepAlive && delimited ? thenNext(ctx) : io.netty.channel.ChannelFutureListener.CLOSE);
                 }
             });
         }
@@ -606,7 +622,7 @@ public final class ProxyServer implements AutoCloseable {
          */
         private java.util.concurrent.CompletableFuture<byte[]> applyMapRule(MapRules.Rule r, String h, int p, boolean t,
                 String method, String path, byte[] finalWire, long flowId, boolean holdResponse, long start,
-                InterceptManager.ClientLink client) {
+                InterceptManager.ClientLink client, Consumer<HttpHeaders> trailers) {
             return switch (r.kind()) {
                 case MOCK_RESPONSE -> {
                     byte[] res = MapRules.mock(r);
@@ -626,6 +642,9 @@ public final class ProxyServer implements AutoCloseable {
                 case MAP_REMOTE -> {
                     MapRules.Remote dest = MapRules.remote(r, finalWire);
                     yield proxySend(flowId, () -> pipeline.sender(PROXY).send(dest.host(), dest.port(), dest.tls(), dest.wire()))
+                            .whenComplete((res, err) -> {
+                                if (res != null) trailers.accept(Upstream.trailers(res));
+                            })
                             .thenCompose(res -> pipeline.prepareResponse(PROXY,
                                     new ExtensionContext.Flow(ExtensionContext.Direction.RESPONSE, h, p, t, path, flowId), res))
                             .thenApply(res -> MapRules.mark(res, r))

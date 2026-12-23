@@ -10,10 +10,17 @@ import io.netty.channel.EventLoopGroup;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
+import io.netty.handler.codec.http.EmptyHttpHeaders;
+import io.netty.handler.codec.http.FullHttpMessage;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpClientCodec;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpHeaders;
+import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.handler.codec.http.HttpResponse;
+import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http2.Http2FrameCodecBuilder;
 import io.netty.handler.codec.http2.Http2GoAwayFrame;
 import io.netty.handler.codec.http2.Http2MultiplexHandler;
@@ -50,6 +57,19 @@ public final class Upstream implements RequestSender {
      */
     static Http2Settings http2Settings() {
         return Http2Settings.defaultSettings().maxHeaderListSize(65_536);
+    }
+
+    /**
+     * Trailer fields of the responses {@link #send} returned, by array identity: the wire format is head and body only,
+     * but the proxy still has to pass trailers on. Weak, so an entry lives as long as its response.
+     */
+    private static final java.util.Map<byte[], HttpHeaders> TRAILERS =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** The trailer fields received with {@code response} (the very array a send completed with); empty when none. */
+    static HttpHeaders trailers(byte[] response) {
+        HttpHeaders trailers = TRAILERS.get(response);
+        return trailers == null ? EmptyHttpHeaders.INSTANCE : trailers;
     }
 
     private static final int DEFAULT_READ_TIMEOUT_SECONDS = 60;
@@ -360,7 +380,7 @@ public final class Upstream implements RequestSender {
                                             // yerine kendi bağımsız HTTP/1.1 bağlantılarını açar.
                                             h2Ready.complete(null);
                                         }
-                                        configureHttp1Client(ctx.pipeline(), result);
+                                        configureHttp1Client(ctx.pipeline(), request, result);
                                         ctx.channel().writeAndFlush(request);
                                     } else {
                                         alpnHandled.set(false);
@@ -387,7 +407,7 @@ public final class Upstream implements RequestSender {
                                 }
                             });
                         } else {
-                            configureHttp1Client(p, result);
+                            configureHttp1Client(p, request, result);
                         }
                     }
 
@@ -436,11 +456,12 @@ public final class Upstream implements RequestSender {
         if (retry != null) retry.run(); else result.completeExceptionally(failure);
     }
 
-    private void configureHttp1Client(io.netty.channel.ChannelPipeline p, CompletableFuture<byte[]> result) {
+    private void configureHttp1Client(io.netty.channel.ChannelPipeline p, FullHttpRequest request,
+                                      CompletableFuture<byte[]> result) {
         p.addLast(new RawRequestTarget());
         p.addLast(new HttpClientCodec(RawHttp.decoderConfig(8192), false, false));
         p.addLast(new ReadTimeoutHandler(readTimeoutSeconds));
-        p.addLast(new HttpObjectAggregator(MAX_BODY));
+        p.addLast(new ResponseAggregator(request.method()));
         p.addLast(new Collector(result, false));
     }
 
@@ -484,7 +505,7 @@ public final class Upstream implements RequestSender {
                         var p = stream.pipeline();
                         p.addLast(new ReadTimeoutHandler(readTimeoutSeconds));
                         p.addLast(new Http2StreamFrameToHttpObjectCodec(false));
-                        p.addLast(new HttpObjectAggregator(MAX_BODY));
+                        p.addLast(new ResponseAggregator(request.method()));
                         p.addLast(new Collector(result, false, retry));
                     }
                 })
@@ -505,6 +526,33 @@ public final class Upstream implements RequestSender {
             return new H2Key(host, port, proxy.mode() + "|" + proxy.host() + "|" + proxy.port()
                     + "|" + proxy.username() + "|" + proxy.password(), revision);
         }
+    }
+
+    /**
+     * Aggregates a response without Netty's "content-length: 0" on one that never has a body (HEAD, 204, 304): it
+     * would claim that the resource itself is empty.
+     */
+    static final class ResponseAggregator extends HttpObjectAggregator {
+        private final boolean head;
+
+        ResponseAggregator(HttpMethod requestMethod) {
+            super(MAX_BODY);
+            this.head = HttpMethod.HEAD.equals(requestMethod);
+        }
+
+        @Override
+        protected void finishAggregation(FullHttpMessage aggregated) throws Exception {
+            boolean declared = HttpUtil.isContentLengthSet(aggregated);
+            super.finishAggregation(aggregated);
+            if (!declared && aggregated instanceof HttpResponse response && bodiless(head, response.status().code())) {
+                aggregated.headers().remove(HttpHeaderNames.CONTENT_LENGTH);
+            }
+        }
+    }
+
+    /** Whether a final response with this status never has a body (RFC 9112, 6.3). */
+    static boolean bodiless(boolean head, int status) {
+        return head || status == 204 || status == 304;
     }
 
     private static final class Collector extends SimpleChannelInboundHandler<FullHttpResponse> {
@@ -537,7 +585,11 @@ public final class Upstream implements RequestSender {
                 // asıl nihai yanıt aynı bağlantı/stream üzerinden ardından gelecektir.
                 return;
             }
-            result.complete(RawHttp.toWire(res));
+            byte[] wire = RawHttp.toWire(res);
+            if (!res.trailingHeaders().isEmpty()) {
+                TRAILERS.put(wire, res.trailingHeaders().copy());
+            }
+            result.complete(wire);
             ctx.close();
             if (closeParent && ctx.channel().parent() != null) ctx.channel().parent().close();
         }

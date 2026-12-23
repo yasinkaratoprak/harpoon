@@ -255,7 +255,7 @@ final class RequesterTab extends Tab {
                 collection.getItems().add(item);
             }
             MenuItem fresh = new MenuItem("Save to a new collection");
-            fresh.setOnAction(a -> saveToCollection(engine, engine.requesterCollections.addCollection(getText())));
+            fresh.setOnAction(a -> saveToCollection(engine, engine.requesterCollections.addCollection(Ui.tabTitle(this))));
             collection.getItems().add(fresh);
         });
         Button createFinding = new Button("Create finding");
@@ -281,7 +281,7 @@ final class RequesterTab extends Tab {
             Entry exchange = new Entry(0, System.currentTimeMillis(), secure, hostText, p,
                     RawHttp.firstLine(wire).split(" ", 2)[0], path, res == null ? 0 : RawHttp.responseStatus(res), wire, res, 0);
             int before = engine.findings.all().size();
-            engine.findings.createFromExchange(exchange, getText() + ": " + exchange.method() + " " + path,
+            engine.findings.createFromExchange(exchange, Ui.tabTitle(this) + ": " + exchange.method() + " " + path,
                     com.harpoon.core.Severity.MEDIUM, "");
             status.setText(engine.findings.all().size() > before ? "Finding created (see Issues)."
                     : "Exchange saved in the existing finding for this request (see Issues).");
@@ -415,7 +415,7 @@ final class RequesterTab extends Tab {
                 pinned.add(0, history.get(i).responseBytes());
             }
         }
-        engine.requesterCollections.addTab(collectionIndex, new RequesterCollections.Tab(getText(),
+        engine.requesterCollections.addTab(collectionIndex, new RequesterCollections.Tab(Ui.tabTitle(this),
                 host.getText().trim(), p, tls.isSelected(), applySessionRules.isSelected(),
                 RawHttp.fromView(request.rawText(), charset), pinned, applyRewrite.isSelected(),
                 applyExtensions.isSelected(), refreshLength.isSelected()));

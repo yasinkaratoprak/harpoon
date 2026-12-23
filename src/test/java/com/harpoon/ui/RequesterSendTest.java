@@ -114,6 +114,24 @@ class RequesterSendTest {
         }
     }
 
+    @Test
+    void theTabTitleNamesTheFindingAndTheSavedRequest() throws Exception {
+        fx(() -> {
+            button(tab.getContent(), "Create finding").fire();
+            return null;
+        });
+        assertEquals("login: GET /", engine.findings.all().get(0).title());
+        fx(() -> {
+            MenuButton collection = (MenuButton) find(tab.getContent(), n -> n instanceof MenuButton m && "Collection".equals(m.getText()));
+            collection.getOnShowing().handle(null);
+            collection.getItems().getLast().fire();     // "Save to a new collection"
+            return null;
+        });
+        var saved = engine.requesterCollections.collections().getLast();
+        assertEquals("login", saved.name());
+        assertEquals("login", saved.tabs().getFirst().name());
+    }
+
     private void sendAndWait(String path) throws Exception {
         fx(() -> {
             request.area().setText(text(path));

@@ -67,6 +67,40 @@ class AccessControlAccuracyTest {
         assertTrue(r.note().startsWith("Inconclusive"), r.note());
     }
 
+    @Test
+    void aSessionRuleDoesNotLogTheOtherIdentityInAsTheOwner() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/order", ex -> {
+            boolean owner = "session=A".equals(ex.getRequestHeaders().getFirst("Cookie"));
+            byte[] body = (owner ? ORDER : "no").getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(owner ? 200 : 401, body.length);
+            ex.getResponseBody().write(body);
+            ex.close();
+        });
+        server.createContext("/login", ex -> {
+            ex.getResponseHeaders().set("Set-Cookie", "session=A");
+            ex.sendResponseHeaders(200, -1);
+            ex.close();
+        });
+        server.start();
+        MultiThreadIoEventLoopGroup group = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
+        SessionRules rules = new SessionRules();
+        rules.add(new Macro("login", List.of(
+                new Macro.Step("GET /login HTTP/1.1\nHost: 127.0.0.1\n\n", "session=(\\w+)", "s"))));
+        rules.add(new SessionRule(true, SessionRule.TriggerType.STATUS_CODE, "401", "127.0.0.1", "login", "s",
+                SessionRule.InjectTarget.COOKIE, "session"));
+        try (SessionAwareSender sender = new SessionAwareSender(new Upstream(group), rules)) {
+            int port = server.getAddress().getPort();
+            AccessControlChecker.IdentityResult r = check(sender, port);
+            assertEquals(401, r.status(), "B must be judged by its own session: " + r.note());
+            assertFalse(r.suspiciousAccess(), r.note());
+            assertTrue(matrix(sender, port).isEmpty());
+        } finally {
+            server.stop(0);
+            group.shutdownGracefully();
+        }
+    }
+
     // ---- helpers ----
 
     private static void assertFinding(boolean expected, Function<String, String> answer) throws Exception {

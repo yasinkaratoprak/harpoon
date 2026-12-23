@@ -153,7 +153,10 @@ public final class AccessControlChecker {
         try {
             String modifiedText = applyHeaders(originalText, identity.headerBlock());
             req = RawHttp.fromView(modifiedText, cs);
-            Measurement o = sendAndMeasure(baselineEntry, req);
+            byte[] asIdentity = req;
+            // Without a header of its own the "identity" is the recorded user, whose session the rules may refresh.
+            Measurement o = modifiedText.equals(originalText) ? sendAndMeasure(baselineEntry, req)
+                    : SessionAwareSender.withoutRules(() -> sendAndMeasure(baselineEntry, asIdentity));
             int statusCode = RawHttp.responseStatus(o.resp());
             int size = o.resp().length;
             String identityBody = bodyText(o.resp());

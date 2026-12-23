@@ -32,6 +32,22 @@ public final class SessionAwareSender implements RequestSender, AutoCloseable {
     private final Upstream upstream;
     private final SessionRules rules;
 
+    private static final ThreadLocal<Boolean> WITHOUT_RULES = new ThreadLocal<>();
+
+    /**
+     * Runs {@code send} with the session rules switched off for the requests it starts on this thread. The access
+     * control tests send a request as another user and want to see it refused: a rule that answers the 401 by logging
+     * the recorded user in and trying again would show that user's page as the other one's.
+     */
+    static <T> T withoutRules(java.util.function.Supplier<T> send) {
+        WITHOUT_RULES.set(true);
+        try {
+            return send.get();
+        } finally {
+            WITHOUT_RULES.remove();
+        }
+    }
+
     /** Bir tek-uçuş grubunun kimliği; host büyük/küçük harf duyarsızdır. */
     private record RefreshKey(SessionRule rule, String host, int port, boolean tls) {
     }
@@ -101,6 +117,9 @@ public final class SessionAwareSender implements RequestSender, AutoCloseable {
      */
     @Override
     public CompletableFuture<byte[]> send(String host, int port, boolean tls, byte[] requestWire) {
+        if (WITHOUT_RULES.get() != null) {
+            return upstream.send(host, port, tls, requestWire);
+        }
         if (rules.rules().isEmpty()) {
             // Hiç kural yoksa (proxy'nin olağan hâli) hiçbir kural tetiklenemez: ek iş parçacığı sıçraması yapma.
             return upstream.send(host, port, tls, requestWire);

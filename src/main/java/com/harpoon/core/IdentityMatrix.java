@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -242,7 +243,12 @@ public final class IdentityMatrix {
                     pause(options.delayMillis());
                 }
                 first = false;
-                byte[] response = sender.send(baseline.host(), baseline.port(), baseline.tls(), request).join();
+                byte[] wire = request;
+                Supplier<CompletableFuture<byte[]>> call =
+                        () -> sender.send(baseline.host(), baseline.port(), baseline.tls(), wire);
+                // Only the recorded user's own request, sent unchanged, may be refreshed by the session rules.
+                boolean recordedUser = !id.anonymous() && lines.isBlank();
+                byte[] response = (recordedUser ? call.get() : SessionAwareSender.withoutRules(call)).join();
                 exchanges.add(new Exchange(id.name(), request, response, RawHttp.responseStatus(response),
                         options.normalizer().normalize(response), null));
             } catch (RuntimeException e) {

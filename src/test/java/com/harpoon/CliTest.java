@@ -255,6 +255,7 @@ class CliTest {
 
             p.destroy();   // SIGTERM on Unix: runs the JVM shutdown hooks exactly like a real SIGINT
             assertTrue(p.waitFor(30, TimeUnit.SECONDS), "the CLI did not exit after SIGTERM");
+            assertEquals(3, p.exitValue(), "the documented exit code of a cancelled run");
 
             String stdout = Files.readString(outFile);
             assertTrue(stdout.contains("\"plan.end\""), "plan.end must still be emitted: " + stdout);

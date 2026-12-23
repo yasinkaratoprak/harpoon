@@ -91,7 +91,7 @@ public final class Cli {
 
     private static final long POLITE_DELAY_MS = 150;
     /** How long the shutdown hook waits for the run loop to finish its remaining non-traffic steps after a cancel. */
-    private static final long SHUTDOWN_GRACE_MS = 30_000;
+    static final long SHUTDOWN_GRACE_MS = 30_000;
 
     private Cli() {
     }

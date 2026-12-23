@@ -234,7 +234,8 @@ public final class Cli {
                         emit(out, event("step.end", "index", i, "type", step.type(), "status",
                                 refused.denied ? "denied" : "error", "detail", refused.getMessage()));
                         err.println("  " + (refused.denied ? "denied: " : "error: ") + refused.getMessage());
-                    } catch (RuntimeException se) {
+                    } catch (RuntimeException | Error se) {
+                        // An Error too (an import that does not fit the heap): it must end as exit 3 with a plan.end, not as 1.
                         runtimeError = true;
                         String msg = se.getMessage() == null ? se.getClass().getSimpleName() : se.getMessage();
                         emit(out, event("step.end", "index", i, "type", step.type(), "status", "error", "detail", msg));

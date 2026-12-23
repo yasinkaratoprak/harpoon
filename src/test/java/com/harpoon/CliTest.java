@@ -269,6 +269,29 @@ class CliTest {
         }
     }
 
+    // ---- an Error is a runtime error, not a policy breach ----
+
+    @Test
+    void anErrorInAStepExitsThreeWithPlanEnd(@TempDir Path dir) throws Exception {
+        Path har = dir.resolve("huge.har");
+        // Within the import size limit, but its two million objects do not fit the heap below.
+        Files.writeString(har, "{\"log\":[" + "{},".repeat(2_000_000) + "{}]}");
+        Path plan = writePlan(dir, "{ \"steps\": [ { \"type\":\"import\", \"format\":\"har\", \"file\":"
+                + com.harpoon.core.Json.write(har.toString()) + " } ] }");
+        Path outFile = dir.resolve("out.ndjson");
+        Process p = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", "-Xmx64m", "-cp",
+                System.getProperty("java.class.path"), "com.harpoon.cli.Main", "run", "--plan", plan.toString(),
+                "--project", dir.resolve("proj").toString()).redirectOutput(outFile.toFile())
+                .redirectError(dir.resolve("err.log").toFile()).start();
+        try {
+            assertTrue(p.waitFor(120, TimeUnit.SECONDS), "the CLI did not finish");
+            assertEquals(3, p.exitValue(), readOrEmpty(outFile) + readOrEmpty(dir.resolve("err.log")));
+            assertTrue(readOrEmpty(outFile).contains("\"plan.end\""), readOrEmpty(outFile));
+        } finally {
+            p.destroyForcibly().waitFor();
+        }
+    }
+
     // ---- a per-step timeout is scoped to that step (item 2) ----
 
     @Test

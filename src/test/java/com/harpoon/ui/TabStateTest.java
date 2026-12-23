@@ -169,6 +169,34 @@ class TabStateTest {
 
     // ---- Scans ----
 
+    @Test
+    void aScanQueuedFromAnotherGroupShowsTheScansTab() throws Exception {
+        engine.scope.add("127.0.0.1");
+        ScansTab scans = fx(() -> new ScansTab(engine.scans));
+        Tab traffic = fx(() -> MainApp.groupTab("Traffic", "#58a6ff", new Tab("History")));
+        TabPane groups = fx(() -> new TabPane(traffic, MainApp.groupTab("Analysis", "#d6a622", new Tab("Issues"), scans)));
+        // Nothing listens on port 1: the scan ends with an error, which is of no interest here.
+        Entry entry = new Entry(0, 0, false, "127.0.0.1", 1, "GET", "/", 200,
+                "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, 0);
+        CompletableFuture<Void> asked = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            scans.promptAndScan(List.of(entry));
+            asked.complete(null);
+        });
+        await("the scan to be queued", () -> {
+            for (Window w : List.copyOf(Window.getWindows())) {
+                if (w.isShowing() && w.getScene().getRoot() instanceof DialogPane dialog) {
+                    ((Button) dialog.lookupButton(ButtonType.OK)).fire();
+                }
+            }
+            return asked.isDone() && !((TableView<?>) field(scans, "table")).getItems().isEmpty();
+        });
+        await("the Scans tab", () -> scans.isSelected() && groups.getSelectionModel().getSelectedItem() != traffic);
+        for (ScanJob job : engine.scans.jobs()) {
+            engine.scans.cancel(job.id());
+        }
+    }
+
     // ---- light theme ----
 
     // ---- empty tables and trees ----

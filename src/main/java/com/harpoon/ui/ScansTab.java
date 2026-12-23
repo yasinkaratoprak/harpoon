@@ -289,7 +289,8 @@ final class ScansTab extends Tab {
                             Throwable c = err.getCause() != null ? err.getCause() : err;
                             Ui.showAlert(Alert.AlertType.WARNING, Ui.message(c));
                         } else {
-                            getTabPane().getSelectionModel().select(this);
+                            Object group = getTabPane().getProperties().get("group");
+                            MainApp.focus(group instanceof Tab g ? g.getTabPane() : getTabPane(), this);
                         }
                     }));
         } catch (RuntimeException ex) {

@@ -56,7 +56,7 @@ final class TlsProfilesTab extends Tab {
                     try {
                         List<TlsProfile> next = saveProfile(engine, value, pass);
                         Platform.runLater(() -> { items.setAll(next); password.clear(); status.setText("Saved; applies to new connections."); });
-                    } catch (Exception ex) { Platform.runLater(() -> status.setText(ex.getMessage())); }
+                    } catch (Exception ex) { Platform.runLater(() -> status.setText(Ui.message(ex))); }
                     finally { Platform.runLater(() -> { save.setDisable(false); remove.setDisable(false); }); }
                 });
             } catch (IllegalArgumentException ex) { status.setText(ex.getMessage()); }
@@ -69,7 +69,7 @@ final class TlsProfilesTab extends Tab {
                     List<TlsProfile> next = removeProfile(engine, selected.hostPattern());
                     Platform.runLater(() -> { items.setAll(next); status.setText("Removed."); });
                     try { engine.tlsProfiles.password(selected.hostPattern(), ""); }
-                    catch (Exception ex) { Platform.runLater(() -> status.setText("Removed; the saved password could not be deleted: " + ex.getMessage())); }
+                    catch (Exception ex) { Platform.runLater(() -> status.setText("Removed; the saved password could not be deleted: " + Ui.message(ex))); }
                 } catch (Exception ex) { Platform.runLater(() -> status.setText(ex.getMessage() == null ? "Unable to remove TLS profile." : ex.getMessage())); }
                 finally { Platform.runLater(() -> { save.setDisable(false); remove.setDisable(false); }); }
             });

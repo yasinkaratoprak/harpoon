@@ -525,7 +525,7 @@ public final class MainApp extends Application {
             engine.startProxy("127.0.0.1", DEFAULT_PORT);
             settings.setStatus("Proxy listening on 127.0.0.1:" + DEFAULT_PORT);
         } catch (Exception ex) {
-            settings.setStatus("Failed to start proxy: " + ex.getMessage());
+            settings.setStatus("Failed to start proxy: " + Ui.message(ex));
             focus(tabs, settings);
         }
 

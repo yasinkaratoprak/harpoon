@@ -236,7 +236,7 @@ final class ScopeGuardTab extends Tab {
                 Files.writeString(f.toPath(), AuditLog.toCsv(list), StandardCharsets.UTF_8);
                 Platform.runLater(() -> status.setText("Exported " + list.size() + " row(s) to " + f.getName()));
             } catch (Exception ex) {
-                Platform.runLater(() -> Ui.showAlert(Alert.AlertType.ERROR, "Export failed: " + ex.getMessage()));
+                Platform.runLater(() -> Ui.showAlert(Alert.AlertType.ERROR, "Export failed: " + Ui.message(ex)));
             }
         });
     }

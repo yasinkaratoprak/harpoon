@@ -230,7 +230,7 @@ final class JwtTab extends Tab {
             keys = List.of();
             kidCombo.getItems().clear();
             keyInfo.setText("");
-            Ui.showAlert(Alert.AlertType.ERROR, "Could not read the keys: " + e.getMessage());
+            Ui.showAlert(Alert.AlertType.ERROR, "Could not read the keys: " + Ui.message(e));
             return;
         }
         List<String> labels = new ArrayList<>();
@@ -309,7 +309,7 @@ final class JwtTab extends Tab {
             if (err != null) {
                 Throwable c = err.getCause() != null ? err.getCause() : err;
                 keyInfo.setText("");
-                Ui.showAlert(Alert.AlertType.WARNING, "Fetch failed: " + c.getMessage());
+                Ui.showAlert(Alert.AlertType.WARNING, "Fetch failed: " + Ui.message(c));
                 return;
             }
             String text = RawHttp.toView(res, true).text();

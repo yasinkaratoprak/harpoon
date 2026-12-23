@@ -194,7 +194,7 @@ final class AccessControlTab extends Tab {
             if (err != null) {
                 Throwable cause = err.getCause() != null ? err.getCause() : err;
                 status.setText("Failed");
-                Ui.showAlert(Alert.AlertType.ERROR, cause.getMessage());
+                Ui.showAlert(Alert.AlertType.ERROR, Ui.message(cause));
                 return;
             }
             results.setAll(report.perIdentity());

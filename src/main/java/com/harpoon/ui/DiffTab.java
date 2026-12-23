@@ -197,7 +197,7 @@ final class DiffTab extends Tab {
                     compare.setDisable(false);
                     if (err != null) {
                         Throwable cause = err.getCause() != null ? err.getCause() : err;
-                        summary.setText("Diff failed: " + cause.getMessage());
+                        summary.setText("Diff failed: " + Ui.message(cause));
                         return;
                     }
                     unifiedView.getItems().setAll(result.unified());

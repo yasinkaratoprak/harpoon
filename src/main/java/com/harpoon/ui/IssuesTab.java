@@ -412,7 +412,7 @@ final class IssuesTab extends Tab {
             try {
                 store.attach(id, file.toPath());
             } catch (Exception e) {
-                Platform.runLater(() -> Ui.showAlert(Alert.AlertType.ERROR, "Could not attach the file: " + e.getMessage()));
+                Platform.runLater(() -> Ui.showAlert(Alert.AlertType.ERROR, "Could not attach the file: " + Ui.message(e)));
             }
         });
     }
@@ -438,7 +438,7 @@ final class IssuesTab extends Tab {
                 Files.writeString(file.toPath(),
                         json ? IssueExport.findingsToJson(snapshot) : IssueExport.findingsToCsv(snapshot), StandardCharsets.UTF_8);
             } catch (java.io.IOException e) {
-                Platform.runLater(() -> Ui.showAlert(Alert.AlertType.ERROR, "Failed to write file: " + e.getMessage()));
+                Platform.runLater(() -> Ui.showAlert(Alert.AlertType.ERROR, "Failed to write file: " + Ui.message(e)));
             }
         });
     }
@@ -507,7 +507,7 @@ final class IssuesTab extends Tab {
                 Platform.runLater(() -> Ui.showAlert(Alert.AlertType.INFORMATION,
                         "Exported " + snapshot.size() + " findings to " + target.getFileName() + " (secrets masked)."));
             } catch (Exception e) {
-                Platform.runLater(() -> Ui.showAlert(Alert.AlertType.ERROR, "Failed to write file: " + e.getMessage()));
+                Platform.runLater(() -> Ui.showAlert(Alert.AlertType.ERROR, "Failed to write file: " + Ui.message(e)));
             }
         });
     }

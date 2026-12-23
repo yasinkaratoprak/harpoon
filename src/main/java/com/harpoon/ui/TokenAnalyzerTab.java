@@ -189,7 +189,7 @@ final class TokenAnalyzerTab extends Tab {
                             progress.setText("Stopped");
                             return;
                         }
-                        Ui.showAlert(Alert.AlertType.ERROR, cause.getMessage());
+                        Ui.showAlert(Alert.AlertType.ERROR, Ui.message(cause));
                         return;
                     }
                     showResult(result);

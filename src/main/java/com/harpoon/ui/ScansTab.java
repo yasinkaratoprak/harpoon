@@ -287,7 +287,7 @@ final class ScansTab extends Tab {
                     .whenComplete((job, err) -> Platform.runLater(() -> {
                         if (err != null) {
                             Throwable c = err.getCause() != null ? err.getCause() : err;
-                            Ui.showAlert(Alert.AlertType.WARNING, c.getMessage());
+                            Ui.showAlert(Alert.AlertType.WARNING, Ui.message(c));
                         } else {
                             getTabPane().getSelectionModel().select(this);
                         }

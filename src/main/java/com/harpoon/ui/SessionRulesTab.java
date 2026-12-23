@@ -305,7 +305,7 @@ final class SessionRulesTab extends Tab {
                 });
             } catch (Exception ex) {
                 Platform.runLater(() -> {
-                    testResult.setText("Error: " + ex.getMessage());
+                    testResult.setText("Error: " + Ui.message(ex));
                     testButton.setDisable(false);
                 });
             }
@@ -552,7 +552,7 @@ final class SessionRulesTab extends Tab {
                     OAuth2TokenAcquirer.Token tok = a.acquire(upstream);
                     msg = "Got a token: " + tok;
                 } catch (RuntimeException ex) {
-                    msg = ex.getMessage();
+                    msg = Ui.message(ex);
                 }
                 String m = msg;
                 Platform.runLater(() -> {

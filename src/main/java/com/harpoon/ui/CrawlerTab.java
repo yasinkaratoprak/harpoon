@@ -194,7 +194,7 @@ final class CrawlerTab extends Tab {
         if (err != null) {
             start.setDisable(false);
             Throwable c = err.getCause() != null ? err.getCause() : err;
-            Ui.showAlert(Alert.AlertType.WARNING, c.getMessage());
+            Ui.showAlert(Alert.AlertType.WARNING, Ui.message(c));
             return;
         }
         jobId = job.id();
@@ -229,7 +229,7 @@ final class CrawlerTab extends Tab {
                 }
                 catch (java.util.concurrent.CancellationException e) { outcome = "Browser crawl stopped"; }
                 catch (Exception e) {
-                    outcome = e instanceof java.io.IOException ? e.getMessage() : "Browser crawl failed; verify Chromium, proxy and scope settings.";
+                    outcome = e instanceof java.io.IOException ? Ui.message(e) : "Browser crawl failed; verify Chromium, proxy and scope settings.";
                 }
                 String message = outcome;
                 Platform.runLater(() -> {

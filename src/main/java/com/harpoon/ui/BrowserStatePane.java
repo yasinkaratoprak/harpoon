@@ -253,7 +253,7 @@ final class BrowserStatePane extends VBox {
                 Files.write(file.toPath(), sealed);
                 Platform.runLater(() -> status.setText("Encrypted snapshot of " + s.origin() + " saved: " + file.getName()));
             } catch (Exception ex) {
-                Platform.runLater(() -> status.setText("Snapshot not saved: " + ex.getMessage()));
+                Platform.runLater(() -> status.setText("Snapshot not saved: " + Ui.message(ex)));
             } finally {
                 Arrays.fill(password.get(), '\0');
             }

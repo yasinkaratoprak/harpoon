@@ -158,10 +158,10 @@ final class SettingsTab extends Tab {
             } catch (Exception e) {
                 int active = engine.listeningPort();
                 if (active > 0) {
-                    proxyStatus.setText("Failed to apply (" + e.getMessage() + "). Unchanged: "
+                    proxyStatus.setText("Failed to apply (" + Ui.message(e) + "). Unchanged: "
                             + listeningText(engine.listenAddress(), active));
                 } else {
-                    proxyStatus.setText("Failed to start: " + e.getMessage());
+                    proxyStatus.setText("Failed to start: " + Ui.message(e));
                 }
             }
             refreshExposure(engine);
@@ -177,7 +177,7 @@ final class SettingsTab extends Tab {
                 caInfo.setText("Written to: " + target + "\nAdd this file to your browser's trusted CA list (Firefox: Settings → Certificates → "
                         + "Import Authorities).");
             } catch (Exception e) {
-                caInfo.setText("Export failed: " + e.getMessage());
+                caInfo.setText("Export failed: " + Ui.message(e));
             }
         });
         Button setupWizard = new Button("Open setup wizard…");

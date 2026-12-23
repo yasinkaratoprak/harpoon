@@ -496,6 +496,12 @@ final class Ui {
         return dialog;
     }
 
+    /** What to tell the user about a failure; exceptions such as ClosedChannelException carry no message of their own. */
+    static String message(Throwable error) {
+        String message = error.getMessage();
+        return message == null || message.isBlank() ? error.getClass().getSimpleName() : message;
+    }
+
     /** Aktif Mızrak temasıyla stillendirilmiş bir Alert oluşturup gösterir. */
     static void showAlert(Alert.AlertType type, String message) {
         Alert alert = new Alert(type, message);

@@ -251,7 +251,7 @@ final class IdentityMatrixTab extends Tab {
                     if (err != null) {
                         Throwable cause = err.getCause() != null ? err.getCause() : err;
                         status.setText("Not run");
-                        Ui.showAlert(Alert.AlertType.WARNING, cause.getMessage());
+                        Ui.showAlert(Alert.AlertType.WARNING, Ui.message(cause));
                         return;
                     }
                     lastBaseline = entry;

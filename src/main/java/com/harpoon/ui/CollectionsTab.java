@@ -292,7 +292,7 @@ final class CollectionsTab extends Tab {
                         : t.applySessionRules() ? engine.senderFor(com.harpoon.core.ScopeGuard.Source.REQUESTER)
                         : engine.upstreamFor(com.harpoon.core.ScopeGuard.Source.REQUESTER),
                 host -> !engine.scope.isEmpty() && engine.scope.contains(host),
-                res -> Platform.runLater(() -> results.set(res.index(), new String[] {res.name(), res.state().name(),
+                res -> Platform.runLater(() -> Ui.replaceRow(resultTable, results, res.index(), new String[] {res.name(), res.state().name(),
                         res.state() == CollectionRunner.State.OK ? Integer.toString(res.status()) : "",
                         res.state() == CollectionRunner.State.OK ? Integer.toString(res.length()) : "",
                         Long.toString(res.millis()), res.message() == null ? "" : res.message()})));

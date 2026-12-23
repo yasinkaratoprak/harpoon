@@ -81,4 +81,19 @@ class RawHttpTest {
         assertEquals(conflict, new String(RawHttp.refreshStaleContentLength(original,
                 conflict.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8));
     }
+
+    @Test
+    void aBodyCutForDisplayInsideACharacterStaysUtf8() {
+        byte[] head = "HTTP/1.1 200 OK\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+        for (String c : new String[] {"\u00fc", "\u20ac", "\ud83d\ude00"}) {
+            int cap = 8 * 1024 * 1024;
+            byte[] body = (c + "a".repeat(cap - 1 - c.getBytes(StandardCharsets.UTF_8).length) + c + "tail")
+                    .getBytes(StandardCharsets.UTF_8);
+            byte[] wire = java.util.Arrays.copyOf(head, head.length + body.length);
+            System.arraycopy(body, 0, wire, head.length, body.length);
+            var view = RawHttp.toView(wire, true);
+            assertEquals(StandardCharsets.UTF_8, view.bodyCharset());
+            assertEquals(cap - 1, view.bodyBytes().length, "only the cut character is left out");
+        }
+    }
 }

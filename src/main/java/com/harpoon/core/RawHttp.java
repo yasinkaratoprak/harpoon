@@ -230,7 +230,7 @@ public final class RawHttp {
             body = d.body();
             decoding = d.note();
             if (body.length > MAX_DISPLAY_BODY) {
-                body = Arrays.copyOf(body, MAX_DISPLAY_BODY);
+                body = cutForDisplay(body);
             }
         }
         Charset cs = isValidUtf8(body) ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
@@ -348,11 +348,22 @@ public final class RawHttp {
             }
             if (next.length > MAX_DISPLAY_BODY) {
                 truncated = true;
-                next = Arrays.copyOf(next, MAX_DISPLAY_BODY);
+                next = cutForDisplay(next);
             }
             current = next;
         }
         return new Decoded(current, label + (truncated ? " (decoded for display, stopped at 8 MiB)" : " (decoded for display)"));
+    }
+
+    /** The first {@code MAX_DISPLAY_BODY} bytes, without a UTF-8 character that the cut would split. */
+    private static byte[] cutForDisplay(byte[] b) {
+        int lead = MAX_DISPLAY_BODY - 1;
+        while (lead > MAX_DISPLAY_BODY - 4 && (b[lead] & 0xC0) == 0x80) {
+            lead--;
+        }
+        int v = b[lead] & 0xFF;
+        int length = v >= 0xF0 ? 4 : v >= 0xE0 ? 3 : v >= 0xC0 ? 2 : 1;
+        return Arrays.copyOf(b, lead + length > MAX_DISPLAY_BODY ? lead : MAX_DISPLAY_BODY);
     }
 
     /** At most {@code MAX_DISPLAY_BODY + 1} bytes: the extra byte only tells that the limit was reached. */

@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -350,20 +351,23 @@ public final class ActiveScanner {
 
     /** Inert markup characters appended to a reflected marker: both quotes and an unknown element. */
     private static final String MARKUP_PROBE = "'\"<hpn>";
-    private static final Pattern URL_ATTRIBUTE = Pattern.compile("(?i)\\b(?:href|src|action|formaction|data)\\s*=\\s*[\"']?$");
+    private static final Pattern URL_ATTRIBUTE = Pattern.compile("(?i)(?<![\\w-])(?:href|src|action|formaction|data)\\s*=\\s*[\"']?$");
 
     private static boolean rendersMarkup(String contentType) {
         String t = contentType.toLowerCase(Locale.ROOT);
         return t.contains("html") || t.contains("xml") || t.contains("svg");
     }
 
+    /** The start of an event handler attribute, up to the marker; group 1 is the script text before it. */
+    private static final Pattern HANDLER_ATTRIBUTE = Pattern.compile("(?i)\\son[a-z]{2,30}\\s*=\\s*(?:\"([^\"]*)|'([^']*))$");
+
     /**
      * Whether, at any place the marker came back, a character that ends the surrounding context came back with it:
-     * {@code <} anywhere; inside a tag or a script the quote that delimits the value; at the start of a URL attribute
-     * nothing is needed ({@code javascript:}).
+     * {@code <} anywhere; inside a tag or a script string the quote that delimits the value; outside any quote (an
+     * unquoted attribute, plain script code) and at the start of a URL attribute ({@code javascript:}) nothing is
+     * needed. In an event handler the browser decodes entities first, so an encoded quote ends the string as well.
      */
     static boolean markupSurvives(String body, String marker) {
-        String lower = body.toLowerCase(Locale.ROOT);
         for (int i = body.indexOf(marker); i >= 0; i = body.indexOf(marker, i + 1)) {
             int after = i + marker.length();
             String tail = body.substring(after, Math.min(body.length(), after + 60));
@@ -371,31 +375,99 @@ public final class ActiveScanner {
             if (element >= 0 && element <= 20) {
                 return true;
             }
-            boolean inScript = lower.lastIndexOf("<script", i) > lower.lastIndexOf("</script", i);
-            boolean inTag = body.lastIndexOf('<', i) > body.lastIndexOf('>', i);
-            if (!inTag && !inScript) {
-                continue;
-            }
-            if (inTag && URL_ATTRIBUTE.matcher(body.substring(Math.max(0, i - 40), i)).find()) {
-                return true;
-            }
-            int start = i - 1;
-            while (start >= 0 && "\"'`=<>\n".indexOf(body.charAt(start)) < 0) {
-                start--;
-            }
-            char delimiter = start < 0 ? '\n' : body.charAt(start);
-            if (inTag && delimiter == '=') {
-                return true;                    // an unquoted attribute ends at a space
-            }
             // MARKUP_PROBE is '"<hpn>: only what stands before the element name belongs to the value
             int name = tail.indexOf("hpn");
             String value = name < 0 ? tail.substring(0, Math.min(tail.length(), 2)) : tail.substring(0, name);
-            int quote = delimiter == '"' || delimiter == '\'' ? value.indexOf(delimiter) : -1;
-            if (quote >= 0 && !(inScript && quote > 0 && value.charAt(quote - 1) == '\\')) {
+            int script = scriptStart(body, i);
+            if (script >= 0) {
+                if (leavesScriptString(body.substring(script, i), value)) {
+                    return true;
+                }
+                continue;
+            }
+            int tag = body.lastIndexOf('<', i);
+            if (tag < 0 || body.lastIndexOf('>', i) > tag || !Character.isLetter(body.charAt(tag + 1))) {
+                continue;       // text, a comment, or a '<' that starts no tag
+            }
+            String before = body.substring(tag, i);
+            if (URL_ATTRIBUTE.matcher(before).find()) {
+                return true;
+            }
+            char quote = openQuote(before);
+            if (quote == 0 || value.indexOf(quote) >= 0) {
+                return true;                    // an unquoted attribute ends at a space
+            }
+            Matcher handler = HANDLER_ATTRIBUTE.matcher(before);
+            if (handler.find() && leavesScriptString(CrawlerEngine.decodeEntities(
+                    handler.group(1) != null ? handler.group(1) : handler.group(2)), CrawlerEngine.decodeEntities(value))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Where the script code around {@code at} starts, or -1 when that place is not inside a script element. */
+    private static int scriptStart(String body, int at) {
+        for (int i = body.lastIndexOf('<', at); i >= 0; i = body.lastIndexOf('<', i - 1)) {
+            if (body.regionMatches(true, i, "</script", 0, 8)) {
+                return -1;
+            }
+            if (body.regionMatches(true, i, "<script", 0, 7)) {
+                int end = body.indexOf('>', i);
+                return end >= 0 && end < at ? end + 1 : -1;
+            }
+        }
+        return -1;
+    }
+
+    /** The quote still open at the end of a piece of a tag, or 0. */
+    private static char openQuote(String tag) {
+        char open = 0;
+        for (int i = 0; i < tag.length(); i++) {
+            char c = tag.charAt(i);
+            if (open == 0 ? c == '"' || c == '\'' : c == open) {
+                open = open == 0 ? c : 0;
+            }
+        }
+        return open;
+    }
+
+    /**
+     * Whether {@code value}, written after the script {@code code}, is code itself: it stands outside a string and a
+     * comment, or it holds the quote that ends its string without a backslash before it.
+     */
+    private static boolean leavesScriptString(String code, String value) {
+        char open = 0;              // a quote, '/' in a line comment, '*' in a block comment
+        for (int i = 0; i < code.length(); i++) {
+            char c = code.charAt(i);
+            char next = i + 1 < code.length() ? code.charAt(i + 1) : 0;
+            if (open == '*') {
+                if (c == '*' && next == '/') {
+                    open = 0;
+                    i++;
+                }
+            } else if (c == '\n' && open != '`') {
+                open = 0;           // neither a line comment nor a plain string goes past the line
+            } else if (open == 0) {
+                if (c == '"' || c == '\'' || c == '`') {
+                    open = c;
+                } else if (c == '/' && (next == '/' || next == '*')) {
+                    open = next;
+                    i++;
+                }
+            } else if (open != '/') {
+                if (c == '\\') {
+                    i++;
+                } else if (c == open) {
+                    open = 0;
+                }
+            }
+        }
+        if (open == 0) {
+            return true;
+        }
+        int quote = open == '"' || open == '\'' ? value.indexOf(open) : -1;
+        return quote == 0 || quote > 0 && value.charAt(quote - 1) != '\\';
     }
 
     private static String responseBody(byte[] response) {

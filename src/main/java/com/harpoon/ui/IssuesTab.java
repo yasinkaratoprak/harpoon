@@ -92,6 +92,8 @@ final class IssuesTab extends Tab {
     private final ClassificationEditor classification = new ClassificationEditor(this::saveClassification);
     private final VBox detailBox;
     private final Label storageWarning = new Label();
+    private final Ui.DraftText descriptionDraft = new Ui.DraftText(description);
+    private final Ui.DraftText remediationDraft = new Ui.DraftText(remediation);
     private boolean showing;
     /** True while {@link #add} feeds a batch into the store: the table is refreshed once at the end, not per issue. */
     private boolean batching;
@@ -332,24 +334,34 @@ final class IssuesTab extends Tab {
         }
     }
 
-    /** Re-reads the store; keeps the selected finding selected. */
+    /** Re-reads the store; keeps the selected findings selected. */
     void refresh() {
         String problem = store.storageProblem();
         storageWarning.setText(problem == null ? "" : "⚠ " + problem);
         storageWarning.setVisible(problem != null);
         storageWarning.setManaged(problem != null);
         Finding cur = current();
+        java.util.Set<Long> selected = new java.util.HashSet<>();
+        for (Finding f : table.getSelectionModel().getSelectedItems()) {
+            if (f != null) {
+                selected.add(f.id());
+            }
+        }
         refreshing = true;      // refilling the table drops and restores the selection: do not redraw for that
         try {
             all.setAll(store.all());
-            if (cur != null) {
-                for (Finding f : table.getItems()) {
-                    if (f.id() == cur.id()) {
-                        table.getSelectionModel().clearSelection();
-                        table.getSelectionModel().select(f);
-                        break;
-                    }
+            table.getSelectionModel().clearSelection();
+            int currentRow = -1;
+            for (int i = 0; i < table.getItems().size(); i++) {
+                long id = table.getItems().get(i).id();
+                if (cur != null && id == cur.id()) {
+                    currentRow = i;
+                } else if (selected.contains(id)) {
+                    table.getSelectionModel().select(i);
                 }
+            }
+            if (currentRow >= 0) {      // last, so that it stays the one the detail pane shows
+                table.getSelectionModel().select(currentRow);
             }
         } finally {
             refreshing = false;
@@ -566,11 +578,16 @@ final class IssuesTab extends Tab {
         if (f != null && f == rendered) {
             return;     // already on screen (selection listeners fire again when the table is refilled)
         }
+        // A new version of the finding on screen (another place, a status change, a note): text typed but not saved stays.
+        boolean sameFinding = f != null && rendered != null && f.id() == rendered.id();
+        boolean classificationChanged = !sameFinding || !f.classification().equals(rendered.classification());
         rendered = f;
         showing = true;
         try {
             setDetailDisabled(f == null);
-            classification.show(f == null ? FindingClassification.EMPTY : f.classification());
+            if (classificationChanged) {
+                classification.show(f == null ? FindingClassification.EMPTY : f.classification());
+            }
             if (f == null) {
                 header.setText("");
                 status.setValue(null);
@@ -586,8 +603,8 @@ final class IssuesTab extends Tab {
             header.setText(f.title() + "   [" + f.severity().label() + ", " + f.confidence().name().toLowerCase(Locale.ROOT)
                     + ", rule " + f.ruleId() + "]");
             status.setValue(f.status());
-            description.setText(f.description());
-            remediation.setText(f.remediation());
+            descriptionDraft.show(f.description(), sameFinding);
+            remediationDraft.show(f.remediation(), sameFinding);
             notes.getItems().setAll(f.notes().stream().map(n -> TIME.format(Instant.ofEpochMilli(n.at())) + "  " + n.text()).toList());
             attachments.getItems().setAll(f.attachments());
             StringBuilder places = new StringBuilder(f.instances().size() + " place(s): ");

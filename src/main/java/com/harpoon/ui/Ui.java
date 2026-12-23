@@ -20,6 +20,7 @@ import javafx.scene.control.Tab;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.TextInputControl;
 import javafx.scene.control.TextInputDialog;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
@@ -559,6 +560,28 @@ final class Ui {
         };
         c.getStyleClass().add(cls);
         return c;
+    }
+
+    /**
+     * An editor for a stored text that can be stored again while the user types. A newer version of the same item
+     * replaces only what the user has not touched: text typed since the last {@link #show} stays, with its caret.
+     */
+    static final class DraftText {
+        private final TextInputControl field;
+        private String loaded = "";
+
+        DraftText(TextInputControl field) {
+            this.field = field;
+        }
+
+        void show(String stored, boolean sameItem) {
+            boolean edited = sameItem && !loaded.equals(field.getText());
+            loaded = stored == null ? "" : stored;
+            if (!edited && !loaded.equals(field.getText())) {
+                field.setText(loaded);
+                loaded = field.getText();       // the control drops characters it cannot show (for example CR)
+            }
+        }
     }
 
     /** Orders cell texts by numeric value; texts that are not a number ("-", "error", "") come before every number. */

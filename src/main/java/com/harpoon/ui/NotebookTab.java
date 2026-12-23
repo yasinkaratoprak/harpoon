@@ -30,6 +30,11 @@ final class NotebookTab extends Tab {
     private final BodyPane response = new BodyPane(false);
     private final com.harpoon.core.TagStore tags;
     private final TagFilterBar tagFilter;
+    private final Ui.DraftText titleDraft = new Ui.DraftText(title);
+    private final Ui.DraftText noteDraft = new Ui.DraftText(note);
+    /** The item the detail pane shows (0 = none), and whether the list is being refilled right now. */
+    private long shownId;
+    private boolean refreshing;
     private final javafx.scene.layout.FlowPane chips = new javafx.scene.layout.FlowPane(6, 4);
 
     NotebookTab(Notebook notebook, Consumer<Entry> sendToRequester) {
@@ -47,7 +52,11 @@ final class NotebookTab extends Tab {
 
         list.setCellFactory(lv -> savedCell(tags));
         list.setPlaceholder(Ui.placeholder("No saved items in Notebook yet. Right-click any request and choose 'Save to Notebook'."));
-        list.getSelectionModel().selectedItemProperty().addListener((o, old, s) -> show(s));
+        list.getSelectionModel().selectedItemProperty().addListener((o, old, s) -> {
+            if (!refreshing) {
+                show(s);
+            }
+        });
 
         title.setEditable(true);
         title.setPromptText("Custom title for this saved request…");
@@ -121,17 +130,23 @@ final class NotebookTab extends Tab {
     /** Listeyi Notebook'daki güncel kayıtlarla yeniler; seçili kayıt varsa seçili kalır. */
     void refresh() {
         Notebook.Saved cur = list.getSelectionModel().getSelectedItem();
-        list.getSelectionModel().clearSelection();
-        list.getItems().setAll(notebook.all().stream()
-                .filter(s -> tagFilter.test(com.harpoon.core.TagStore.keyFor(s))).toList());
-        if (cur != null) {
-            for (Notebook.Saved s : list.getItems()) {
-                if (s.id() == cur.id()) {
-                    list.getSelectionModel().select(s);
-                    return;
+        refreshing = true;      // refilling the list drops and restores the selection: do not redraw for that
+        try {
+            list.getSelectionModel().clearSelection();
+            list.getItems().setAll(notebook.all().stream()
+                    .filter(s -> tagFilter.test(com.harpoon.core.TagStore.keyFor(s))).toList());
+            if (cur != null) {
+                for (Notebook.Saved s : list.getItems()) {
+                    if (s.id() == cur.id()) {
+                        list.getSelectionModel().select(s);
+                        break;
+                    }
                 }
             }
+        } finally {
+            refreshing = false;
         }
+        show(list.getSelectionModel().getSelectedItem());
     }
 
     private void showChips(Notebook.Saved s) {
@@ -146,6 +161,8 @@ final class NotebookTab extends Tab {
 
     private void show(Notebook.Saved s) {
         showChips(s);
+        boolean sameItem = s != null && s.id() == shownId;
+        shownId = s == null ? 0 : s.id();
         if (s == null) {
             title.clear();
             note.clear();
@@ -154,8 +171,11 @@ final class NotebookTab extends Tab {
             return;
         }
         Entry e = s.entry();
-        title.setText(s.title());
-        note.setText(s.note());
+        titleDraft.show(s.title(), sameItem);
+        noteDraft.show(s.note(), sameItem);
+        if (sameItem) {
+            return;     // the saved exchange itself never changes: keep the scroll position of the panes
+        }
         if (e.request() != null) {
             var rv = RawHttp.toView(e.request(), false);
             request.showHeadAndBody(rv.text(), rv.bodyCharset());

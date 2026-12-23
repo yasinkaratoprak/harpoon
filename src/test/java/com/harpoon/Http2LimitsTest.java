@@ -45,7 +45,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -123,6 +125,20 @@ class Http2LimitsTest {
                 ctx.writeAndFlush(response);
             }, 50, TimeUnit.MILLISECONDS);
         }
+    }
+
+    @Test
+    void requestsAboveTheTargetsStreamLimitWaitInsteadOfFailing() throws Exception {
+        int port = startServer(Http2Settings.defaultSettings().maxConcurrentStreams(2));
+        List<CompletableFuture<byte[]>> sent = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            sent.add(engine.upstream.send("localhost", port, true,
+                    ("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\n" + i % 10).getBytes(StandardCharsets.ISO_8859_1)));
+        }
+        for (CompletableFuture<byte[]> s : sent) {
+            assertTrue(new String(s.get(20, TimeUnit.SECONDS), StandardCharsets.ISO_8859_1).endsWith("len=0"));
+        }
+        assertTrue(mostOpen.get() <= 2, "at most two streams at a time, saw " + mostOpen.get());
     }
 
     @Test

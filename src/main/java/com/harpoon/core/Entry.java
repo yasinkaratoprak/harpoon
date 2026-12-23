@@ -38,6 +38,11 @@ public record Entry(
         return response == null ? 0 : response.length;
     }
 
+    /** Bytes of both messages as held in memory, without copying them. */
+    long heldBytes() {
+        return (request == null ? 0L : request.length) + (response == null ? 0L : response.length);
+    }
+
     /** True when {@link #request()} / {@link #response()} hold only the first bytes of a message stored inline. */
     public boolean trimmed() { return full != null; }
 

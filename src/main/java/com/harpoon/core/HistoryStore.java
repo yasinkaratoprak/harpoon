@@ -66,6 +66,8 @@ public final class HistoryStore implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HistoryStore.class);
     private static final int MAX_BATCH_SIZE = 500;
+    /** Message bytes of one write transaction: a batch is copied while it is written, so it must not grow with the backlog. */
+    private static final long MAX_BATCH_BYTES = 16L * 1024 * 1024;
     private static final String INSERT_SQL =
             "INSERT INTO messages(ts,tls,host,port,method,path,status,request,response,duration,request_ref,response_ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
 
@@ -379,6 +381,9 @@ public final class HistoryStore implements AutoCloseable {
         } catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
     }
     private Entry spool(Entry e) {
+        if (e.full() == null && e.heldBytes() <= bodies.threshold()) {
+            return e;       // both messages stay in the database: nothing to copy
+        }
         var req = spool(e.request(), e.requestBody()); var res = spool(e.response(), e.responseBody());
         return new Entry(e.id(), e.timeMillis(), e.tls(), e.host(), e.port(), e.method(), e.path(), e.status(),
                 req.preview(), res.preview(), e.durationMillis(), req.reference(), res.reference());
@@ -451,10 +456,12 @@ public final class HistoryStore implements AutoCloseable {
                     if (op instanceof PendingAdd first) {
                         List<PendingAdd> batch = new ArrayList<>();
                         batch.add(first);
-                        while (batch.size() < MAX_BATCH_SIZE && ops.peek() instanceof PendingAdd) {
+                        long bytes = first.entry().heldBytes();
+                        while (batch.size() < MAX_BATCH_SIZE && bytes < MAX_BATCH_BYTES && ops.peek() instanceof PendingAdd) {
                             Object next = ops.poll();
                             if (next instanceof PendingAdd pa) {
                                 batch.add(pa);
+                                bytes += pa.entry().heldBytes();
                             }
                         }
                         insertBatch(batch);

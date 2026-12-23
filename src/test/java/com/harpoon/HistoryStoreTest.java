@@ -260,4 +260,35 @@ class HistoryStoreTest {
     private static Entry simple(String host, byte[] response) {
         return new Entry(0, 1, false, host, 80, "GET", "/", 200, bytes("GET / HTTP/1.1\r\n\r\n"), response, 1L);
     }
+
+    @Test
+    void aBacklogOfLargeEntriesIsWrittenInSeveralTransactions(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("history.db");
+        int queued = 48;
+        try (HistoryStore store = new HistoryStore(file)) {
+            var backlogReady = new java.util.concurrent.CountDownLatch(1);
+            store.setBeforeClear(() -> assertTrue(backlogReady.await(30, java.util.concurrent.TimeUnit.SECONDS)));
+            store.clear();      // holds the writer until every entry is queued
+            var committed = new java.util.concurrent.CompletableFuture<Integer>();
+            byte[] response = new byte[1_000_000];
+            for (int i = 0; i < queued; i++) {
+                store.add(new Entry(0, i, false, "h", 80, "GET", "/" + i, 200, new byte[]{1}, response, 1), first -> {
+                    if (committed.isDone()) {
+                        return;
+                    }
+                    try (var db = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file); var s = db.createStatement();
+                         var rows = s.executeQuery("SELECT COUNT(*) FROM messages")) {
+                        committed.complete(rows.getInt(1));
+                    } catch (java.sql.SQLException e) {
+                        committed.completeExceptionally(e);
+                    }
+                });
+            }
+            backlogReady.countDown();
+            int first = committed.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(first > 1 && first < queued, "entries in the first transaction: " + first);
+            assertEquals(queued, store.count(null).get(30, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals("/47", store.pageNewest(Long.MAX_VALUE, 1, null, false).join().getFirst().path());
+        }
+    }
 }

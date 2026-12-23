@@ -4,9 +4,12 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.DefaultFullHttpRequest;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
+import io.netty.handler.codec.http.DefaultHttpHeadersFactory;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
+import io.netty.handler.codec.http.HttpDecoderConfig;
 import io.netty.handler.codec.http.HttpHeaders;
+import io.netty.handler.codec.http.HttpHeadersFactory;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
@@ -47,6 +50,18 @@ public final class RawHttp {
     }
 
     private RawHttp() {
+    }
+
+    /** Header names and values are test input: a fuzzed name like {@code X[]} must pass, not be refused by Netty. */
+    private static final HttpHeadersFactory ANY_HEADERS = DefaultHttpHeadersFactory.headersFactory().withValidation(false);
+
+    /**
+     * The HTTP/1.1 limits shared by the proxy and its upstream connections. Header names and values are not validated;
+     * repeated identical Content-Length values are read as one (RFC 9112, 6.3), conflicting ones stay an error.
+     */
+    static HttpDecoderConfig decoderConfig(int maxChunkSize) {
+        return new HttpDecoderConfig().setMaxInitialLineLength(16384).setMaxHeaderSize(32768).setMaxChunkSize(maxChunkSize)
+                .setHeadersFactory(ANY_HEADERS).setTrailersFactory(ANY_HEADERS).setAllowDuplicateContentLengths(true);
     }
 
     // ---- Netty nesnesi -> wire ----
@@ -101,7 +116,7 @@ public final class RawHttp {
         }
         HttpVersion version = first.length == 3 ? HttpVersion.valueOf(first[2].trim()) : HttpVersion.HTTP_1_1;
         FullHttpRequest req = new DefaultFullHttpRequest(
-                version, HttpMethod.valueOf(first[0]), first[1], Unpooled.wrappedBuffer(body));
+                version, HttpMethod.valueOf(first[0]), first[1], Unpooled.wrappedBuffer(body), ANY_HEADERS, ANY_HEADERS);
         addHeaders(req.headers(), lines);
         return req;
     }
@@ -118,7 +133,7 @@ public final class RawHttp {
         HttpResponseStatus status = HttpResponseStatus.valueOf(
                 Integer.parseInt(first[1]), first.length == 3 ? first[2] : "");
         FullHttpResponse res = new DefaultFullHttpResponse(
-                HttpVersion.valueOf(first[0]), status, Unpooled.wrappedBuffer(body));
+                HttpVersion.valueOf(first[0]), status, Unpooled.wrappedBuffer(body), ANY_HEADERS, ANY_HEADERS);
         addHeaders(res.headers(), lines);
         return res;
     }
@@ -127,7 +142,8 @@ public final class RawHttp {
      * Rewrite Rules / eklentiler yalnızca gövdeyi değiştirdiğinde başlıktaki {@code Content-Length}
      * bayatlar; hedefe ya da tarayıcıya yanlış çerçeveli (desync'e açık) bir mesaj giderdi. Bu metot,
      * gövde boyutu değişmiş ama {@code Content-Length} başlığına kurallar DOKUNMAMIŞSA (ve orijinalde
-     * tutarlıysa) değeri yeni gövdeye göre günceller.
+     * tutarlıysa) değeri yeni gövdeye göre günceller. Gövdesiz ve uzunluksuz bir mesaja (ör. GET) kural gövde
+     * eklediyse {@code Content-Length} eklenir.
      *
      * <p>Bilerek yalnızca proxy hattında (kuralların çalıştığı noktada) kullanılır. Requester/Fuzzer gibi
      * manuel araçlar yazılanı aynen göndermeli (ör. Content-Length fuzzing, desync probe'ları), bu yüzden
@@ -159,6 +175,11 @@ public final class RawHttp {
         }
         String originalLength = declaredContentLength(originalHead);
         String modifiedLength = declaredContentLength(modifiedHead);
+        if (originalLength == null && modifiedLength == null && originalBody == 0) {
+            // A message without a body (a GET) was given one: without a length the receiver would not read it.
+            return join(new StringBuilder(modifiedHead).append("\r\nContent-Length: ").append(modifiedBody).append("\r\n\r\n"),
+                    Arrays.copyOfRange(modified, modifiedSplit + 4, modified.length));
+        }
         if (originalLength == null || !originalLength.equals(modifiedLength)
                 || !originalLength.equals(Integer.toString(originalBody))) {
             return modified;

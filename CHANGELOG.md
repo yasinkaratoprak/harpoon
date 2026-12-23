@@ -11,6 +11,17 @@ All notable changes to Harpoon are listed here. The format follows
 - A SQLite store whose database cannot be opened (for example a corrupt file) now closes the connection, so the file can be set aside.
 - Rule, note and scope files are written with LF line endings on every OS.
 - The browser crawler retries the DevTools connection while a slow browser is still starting, instead of failing after one 5 second handshake.
+- An engine that fails to start (for example on a corrupt `history.db`) closes the diagnostics log and everything else it had opened.
+- `ws://` and plain HTTP inside a CONNECT tunnel are proxied and recorded instead of dropped.
+- Raw non-ASCII bytes in a request path or query reach HTTP/1.1 targets unchanged.
+- Proxied requests without a body no longer gain a `content-length: 0` header.
+- Header names and values that break the HTTP grammar (`X[]: 1`) pass through the proxy instead of giving a 400 or 502.
+- A malformed upstream response is reported as an error, not as an empty response.
+- History and the cookie jar use the final response when the server sends a 1xx first.
+- An answer sent before the upload is read (413, 401) reaches the browser instead of hanging.
+- A rule that makes a message unsendable gives a 502 instead of a hanging browser.
+- HTTP/2 header lists up to 64 KiB are accepted from browsers and targets.
+- Requests above a target's HTTP/2 stream limit wait instead of failing.
 
 ### Changed
 - CI: the Windows job now fails the build like Linux and macOS.

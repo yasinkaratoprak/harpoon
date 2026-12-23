@@ -66,8 +66,13 @@ public final class HistoryStore implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HistoryStore.class);
     private static final int MAX_BATCH_SIZE = 500;
+    /** Message bytes of one write transaction: a batch is copied while it is written, so it must not grow with the backlog. */
+    private static final long MAX_BATCH_BYTES = 16L * 1024 * 1024;
     private static final String INSERT_SQL =
             "INSERT INTO messages(ts,tls,host,port,method,path,status,request,response,duration,request_ref,response_ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
+
+    /** How long {@link #close} waits for a writer that is still busy after the first few seconds. */
+    private static final long CLOSE_WAIT_SECONDS = 120;
 
     private record PendingAdd(Entry entry, Consumer<Entry> done) {
     }
@@ -85,6 +90,8 @@ public final class HistoryStore implements AutoCloseable {
                 result.complete(read.apply(db));
             } catch (RuntimeException e) {
                 result.completeExceptionally(e.getCause() instanceof SQLException se ? se : e);
+            } catch (Error e) {     // a body that does not fit in memory, say: the caller must not wait forever
+                result.completeExceptionally(e);
             }
         }
     }
@@ -128,10 +135,17 @@ public final class HistoryStore implements AutoCloseable {
             s.execute("CREATE INDEX IF NOT EXISTS meta_ts ON meta(ts)");
             s.execute("CREATE INDEX IF NOT EXISTS meta_host ON meta(host)");
             s.execute("CREATE INDEX IF NOT EXISTS meta_status ON meta(status)");
-            java.util.Set<String> columns = new java.util.HashSet<>();
-            try (ResultSet rs = s.executeQuery("PRAGMA table_info(messages)")) { while (rs.next()) columns.add(rs.getString("name")); }
-            if (!columns.contains("request_ref")) s.execute("ALTER TABLE messages ADD COLUMN request_ref TEXT");
-            if (!columns.contains("response_ref")) s.execute("ALTER TABLE messages ADD COLUMN response_ref TEXT");
+            if (!messageColumns(s).containsAll(REFERENCE_COLUMNS)) {
+                // The write lock first, then the columns again: another connection may be upgrading the same file.
+                s.execute("BEGIN IMMEDIATE");
+                java.util.Set<String> columns = messageColumns(s);
+                for (String column : REFERENCE_COLUMNS) {
+                    if (!columns.contains(column)) {
+                        s.execute("ALTER TABLE messages ADD COLUMN " + column + " TEXT");
+                    }
+                }
+                s.execute("COMMIT");
+            }
         } catch (SQLException | RuntimeException e) {
             SqlConnections.closeAfterFailure(db, e);
             throw e;
@@ -139,6 +153,19 @@ public final class HistoryStore implements AutoCloseable {
         // v1 -> v2 (ve eski sürümlerin meta'ya yazmadığı kayıtlar): ilk iş olarak yazıcı iş parçacığında tamamlanır.
         ops.add(new MigrateOp());
         scheduleDrain();
+    }
+
+    /** The columns schema v3 added to {@code messages}. */
+    private static final List<String> REFERENCE_COLUMNS = List.of("request_ref", "response_ref");
+
+    private static java.util.Set<String> messageColumns(Statement s) throws SQLException {
+        java.util.Set<String> columns = new java.util.HashSet<>();
+        try (ResultSet rs = s.executeQuery("PRAGMA table_info(messages)")) {
+            while (rs.next()) {
+                columns.add(rs.getString("name"));
+            }
+        }
+        return columns;
     }
 
     /** {@code PRAGMA user_version} of the file (read on the calling thread; for tests and diagnostics). */
@@ -359,6 +386,9 @@ public final class HistoryStore implements AutoCloseable {
         } catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
     }
     private Entry spool(Entry e) {
+        if (e.full() == null && e.heldBytes() <= bodies.threshold()) {
+            return e;       // both messages stay in the database: nothing to copy
+        }
         var req = spool(e.request(), e.requestBody()); var res = spool(e.response(), e.responseBody());
         return new Entry(e.id(), e.timeMillis(), e.tls(), e.host(), e.port(), e.method(), e.path(), e.status(),
                 req.preview(), res.preview(), e.durationMillis(), req.reference(), res.reference());
@@ -424,40 +454,44 @@ public final class HistoryStore implements AutoCloseable {
     }
 
     private void drainOps() {
-        try {
-            while (true) {
-                Object op;
-                while ((op = ops.poll()) != null) {
-                    if (op instanceof PendingAdd first) {
-                        List<PendingAdd> batch = new ArrayList<>();
-                        batch.add(first);
-                        while (batch.size() < MAX_BATCH_SIZE && ops.peek() instanceof PendingAdd) {
-                            Object next = ops.poll();
-                            if (next instanceof PendingAdd pa) {
-                                batch.add(pa);
-                            }
-                        }
-                        insertBatch(batch);
-                    } else if (op instanceof ClearOp clear) {
-                        try { beforeClear.run(); executeClear(); clear.result().complete(null); }
-                        catch (Exception ex) { clear.result().completeExceptionally(ex); }
-
-                    } else if (op instanceof LoadAllOp loadOp) {
-                        executeLoadAll(loadOp.result());
-                    } else if (op instanceof ReadOp<?> readOp) {
-                        readOp.run(db);
-                    } else if (op instanceof MigrateOp) {
-                        migrate();
-                    }
-                }
-                drainScheduled.set(false);
-                if (ops.isEmpty() || !drainScheduled.compareAndSet(false, true)) {
-                    return;
+        while (true) {
+            Object op;
+            while ((op = ops.poll()) != null) {
+                try {
+                    run(op);
+                } catch (Throwable t) {     // the operations behind it still have to run
+                    LOGGER.error("HistoryStore: a background operation failed", t);
                 }
             }
-        } catch (Throwable t) {
             drainScheduled.set(false);
-            LOGGER.error("HistoryStore: background drain failed", t);
+            if (ops.isEmpty() || !drainScheduled.compareAndSet(false, true)) {
+                return;
+            }
+        }
+    }
+
+    private void run(Object op) {
+        if (op instanceof PendingAdd first) {
+            List<PendingAdd> batch = new ArrayList<>();
+            batch.add(first);
+            long bytes = first.entry().heldBytes();
+            while (batch.size() < MAX_BATCH_SIZE && bytes < MAX_BATCH_BYTES && ops.peek() instanceof PendingAdd) {
+                Object next = ops.poll();
+                if (next instanceof PendingAdd pa) {
+                    batch.add(pa);
+                    bytes += pa.entry().heldBytes();
+                }
+            }
+            insertBatch(batch);
+        } else if (op instanceof ClearOp clear) {
+            try { beforeClear.run(); executeClear(); clear.result().complete(null); }
+            catch (Exception | Error ex) { clear.result().completeExceptionally(ex); }
+        } else if (op instanceof LoadAllOp loadOp) {
+            executeLoadAll(loadOp.result());
+        } else if (op instanceof ReadOp<?> readOp) {
+            readOp.run(db);
+        } else if (op instanceof MigrateOp) {
+            migrate();
         }
     }
 
@@ -638,7 +672,13 @@ public final class HistoryStore implements AutoCloseable {
     public void close() throws Exception {
         scheduleDrain();
         writer.shutdown();
-        writer.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+        if (!writer.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
+            // A large backlog, or the backup before a clear: closing the database now would drop what is queued.
+            LOGGER.info("HistoryStore: still writing, {} operation(s) queued", ops.size());
+            if (!writer.awaitTermination(CLOSE_WAIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) {
+                LOGGER.error("HistoryStore: closed before the writer was done, {} operation(s) lost", ops.size());
+            }
+        }
         db.close();
     }
 }

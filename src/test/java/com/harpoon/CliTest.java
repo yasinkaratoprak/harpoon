@@ -255,6 +255,7 @@ class CliTest {
 
             p.destroy();   // SIGTERM on Unix: runs the JVM shutdown hooks exactly like a real SIGINT
             assertTrue(p.waitFor(30, TimeUnit.SECONDS), "the CLI did not exit after SIGTERM");
+            assertEquals(3, p.exitValue(), "the documented exit code of a cancelled run");
 
             String stdout = Files.readString(outFile);
             assertTrue(stdout.contains("\"plan.end\""), "plan.end must still be emitted: " + stdout);
@@ -264,6 +265,51 @@ class CliTest {
             if (p != null && p.isAlive()) {
                 p.destroyForcibly();
             }
+            server.stop(0);
+        }
+    }
+
+    // ---- an Error is a runtime error, not a policy breach ----
+
+    @Test
+    void anErrorInAStepExitsThreeWithPlanEnd(@TempDir Path dir) throws Exception {
+        Path har = dir.resolve("huge.har");
+        // Within the import size limit, but its two million objects do not fit the heap below.
+        Files.writeString(har, "{\"log\":[" + "{},".repeat(2_000_000) + "{}]}");
+        Path plan = writePlan(dir, "{ \"steps\": [ { \"type\":\"import\", \"format\":\"har\", \"file\":"
+                + com.harpoon.core.Json.write(har.toString()) + " } ] }");
+        Path outFile = dir.resolve("out.ndjson");
+        Process p = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", "-Xmx64m", "-cp",
+                System.getProperty("java.class.path"), "com.harpoon.cli.Main", "run", "--plan", plan.toString(),
+                "--project", dir.resolve("proj").toString()).redirectOutput(outFile.toFile())
+                .redirectError(dir.resolve("err.log").toFile()).start();
+        try {
+            assertTrue(p.waitFor(120, TimeUnit.SECONDS), "the CLI did not finish");
+            assertEquals(3, p.exitValue(), readOrEmpty(outFile) + readOrEmpty(dir.resolve("err.log")));
+            assertTrue(readOrEmpty(outFile).contains("\"plan.end\""), readOrEmpty(outFile));
+        } finally {
+            p.destroyForcibly().waitFor();
+        }
+    }
+
+    // ---- a crawl can start at a host name with an underscore (Docker Compose services) ----
+
+    @Test
+    void crawlStartsAtAHostWithAnUnderscore(@TempDir Path dir) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", ex -> respond(ex, "<html><body>ok</body></html>"));
+        server.start();
+        try {
+            Path project = Files.createDirectories(dir.resolve("proj"));
+            Files.writeString(project.resolve("hosts.txt"), "127.0.0.1 juice_shop\n");
+            Path plan = writePlan(dir, """
+                    { "steps": [
+                        { "type":"scope", "rules":["juice_shop"] },
+                        { "type":"crawl", "url":"http://juice_shop:%d/", "maxPages":1, "maxDepth":1 } ] }
+                    """.formatted(server.getAddress().getPort()));
+            assertEquals(0, run("run", "--plan", plan.toString(), "--project", project.toString()), stdout());
+            assertTrue(stdout().contains("crawled 1 page(s) from juice_shop"), stdout());
+        } finally {
             server.stop(0);
         }
     }

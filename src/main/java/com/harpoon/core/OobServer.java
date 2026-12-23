@@ -152,6 +152,7 @@ public final class OobServer implements OobBackend, Closeable {
         if (running) {
             throw new IllegalStateException("OOB listener is already running");
         }
+        fellBack = false;
         InetAddress bindAddr = resolveBindAddress();
         try {
             dnsSocket = bindAddr == null
@@ -162,6 +163,7 @@ public final class OobServer implements OobBackend, Closeable {
                 // Kullanıcının verdiği IP bu makinedeki bir yerel arayüze ait değilse (ör. dış NAT IP'si),
                 // tüm dünyaya açmak yerine güvenli biçimde loopback'e düş.
                 bindAddr = InetAddress.getLoopbackAddress();
+                fellBack = true;
                 dnsSocket = new DatagramSocket(new InetSocketAddress(bindAddr, dnsPort));
             } else {
                 throw e;
@@ -229,6 +231,9 @@ public final class OobServer implements OobBackend, Closeable {
         running = true;
     }
 
+    /** The configured address is not on this computer, so the listener is on loopback: URLs have to say so. */
+    private volatile boolean fellBack;
+
     private InetAddress resolveBindAddress() {
         if (bindHost == null) {
             return null;
@@ -236,6 +241,7 @@ public final class OobServer implements OobBackend, Closeable {
         try {
             return InetAddress.getByName(bindHost);
         } catch (IOException e) {
+            fellBack = true;
             return InetAddress.getLoopbackAddress();
         }
     }
@@ -396,7 +402,7 @@ public final class OobServer implements OobBackend, Closeable {
      */
     @Override
     public String httpUrl(String bindHost, String token) {
-        String host = this.bindHost != null ? this.bindHost : bindHost;
+        String host = fellBack ? boundAddress() : this.bindHost != null ? this.bindHost : bindHost;
         if (host != null && host.indexOf(':') >= 0 && !host.startsWith("[")) {
             host = "[" + host + "]";   // IPv6 literal URL'de köşeli parantez ister
         }

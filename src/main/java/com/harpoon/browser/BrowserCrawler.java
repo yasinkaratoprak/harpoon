@@ -55,7 +55,7 @@ public final class BrowserCrawler implements AutoCloseable {
     private final Options options;
     private final Consumer<CrawlerEngine.Discovered> listener;
     private final AtomicBoolean cancelled = new AtomicBoolean();
-    private final AtomicInteger requestCount = new AtomicInteger(), documentCount = new AtomicInteger();
+    private final AtomicInteger requestCount = new AtomicInteger(), pageCount = new AtomicInteger();
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
     private final AtomicInteger paused = new AtomicInteger();
     private final AtomicLong lastActivity = new AtomicLong();
@@ -153,7 +153,7 @@ public final class BrowserCrawler implements AutoCloseable {
         installCookies();
         enqueue(seed, 0, true, false);
         int visited = 0;
-        while (!queue.isEmpty() && visited < options.maxPages()) {
+        while (!queue.isEmpty() && visited < options.maxPages() && pageCount.get() < options.maxPages()) {
             check(); Page page = queue.removeFirst(); depth = page.depth();
             if (!allowed(page.url())) continue;
             observed.clear(); inFlight.clear(); lastActivity.set(System.nanoTime());
@@ -179,7 +179,7 @@ public final class BrowserCrawler implements AutoCloseable {
             }
             URI base = CrawlUrls.normalize(page.url(), dom.path("url").asText(page.url().toString())).orElse(page.url());
             visited++;
-            listener.accept(new CrawlerEngine.Discovered(page.url().toString(), page.url().getHost(), depth,
+            listener.accept(new CrawlerEngine.Discovered(page.url().toString(), CrawlUrls.host(page.url()), depth,
                     statuses.getOrDefault(withoutFragment(page.url()), 0), true));
             if (consecutiveTimeouts >= MAX_CONSECUTIVE_TIMEOUTS)
                 throw new IOException(consecutiveTimeouts + " pages in a row did not reach network idle within " + options.pageTimeoutMillis()
@@ -216,7 +216,7 @@ public final class BrowserCrawler implements AutoCloseable {
     private void installCookies() throws Exception {
         List<Map<String, Object>> cookies = new ArrayList<>();
         for (var c : options.cookies()) {
-            if (c.expired(System.currentTimeMillis()) || !(c.hostOnly() ? seed.getHost().equals(c.domain()) : CookieJar.domainMatches(seed.getHost(), c.domain()))) continue;
+            if (c.expired(System.currentTimeMillis()) || !(c.hostOnly() ? CrawlUrls.host(seed).equals(c.domain()) : CookieJar.domainMatches(CrawlUrls.host(seed), c.domain()))) continue;
             Map<String, Object> value = new HashMap<>();
             value.put("name", c.name()); value.put("value", c.value()); value.put("path", c.path());
             value.put("secure", c.secure()); value.put("httpOnly", c.httpOnly());
@@ -230,7 +230,7 @@ public final class BrowserCrawler implements AutoCloseable {
     private boolean allowed(URI uri) { return CrawlUrls.allowed(seed, uri, scope, options.sameOrigin()); }
     private void enqueue(URI uri, int d, boolean follow, boolean form) {
         if (discovered.size() >= MAX_DISCOVERED) return;
-        if (discovered.add(uri.toString())) listener.accept(new CrawlerEngine.Discovered(uri.toString(), uri.getHost(), d, form ? -1 : 0, false));
+        if (discovered.add(uri.toString())) listener.accept(new CrawlerEngine.Discovered(uri.toString(), CrawlUrls.host(uri), d, form ? -1 : 0, false));
         if (follow && d <= options.maxDepth() && allowed(uri) && queued.add(uri.toString())) queue.addLast(new Page(uri, d));
     }
     private void event(CdpEvent e) {
@@ -279,25 +279,33 @@ public final class BrowserCrawler implements AutoCloseable {
             Optional<URI> normalized = CrawlUrls.normalize(seed, req.path("url").asText());
             boolean document = p.path("resourceType").asText().equals("Document");
             boolean mainDocument = document && p.path("frameId").asText().equals(mainFrame);
+            // One page of the budget: a redirect hop belongs to the page it started from, a frame to the page around it
+            // (both still count towards the request limit).
+            boolean newPage = mainDocument && !p.has("redirectedRequestId");
             boolean navigationAllowed = !document || (mainDocument
                     ? normalized.isPresent() && (p.has("redirectedRequestId") || sameNavigation(normalized.get()))
                     : depth < options.maxDepth());
             if (normalized.isEmpty() || !allowed(normalized.get()) || !navigationAllowed
                     || com.harpoon.core.scan.ScanProfile.AUTHENTICATED.skipsPath(normalized.get().getPath()) || !List.of("GET", "HEAD").contains(req.path("method").asText())
-                    || (document && documentCount.get() >= options.maxPages()) || requestCount.get() >= Math.min(3000, options.maxPages() * 40)) {
+                    || (newPage && pageCount.get() >= options.maxPages()) || requestCount.get() >= Math.min(3000, options.maxPages() * 40)) {
                 command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return;
             }
             URI uri = normalized.get();
-            if (guard != null && !guard.check(ScopeGuard.Source.CRAWLER, uri.getHost(), CrawlUrls.port(uri), null).allowed()) {
+            if (guard != null && !guard.check(ScopeGuard.Source.CRAWLER, CrawlUrls.host(uri), CrawlUrls.port(uri), null).allowed()) {
                 command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return;
             }
-            long remaining = options.delayMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastHostSend.getOrDefault(uri.getHost(), 0L));
-            if (remaining > 0) Thread.sleep(remaining);
+            long remaining = options.delayMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastHostSend.getOrDefault(CrawlUrls.host(uri), 0L));
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(remaining);
+            // In slices: a page skipped meanwhile must not wait for the rest of the delay to be cleaned up.
+            for (long left = remaining; left > 0 && gen == generation.get(); left = TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime())) {
+                Thread.sleep(Math.min(left, 25));
+                check();
+            }
             check();
             if (gen != generation.get()) { failStale(id); return; }
             if (!allowed(uri)) { command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return; }
-            lastHostSend.put(uri.getHost(), System.nanoTime()); requestCount.incrementAndGet();
-            if (document) documentCount.incrementAndGet();
+            lastHostSend.put(CrawlUrls.host(uri), System.nanoTime()); requestCount.incrementAndGet();
+            if (newPage) pageCount.incrementAndGet();
             command(session, "Fetch.continueRequest", Map.of("requestId", id));
         } catch (Exception ex) {
             // Keep the first reason: check() rethrows an earlier fatal, which must stay visible to the user.

@@ -44,7 +44,7 @@ public final class FindingStore {
 
     public static final String DB_FILE = "findings.db";
     public static final String EVIDENCE_DIR = "evidence";
-    static final int SCHEMA_VERSION = 3;
+    static final int SCHEMA_VERSION = 4;
     /**
      * A finding keeps at most this many evidence snapshots from scanners. The same passive issue is seen again on
      * every visit of a URL; without a limit each visit would store another full request/response copy. Further
@@ -482,30 +482,43 @@ public final class FindingStore {
         }
     }
 
-    /** Brings any older schema up to {@link #SCHEMA_VERSION}; each step runs once. */
+    /** Brings any older schema up to {@link #SCHEMA_VERSION}, in one transaction; each step runs once. */
     static void migrate(Connection db) throws SQLException {
-        int version;
-        try (Statement s = db.createStatement(); ResultSet rs = s.executeQuery("PRAGMA user_version")) {
-            version = rs.next() ? rs.getInt(1) : 0;
-        }
         try (Statement s = db.createStatement()) {
+            if (userVersion(s) >= SCHEMA_VERSION) {
+                return;
+            }
+            // The write lock first, then the version again: another connection may be upgrading the same file.
+            s.execute("BEGIN IMMEDIATE");
+            int version = userVersion(s);
             if (version < 1) {
                 createV1(db);
-                s.execute("PRAGMA user_version=1");
-                version = 1;
             }
             if (version < 2) {
                 // v2: classification extension points (CVSS vector, CWE, OWASP)
                 for (String col : List.of("cvss_vector", "cwe_id", "cwe_edition", "owasp_id", "owasp_edition")) {
                     s.execute("ALTER TABLE findings ADD COLUMN " + col + " TEXT");
                 }
-                s.execute("PRAGMA user_version=2");
             }
             if (version < 3) {
                 // v3: the role of an evidence snapshot; snapshots stored before it have none
                 s.execute("ALTER TABLE evidence ADD COLUMN label TEXT NOT NULL DEFAULT ''");
-                s.execute("PRAGMA user_version=3");
             }
+            if (version < 4) {
+                // v4: every write of a finding looks its rows up by finding (highlights: by snapshot)
+                for (String table : List.of("instances", "evidence", "notes", "attachments")) {
+                    s.execute("CREATE INDEX IF NOT EXISTS " + table + "_finding ON " + table + "(finding_id)");
+                }
+                s.execute("CREATE INDEX IF NOT EXISTS highlights_evidence ON highlights(evidence_id)");
+            }
+            s.execute("PRAGMA user_version=" + SCHEMA_VERSION);
+            s.execute("COMMIT");
+        }
+    }
+
+    private static int userVersion(Statement s) throws SQLException {
+        try (ResultSet rs = s.executeQuery("PRAGMA user_version")) {
+            return rs.next() ? rs.getInt(1) : 0;
         }
     }
 

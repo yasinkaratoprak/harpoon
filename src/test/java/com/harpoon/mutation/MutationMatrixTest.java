@@ -151,6 +151,13 @@ class MutationMatrixTest {
         assertTrue(csv.contains("\"'=HYPERLINK(")); assertFalse(csv.contains("secret-cookie")); assertFalse(csv.contains("private"));
         assertFalse(csv.contains("u:pass")); assertTrue(csv.contains(fp.bodySha256())); assertFalse(csv.contains("GET /"));
     }
+    @Test void csvKeepsHeadersThatFollowAMaskedQueryValue() {
+        var fp = ResponseFingerprint.of(bytes("HTTP/1.1 302 Found\r\nLocation: https://e.test/login?next=/admin\r\nVary: Origin\r\n\r\n"), List.of("location", "vary"), 1);
+        Entry entry = new Entry(0, 0, false, "example", 80, "GET", "/", 302, bytes(baseline()), null, 0);
+        var exchange = new MutationMatrix.Exchange(entry, fp, false, "");
+        String csv = MatrixCsv.export(List.of(new MutationMatrix.Result("m", exchange, exchange, exchange)));
+        assertTrue(csv.contains("\"\"location\"\":[\"\"https://e.test/login?next=[REDACTED]\"\"],\"\"vary\"\":[\"\"Origin\"\"]}"), csv);
+    }
     @Test void mutationsLeaveDeliberatelyStaleLengthsAndBinaryBodiesAlone() {
         String original = baseline().replace("Content-Length: 4", "Content-Length: 999").replace("body", "\u0000\u00ff");
         for (var preset : Mutation.Preset.values()) {

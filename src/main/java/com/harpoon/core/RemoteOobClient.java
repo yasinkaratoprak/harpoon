@@ -117,7 +117,7 @@ public final class RemoteOobClient implements OobBackend {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted while contacting the OOB collector", e);
         } catch (IOException e) {
-            throw new IOException("Could not reach the OOB collector at " + apiBase + ": " + e.getMessage(), e);
+            throw new IOException("Could not reach the OOB collector at " + apiBase + ": " + RawH1Sender.message(e), e);
         }
         if (resp.statusCode() == 401) {
             throw new IOException("The collector rejected the API key (401) — check the key configured on the VPS.");

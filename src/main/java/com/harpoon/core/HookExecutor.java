@@ -29,11 +29,17 @@ public final class HookExecutor implements AutoCloseable {
     public static final int THREADS = 2;
     public static final int QUEUE_CAPACITY = 128;
 
-    private static final ScheduledExecutorService DEADLINES = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "harpoon-ext-deadline");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ScheduledExecutorService DEADLINES = deadlineTimer();
+
+    private static ScheduledExecutorService deadlineTimer() {
+        var timer = new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
+            Thread t = new Thread(r, "harpoon-ext-deadline");
+            t.setDaemon(true);
+            return t;
+        });
+        timer.setRemoveOnCancelPolicy(true);
+        return timer;
+    }
 
     /**
      * Completes timed-out calls. The single deadline timer thread only hands over to this pool, so whatever the
@@ -120,7 +126,7 @@ public final class HookExecutor implements AutoCloseable {
             out.complete(new Outcome<>(Kind.REJECTED, null, e, elapsed(start), finishedWithin(deadlineMs)));
             return out;
         }
-        DEADLINES.schedule(() -> {
+        var deadline = DEADLINES.schedule(() -> {
             if (settled.compareAndSet(false, true)) {
                 timeouts.incrementAndGet();
                 timing(deadlineMs);
@@ -136,6 +142,8 @@ public final class HookExecutor implements AutoCloseable {
                 }
             }
         }, Math.max(1, deadlineMs), TimeUnit.MILLISECONDS);
+        // A waiting timer would keep the result, often a whole message, in memory until the deadline.
+        out.whenComplete((outcome, error) -> deadline.cancel(false));
         return out;
     }
 

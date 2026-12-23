@@ -1,5 +1,6 @@
 package com.harpoon.core.check;
 
+import com.harpoon.core.ActiveScanner;
 import com.harpoon.core.Entry;
 import com.harpoon.core.Issue;
 import com.harpoon.core.RawHttp;
@@ -124,11 +125,12 @@ public final class CheckEngine {
      * As above inside a scan job: every request also passes {@code control}, so the job's rate, request budget, scope
      * re-check, pause and cancel hold in addition to the check's own rate and request limit.
      */
-    public ActiveRun run(HCheck check, Entry entry, Sender sender, boolean allowUnsafe, ScanControl control) {
+    public ActiveRun run(HCheck check, Entry recorded, Sender sender, boolean allowUnsafe, ScanControl control) {
         List<Issue> issues = new ArrayList<>();
-        if (check == null || check.type() != HCheck.Type.ACTIVE || entry.request() == null) {
+        if (check == null || check.type() != HCheck.Type.ACTIVE || recorded.request() == null) {
             return new ActiveRun(issues, 0, "not an active check or no request");
         }
+        Entry entry = ActiveScanner.withoutCacheValidators(recorded);
         if (!check.safe() && !allowUnsafe) {
             return new ActiveRun(issues, 0, "check is not marked safe");
         }

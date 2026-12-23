@@ -198,6 +198,12 @@ class Http2ExpertSenderTest {
                         Unpooled.copiedBuffer("calm down", StandardCharsets.UTF_8))).addListener(f -> ctx.close());
                 return;
             }
+            if (path.equals("/settings")) { // a later SETTINGS frame changes one value only
+                ctx.write(new io.netty.handler.codec.http2.DefaultHttp2SettingsFrame(
+                        new io.netty.handler.codec.http2.Http2Settings().maxConcurrentStreams(7)));
+                ctx.write(new io.netty.handler.codec.http2.DefaultHttp2SettingsFrame(
+                        new io.netty.handler.codec.http2.Http2Settings().headerTableSize(0)));
+            }
             Http2Headers h = new DefaultHttp2Headers().status("200").add("content-type", "text/plain")
                     .add("x-seen-authority", req.authority() == null ? "" : req.authority());
             ctx.write(new DefaultHttp2HeadersFrame(h).stream(stream));
@@ -267,6 +273,14 @@ class Http2ExpertSenderTest {
 
         upstream.send("127.0.0.1", tlsPort, true, get).get(10, TimeUnit.SECONDS);
         assertEquals(2, tlsConnections.get(), "pooled proxy traffic still reuses its connection");
+    }
+
+    @Test
+    void aLaterSettingsFrameKeepsTheValuesItDoesNotName() throws Exception {
+        Http2ExpertSender.Result r = send(new Http2ExpertSender(group, null), false, "x", "/settings", new byte[0]);
+        assertTrue(r.ok(), r.error());
+        assertEquals(7L, r.remoteSettings().get("MAX_CONCURRENT_STREAMS"), r.remoteSettings().toString());
+        assertEquals(0L, r.remoteSettings().get("HEADER_TABLE_SIZE"), r.remoteSettings().toString());
     }
 
     @Test
@@ -576,5 +590,10 @@ class Http2ExpertSenderTest {
         assertEquals(List.of(new Header(":method", "POST"), new Header(":scheme", "https"), new Header(":authority", "example.com"),
                 new Header(":path", "/api?a=1"), new Header("x-token", "t")), h);
         assertEquals("abc", Http2ExpertSender.bodyOf("GET / HTTP/1.1\nHost: a\n\nabc"));
+        // Line breaks inside the body are part of it (multipart delimiters are CRLF), whatever ends the header lines.
+        String multipart = "--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b--\r\n";
+        assertEquals(multipart, Http2ExpertSender.bodyOf("POST / HTTP/1.1\r\nHost: a\r\n\r\n" + multipart));
+        assertEquals(multipart, Http2ExpertSender.bodyOf("POST / HTTP/1.1\nHost: a\n\n" + multipart));
+        assertEquals("", Http2ExpertSender.bodyOf("GET / HTTP/1.1\r\nHost: a\r\n"));
     }
 }

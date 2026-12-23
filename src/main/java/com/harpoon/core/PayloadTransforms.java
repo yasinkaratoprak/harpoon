@@ -1,7 +1,8 @@
 package com.harpoon.core;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * Fuzzer'da bir payload'a, istek şablonuna yerleştirilmeden önce sırayla uygulanan
@@ -10,43 +11,50 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class PayloadTransforms {
 
-    private final List<PayloadTransform> rules = new CopyOnWriteArrayList<>();
+    /** Replaced as a whole on every change, so that running attacks never see a half-finished move. */
+    private volatile List<PayloadTransform> rules = List.of();
+
+    private synchronized void change(Consumer<List<PayloadTransform>> edit) {
+        List<PayloadTransform> copy = new ArrayList<>(rules);
+        edit.accept(copy);
+        rules = List.copyOf(copy);
+    }
 
     public void add(PayloadTransform r) {
         if (r != null) {
-            rules.add(r);
+            change(list -> list.add(r));
         }
     }
 
     public void clear() {
-        rules.clear();
+        change(List::clear);
     }
 
     public void remove(PayloadTransform r) {
-        rules.remove(r);
+        change(list -> list.remove(r));
     }
 
     /** Verilen indeksteki kuralı bir sıra yukarı taşır. */
-    public synchronized void moveUp(int index) {
-        if (index > 0 && index < rules.size()) {
-            PayloadTransform current = rules.get(index);
-            rules.set(index, rules.get(index - 1));
-            rules.set(index - 1, current);
-        }
+    public void moveUp(int index) {
+        change(list -> {
+            if (index > 0 && index < list.size()) {
+                list.add(index - 1, list.remove(index));
+            }
+        });
     }
 
     /** Verilen indeksteki kuralı bir sıra aşağı taşır. */
-    public synchronized void moveDown(int index) {
-        if (index >= 0 && index < rules.size() - 1) {
-            PayloadTransform current = rules.get(index);
-            rules.set(index, rules.get(index + 1));
-            rules.set(index + 1, current);
-        }
+    public void moveDown(int index) {
+        change(list -> {
+            if (index >= 0 && index < list.size() - 1) {
+                list.add(index + 1, list.remove(index));
+            }
+        });
     }
 
     /** Kuralların anlık kopyası (eklenme sırasıyla). */
     public List<PayloadTransform> rules() {
-        return List.copyOf(rules);
+        return new ArrayList<>(rules);
     }
 
     /** Tüm kuralları eklenme sırasıyla payload'a uygular ve sonucu döner. */

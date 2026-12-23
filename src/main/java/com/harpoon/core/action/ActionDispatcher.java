@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
@@ -39,6 +40,8 @@ import java.util.function.LongSupplier;
  */
 public final class ActionDispatcher {
 
+    private static final String CLOSED = "the project was closed before the action was approved";
+
     private final Map<Actor, ActionPolicy> policies = new EnumMap<>(Actor.class);
     private final ApprovalGate gate;
     private final ActionLog log;
@@ -64,7 +67,14 @@ public final class ActionDispatcher {
         t.setDaemon(true);
         return t;
     });
-    private long nextId = 1;
+    /** The last id handed out; only the log numbers actions, unless it cannot be written. */
+    private long lastId;
+    /** How long {@link #close} lets an action that already runs finish before it is interrupted. */
+    private static final long CLOSE_GRACE_MS = 2_000;
+    private volatile boolean closing;
+    private final Object gateLock = new Object();
+    /** The worker while it waits in the approval gate, else null; guarded by {@link #gateLock}. */
+    private Thread atGate;
 
     public ActionDispatcher(Map<Actor, ActionPolicy> policies, ApprovalGate gate, ActionLog log, Scope scope,
                             ScopeGuard scopeGuard) {
@@ -142,9 +152,28 @@ public final class ActionDispatcher {
         return log;
     }
 
-    /** Stops taking work and closes the audit log (everything queued is written first). */
+    /**
+     * Stops taking work and closes the audit log. What is still queued or waiting for approval is denied, not run; an
+     * action that already runs may finish for a moment. All of it is audited before the log closes.
+     */
     public void close() {
+        synchronized (gateLock) {
+            closing = true;
+            if (atGate != null) {
+                atGate.interrupt();   // nobody is left to answer the dialog
+            }
+        }
         worker.shutdown();
+        try {
+            if (!worker.awaitTermination(CLOSE_GRACE_MS, TimeUnit.MILLISECONDS)) {
+                handlerPool.shutdownNow();
+                worker.shutdownNow();
+                worker.awaitTermination(CLOSE_GRACE_MS, TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            worker.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
         handlerPool.shutdownNow();
         log.close();
     }
@@ -152,14 +181,18 @@ public final class ActionDispatcher {
     // ---- the pipeline (worker thread only) ----
 
     private ActionResult process(ActionRequest request) {
-        long id = nextId++;
         Actor actor = request.actor();
         ActionType type = request.type();
         ActionPolicy policy = policyFor(actor);
         // The audit row holds what the request really carries (rendered from its fields) and, separately, what the
         // caller said about it. Parameter values stay out of the log: a note's text can hold anything.
-        log.append(id, actor, type, ActionLog.Phase.REQUEST, "SUBMITTED", auditDetail(request));
+        long logged = log.appendRequest(actor, type, "SUBMITTED", auditDetail(request));
+        long id = logged > 0 ? logged : lastId + 1;
+        lastId = id;
 
+        if (closing) {
+            return deny(id, actor, type, ActionResult.Status.DENIED_APPROVAL, CLOSED);
+        }
         if (!policy.grants(type)) {
             return deny(id, actor, type, ActionResult.Status.DENIED_POLICY,
                     actor + " lacks " + type.requiredScope().id());
@@ -188,7 +221,7 @@ public final class ActionDispatcher {
         if (outcome == ApprovalGate.Outcome.DENY) {
             // the decision row already recorded the denial; record the terminal outcome too
             log.append(id, actor, type, ActionLog.Phase.OUTCOME, ActionResult.Status.DENIED_APPROVAL.name(), "");
-            return ActionResult.of(id, type, ActionResult.Status.DENIED_APPROVAL, "the user declined");
+            return ActionResult.of(id, type, ActionResult.Status.DENIED_APPROVAL, closing ? CLOSED : "the user declined");
         }
         if (outcome == ApprovalGate.Outcome.APPROVE_FOR_SESSION && type == ActionType.ADD_NOTE) {
             sessionApprovals.add(key(actor, type));
@@ -309,7 +342,24 @@ public final class ActionDispatcher {
         if (sessionApprovals.contains(key(request.actor(), request.type()))) {
             return ApprovalGate.Outcome.APPROVE;
         }
-        return gate.review(request);
+        synchronized (gateLock) {
+            if (closing) {
+                return ApprovalGate.Outcome.DENY;
+            }
+            atGate = Thread.currentThread();
+        }
+        ApprovalGate.Outcome outcome;
+        try {
+            outcome = gate.review(request);
+        } finally {
+            synchronized (gateLock) {
+                atGate = null;
+                if (closing) {
+                    Thread.interrupted();   // close() woke the gate; the audit rows below must still be written
+                }
+            }
+        }
+        return closing ? ApprovalGate.Outcome.DENY : outcome;
     }
 
     private static String key(Actor actor, ActionType type) {

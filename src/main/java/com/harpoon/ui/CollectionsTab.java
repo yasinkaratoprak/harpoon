@@ -28,9 +28,11 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -58,8 +60,11 @@ final class CollectionsTab extends Tab {
     private final Button run = new Button("Run collection");
     private final Button cancel = new Button("Cancel");
     private final Label status = new Label();
+    private final Label notSaved = Ui.notSavedNotice("Changes to collections", "requester.db");
     private final ObservableList<String[]> results = FXCollections.observableArrayList();
     private final TableView<String[]> resultTable = new TableView<>();
+    /** The collections in the tree, in its order. */
+    private List<String> shownNames = List.of();
     private CollectionRunner.Handle running;
 
     CollectionsTab(Engine engine, Consumer<Entry> openInRequester) {
@@ -97,8 +102,7 @@ final class CollectionsTab extends Tab {
         Button duplicate = new Button("Duplicate tab");
         Button open = new Button("Open in Requester");
         newCollection.setOnAction(a -> {
-            int i = store.addCollection(prompt("New collection", "Name:", ""));
-            selectLater(i, -1);
+            prompt("New collection", "Name:", "").ifPresent(name -> selectLater(store.addCollection(name), -1));
         });
         rename.setOnAction(a -> renameSelected());
         delete.setOnAction(a -> deleteSelected());
@@ -154,8 +158,9 @@ final class CollectionsTab extends Tab {
 
         Label hint = Ui.hint("Save a request here from a Requester tab (Collection menu). Double-click a request to open it. "
                 + "Runs only send to hosts in scope; saved requests are sent exactly as stored.");
-        VBox left = new VBox(6, hint, tree, manage);
-        VBox.setVgrow(tree, Priority.ALWAYS);
+        StackPane saved = Ui.withPlaceholder(tree, "No collections yet. Click New collection, or save a request from Requester.");
+        VBox left = new VBox(6, notSaved, hint, saved, manage);
+        VBox.setVgrow(saved, Priority.ALWAYS);
         left.setPadding(new Insets(6));
         VBox right = new VBox(6, runBar, resultTable);
         VBox.setVgrow(resultTable, Priority.ALWAYS);
@@ -168,12 +173,12 @@ final class CollectionsTab extends Tab {
         refresh();
     }
 
-    private static String prompt(String title, String label, String initial) {
+    private static Optional<String> prompt(String title, String label, String initial) {
         TextInputDialog dialog = Ui.styleDialog(new TextInputDialog(initial));
         dialog.setTitle(title);
         dialog.setHeaderText(null);
         dialog.setContentText(label);
-        return dialog.showAndWait().orElse(initial);
+        return dialog.showAndWait();
     }
 
     private Ref selected() {
@@ -182,13 +187,20 @@ final class CollectionsTab extends Tab {
     }
 
     private void refresh() {
+        Ui.showNotSaved(notSaved, store.savingSuspended());
         Ref keep = selected();
+        java.util.Set<String> collapsed = new java.util.HashSet<>();
+        for (int i = 0; i < shownNames.size(); i++) {
+            if (!tree.getRoot().getChildren().get(i).isExpanded()) {
+                collapsed.add(shownNames.get(i));
+            }
+        }
         TreeItem<Ref> root = new TreeItem<>(new Ref(-1, -1, ""));
         List<RequesterCollections.Collection> all = store.collections();
         for (int c = 0; c < all.size(); c++) {
             RequesterCollections.Collection col = all.get(c);
             TreeItem<Ref> item = new TreeItem<>(new Ref(c, -1, col.name() + "  (" + col.tabs().size() + ")"));
-            item.setExpanded(true);
+            item.setExpanded(!collapsed.contains(col.name()));
             for (int t = 0; t < col.tabs().size(); t++) {
                 RequesterCollections.Tab tab = col.tabs().get(t);
                 item.getChildren().add(new TreeItem<>(new Ref(c, t, (t + 1) + ". " + tab.name() + "  —  "
@@ -197,6 +209,7 @@ final class CollectionsTab extends Tab {
             root.getChildren().add(item);
         }
         tree.setRoot(root);
+        shownNames = all.stream().map(RequesterCollections.Collection::name).toList();
         if (keep != null) {
             select(keep.collection(), keep.tab());
         }
@@ -223,10 +236,11 @@ final class CollectionsTab extends Tab {
             return;
         }
         if (r.tab() < 0) {
-            store.renameCollection(r.collection(), prompt("Rename collection", "Name:", store.collections().get(r.collection()).name()));
+            prompt("Rename collection", "Name:", store.collections().get(r.collection()).name())
+                    .ifPresent(name -> store.renameCollection(r.collection(), name));
         } else {
-            store.renameTab(r.collection(), r.tab(), prompt("Rename request", "Name:",
-                    store.collections().get(r.collection()).tabs().get(r.tab()).name()));
+            prompt("Rename request", "Name:", store.collections().get(r.collection()).tabs().get(r.tab()).name())
+                    .ifPresent(name -> store.renameTab(r.collection(), r.tab(), name));
         }
     }
 
@@ -292,7 +306,7 @@ final class CollectionsTab extends Tab {
                         : t.applySessionRules() ? engine.senderFor(com.harpoon.core.ScopeGuard.Source.REQUESTER)
                         : engine.upstreamFor(com.harpoon.core.ScopeGuard.Source.REQUESTER),
                 host -> !engine.scope.isEmpty() && engine.scope.contains(host),
-                res -> Platform.runLater(() -> results.set(res.index(), new String[] {res.name(), res.state().name(),
+                res -> Platform.runLater(() -> Ui.replaceRow(resultTable, results, res.index(), new String[] {res.name(), res.state().name(),
                         res.state() == CollectionRunner.State.OK ? Integer.toString(res.status()) : "",
                         res.state() == CollectionRunner.State.OK ? Integer.toString(res.length()) : "",
                         Long.toString(res.millis()), res.message() == null ? "" : res.message()})));

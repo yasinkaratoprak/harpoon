@@ -74,6 +74,8 @@ public final class CookieJar {
     private final Map<String, Cookie> cookies = new LinkedHashMap<>();
     private final List<Runnable> hooks = new CopyOnWriteArrayList<>();
     private final AtomicBoolean saveScheduled = new AtomicBoolean();
+    /** The stored cookies could not be read: saving would replace them with what this session holds. */
+    private volatile boolean unreadable;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "harpoon-cookiejar");
         t.setDaemon(true);
@@ -222,8 +224,7 @@ public final class CookieJar {
     public int observe(String host, String requestPath, boolean tls, byte[] responseWire, long now) {
         if (responseWire == null || responseWire.length < 12) return 0;
         String head = new String(responseWire, 0, Math.min(responseWire.length, HEAD_SCAN_LIMIT), StandardCharsets.ISO_8859_1);
-        int end = head.indexOf("\r\n\r\n");
-        if (end < 0) end = head.indexOf("\n\n");
+        int end = headEnd(head);
         if (end >= 0) head = head.substring(0, end);
         String[] lines = head.split("\r?\n");
         if (lines.length == 0 || lines[0].matches("HTTP/\\S+ 1\\d\\d.*")) return 0;
@@ -243,6 +244,12 @@ public final class CookieJar {
         return observe(e.host(), e.path(), e.tls(), e.response(), System.currentTimeMillis());
     }
 
+    /** Where the empty line after the head starts, whichever line ending it uses; a body may contain the other one. */
+    private static int headEnd(String message) {
+        int crlf = message.indexOf("\r\n\r\n"), lf = message.indexOf("\n\n");
+        return crlf < 0 || (lf >= 0 && lf < crlf) ? lf : crlf;
+    }
+
     // ---- editing ----
 
     public synchronized List<Cookie> all() {
@@ -252,11 +259,15 @@ public final class CookieJar {
     }
 
     /** Adds or replaces (same name, domain, host-only flag and path) a cookie from the editor. */
-    public void put(Cookie c) {
+    public void put(Cookie typed) {
+        Cookie c = typed;
         if (c.name().isEmpty() && c.value().isEmpty()) throw new IllegalArgumentException("A cookie needs a name or a value");
         if (hasCtl(c.name()) || hasCtl(c.value()) || c.name().contains("=") || c.name().contains(";") || c.value().contains(";"))
             throw new IllegalArgumentException("Cookie names cannot contain = or ;, and neither part may contain ; or control characters");
-        if (canonicalHost(c.domain()) == null) throw new IllegalArgumentException("Invalid domain: " + c.domain());
+        String domain = canonicalHost(c.domain());
+        if (domain == null) throw new IllegalArgumentException("Invalid domain: " + c.domain());
+        c = new Cookie(c.name(), c.value(), domain, c.hostOnly(), c.path(), c.expiresAt(), c.persistent(), c.secure(),
+                c.httpOnly(), c.sameSite(), c.createdAt());    // requests are matched in this spelling
         if (!c.path().startsWith("/")) throw new IllegalArgumentException("A cookie path starts with /");
         synchronized (this) {
             Cookie old = cookies.remove(c.key());
@@ -316,13 +327,9 @@ public final class CookieJar {
      */
     public Applied apply(byte[] wire, String host, boolean tls, long now) {
         String all = new String(wire, StandardCharsets.ISO_8859_1);
-        int headEnd = all.indexOf("\r\n\r\n");
-        String eol = "\r\n";
-        if (headEnd < 0) {
-            headEnd = all.indexOf("\n\n");
-            eol = "\n";
-            if (headEnd < 0) return new Applied(wire, List.of());
-        }
+        int headEnd = headEnd(all);
+        if (headEnd < 0) return new Applied(wire, List.of());
+        String eol = all.charAt(headEnd) == '\r' ? "\r\n" : "\n";
         // line [start, end) offsets of the head, without terminators
         List<int[]> lines = new ArrayList<>();
         for (int pos = 0; pos <= headEnd; ) {
@@ -549,6 +556,7 @@ public final class CookieJar {
     }
 
     private void saveNow() {
+        if (unreadable) return;
         List<Cookie> snapshot;
         synchronized (this) { snapshot = List.copyOf(cookies.values()); }
         try (Connection db = connect()) {
@@ -567,6 +575,7 @@ public final class CookieJar {
             db.commit();
         } catch (SQLException | IOException e) {
             // persistence must not break the proxy or the UI
+            LOG.log(System.Logger.Level.WARNING, "Could not save the cookie jar", e);
         }
     }
 
@@ -604,6 +613,11 @@ public final class CookieJar {
                 }
             } catch (SQLException | IOException e) {
                 loaded.clear();
+                unreadable = !SqlConnections.moveAsideIfCorrupt(file, e, org.slf4j.LoggerFactory.getLogger(CookieJar.class));
+                if (unreadable) {
+                    LOG.log(System.Logger.Level.WARNING, "The cookie jar could not be read and was left untouched;"
+                            + " cookies of this session are not saved", e);
+                }
             }
         }
         boolean any;

@@ -286,7 +286,7 @@ public final class FuzzerAttackDefinition {
             trimmed = trimmed.substring(0, trimmed.length() - FILE_SUFFIX.length());
         }
         if (trimmed.isBlank() || ".".equals(trimmed) || "..".equals(trimmed)
-                || trimmed.contains("/") || trimmed.contains("\\")) {
+                || trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains(":")) {
             throw new IllegalArgumentException("Attack name must be a single file name");
         }
         return attacksDirectory(projectDir).resolve(trimmed + FILE_SUFFIX);

@@ -148,7 +148,7 @@ final class CrawlerTab extends Tab {
         }
         int p;
         try {
-            p = Integer.parseInt(port.getText().trim());
+            p = Ui.port(port.getText());
         } catch (NumberFormatException e) {
             Ui.showAlert(Alert.AlertType.WARNING, "Invalid port.");
             return;

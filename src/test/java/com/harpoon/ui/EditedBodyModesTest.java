@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import static com.harpoon.ui.UiTestSupport.await;
 import static com.harpoon.ui.UiTestSupport.field;
 import static com.harpoon.ui.UiTestSupport.fx;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("ui")
@@ -40,5 +41,19 @@ class EditedBodyModesTest {
             return null;
         });
         await("JSON to be withdrawn", json::isDisable);
+    }
+
+    /** The text control drops every CR: typing one letter must not turn a multipart body into LF-only lines. */
+    @Test
+    void anEditKeepsTheLineBreaksOfTheBody() throws Exception {
+        String message = "POST / HTTP/1.1\nHost: example.test\n\n--X\r\n\r\nold\r\n--X--\r\n";
+        assertEquals(message.replace("old", "newer"), fx(() -> {
+            BodyPane p = new BodyPane(true);
+            p.showHeadAndBody(message, StandardCharsets.UTF_8);
+            int at = p.area().getText().indexOf("old");
+            p.area().replaceText(at, at + 3, "new");
+            p.area().insertText(at + 3, "er");
+            return p.rawText();
+        }));
     }
 }

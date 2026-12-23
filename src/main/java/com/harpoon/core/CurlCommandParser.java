@@ -222,7 +222,8 @@ public final class CurlCommandParser {
                 throw new IllegalArgumentException("URL has no host: " + url);
             }
             boolean tls = "https".equalsIgnoreCase(uri.getScheme());
-            int port = uri.getPort() >= 0 ? uri.getPort() : (tls ? 443 : 80);
+            int explicitPort = explicitPort(uri);
+            int port = explicitPort >= 0 ? explicitPort : (tls ? 443 : 80);
             String path = pathAndQuery(url);
             if (get && hasData) {
                 // -G: the data goes into the query string of a GET, joined with '&' as curl does.
@@ -233,7 +234,7 @@ public final class CurlCommandParser {
                 method = head ? "HEAD" : get ? "GET" : hasData ? "POST" : "GET";
             }
             byte[] body = get ? new byte[0] : bodyBytes(data, hasFormData);
-            addOrAppendHeader(headers, "Host", hostHeader(uri, host, port));
+            addOrAppendHeader(headers, "Host", hostHeader(host, explicitPort));
             if (user != null) {
                 setHeader(headers, "Authorization", "Basic " + Base64.getEncoder().encodeToString(
                         user.getBytes(StandardCharsets.UTF_8)));
@@ -348,9 +349,25 @@ public final class CurlCommandParser {
         return colon > 0 && authority.indexOf(':') == colon ? authority.substring(0, colon) : authority;
     }
 
-    private static String hostHeader(URI uri, String host, int port) {
+    /** The port in the URL or -1. URI gives none for a host it does not accept, such as one with an underscore. */
+    private static int explicitPort(URI uri) {
+        if (uri.getHost() != null) {
+            return uri.getPort();
+        }
+        String authority = uri.getRawAuthority();
+        String port = authority.substring(authority.lastIndexOf(':') + 1);
+        if (authority.indexOf(':', authority.lastIndexOf('@') + 1) < 0 || port.isEmpty()) {
+            return -1;
+        }
+        if (!port.matches("[0-9]{1,5}") || Integer.parseInt(port) > 65535) {
+            throw new IllegalArgumentException("Invalid port in URL: " + port);
+        }
+        return Integer.parseInt(port);
+    }
+
+    private static String hostHeader(String host, int port) {
         String displayHost = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
-        return uri.getPort() >= 0 ? displayHost + ":" + port : displayHost;
+        return port >= 0 ? displayHost + ":" + port : displayHost;
     }
 
     private static String addUrl(String current, String value) {
@@ -442,6 +459,9 @@ public final class CurlCommandParser {
                 } else if (current.length() == 0) {
                     // A backslash-newline is shell line continuation, not an empty argument.
                     tokenStart = -1;
+                }
+                if (c == '\r' && i + 1 < n && input.charAt(i + 1) == '\n') {
+                    i++;    // a Windows line break is one line break
                 }
                 escaped = false;
                 continue;

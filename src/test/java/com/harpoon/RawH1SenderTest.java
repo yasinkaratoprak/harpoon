@@ -226,6 +226,60 @@ class RawH1SenderTest {
         assertTrue(server.awaitEof(0), "the server saw the connection closed");
     }
 
+    /** Bytes the event loop reads after Send was pressed again but before the new request is written are not its response. */
+    @Test
+    void lateBytesOfTheLastResponseAreNotTheNextResponse() throws Exception {
+        byte[] first = b("GET /slow HTTP/1.1\r\nHost: x\r\n\r\n");
+        byte[] second = b("GET /2 HTTP/1.1\r\nHost: x\r\n\r\n");
+        byte[] reply = b("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\ntwo");
+        byte[] late = b("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate");
+        server.script(new Step(first.length + second.length, reply, false)); // the first request gets no answer in time
+        RawH1Sender.Options keep = RawH1Sender.Options.defaults().withKeepOpen(true).withTimeouts(300, 200);
+        RawH1Sender.Exchange x1 = sender.send(local(), first, keep);
+        assertEquals(End.TIMEOUT, await(x1).end());
+        RawH1Sender.Connection c = x1.connection();
+        assertTrue(c.isOpen());
+
+        java.lang.reflect.Field f = RawH1Sender.Connection.class.getDeclaredField("channel");
+        f.setAccessible(true);
+        io.netty.channel.Channel ch = (io.netty.channel.Channel) f.get(c);
+        // On the event loop itself the order is fixed: Send, then the read, then the task that writes the request.
+        RawH1Sender.Exchange x2 = ch.eventLoop().submit(() -> {
+            RawH1Sender.Exchange x = c.sendAgain(second, keep.withTimeouts(10_000, 200));
+            ch.pipeline().fireChannelRead(io.netty.buffer.Unpooled.wrappedBuffer(late));
+            return x;
+        }).get(5, TimeUnit.SECONDS);
+        RawH1Sender.Result r = await(x2);
+        assertTrue(r.ok(), r.error());
+        assertArrayEquals(reply, r.response());
+        assertArrayEquals(late, r.early(), "reported as what arrived before the request was written");
+        c.close();
+    }
+
+    /** An interim response between two writes must not shorten the wait for the final one to the idle timeout. */
+    @Test
+    void anInterimResponseBeforeTheLastWriteKeepsTheResponseTimeout() throws Exception {
+        byte[] head = b("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\n");
+        byte[] wire = concat(head, b("body"));
+        byte[] interim = b("HTTP/1.1 100 Continue\r\n\r\n");
+        byte[] reply = b("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none");
+        // The final response takes longer than the idle timeout, but far less than the response timeout.
+        server.script(new Step(head.length, interim, false), new Step(4, reply, false, 1_500));
+        RawH1Sender.Options o = RawH1Sender.Options.defaults().withWrites(List.of(head.length), 0, 1_000)
+                .withTimeouts(15_000, 300);
+        RawH1Sender.Result r = await(sender.send(local(), wire, o));
+        assertTrue(r.ok(), r.error());
+        assertArrayEquals(concat(interim, reply), r.response());
+        assertEquals(End.IDLE, r.end());
+
+        // A final response before the last write is still over once nothing more arrives.
+        byte[] refused = b("HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n");
+        server.script(new Step(head.length, concat(interim, refused), false));
+        RawH1Sender.Result early = await(sender.send(local(), wire, o));
+        assertArrayEquals(concat(interim, refused), early.response());
+        assertEquals(End.IDLE, early.end(), "not the response timeout");
+    }
+
     // ---- limits ----
 
     @Test
@@ -365,7 +419,10 @@ class RawH1SenderTest {
     // ---- the recording server ----
 
     /** After {@code requestBytes} more bytes arrived, write {@code reply}; then close the socket if asked. */
-    record Step(int requestBytes, byte[] reply, boolean closeAfter) {
+    record Step(int requestBytes, byte[] reply, boolean closeAfter, long delayMillis) {
+        Step(int requestBytes, byte[] reply, boolean closeAfter) {
+            this(requestBytes, reply, closeAfter, 0);
+        }
     }
 
     /** A plain TCP server that records every byte (and when it arrived) per connection and answers from a script. */
@@ -468,6 +525,7 @@ class RawH1SenderTest {
                     c.reads.add(new long[] {System.nanoTime(), total});
                     while (step < steps.size() && total >= need) {
                         Step st = steps.get(step);
+                        Thread.sleep(st.delayMillis());
                         out.write(st.reply());
                         out.flush();
                         if (st.closeAfter()) {

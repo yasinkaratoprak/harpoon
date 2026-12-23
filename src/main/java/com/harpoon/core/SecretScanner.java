@@ -87,13 +87,26 @@ public final class SecretScanner {
         int found = 0;
         while (gm.find() && found < MAX_MATCHES_PER_RULE) {
             String value = gm.group(2);
-            if (shannonEntropy(value) >= 3.5) {
+            if (shannonEntropy(value) >= 3.5 && !isWords(value)) {
                 issues.add(new Issue(Severity.MEDIUM, "Possible leaked secret (high-entropy value)",
                         "Found a high-entropy value associated with key name '" + gm.group(1) + "': "
                                 + mask(value), entry.host(), entry.path()));
                 found++;
             }
         }
+    }
+
+    private static final Pattern WORD = Pattern.compile("[A-Za-z]*|v?[0-9]{1,4}");
+
+    /**
+     * Whether a value is a name or a path rather than a key: no digit at all ({@code forgotPasswordInstructions}), or
+     * several words and short numbers with separators between them ({@code /api/v2/forgot-password}). Words are varied
+     * enough to pass the entropy test; a random value of this length without a digit is rare.
+     */
+    private static boolean isWords(String value) {
+        String[] parts = value.split("[/_+-]");
+        return value.chars().noneMatch(Character::isDigit)
+                || parts.length > 2 && java.util.Arrays.stream(parts).allMatch(p -> WORD.matcher(p).matches());
     }
 
     /** Resmi dokümantasyonlarda geçen bilinen örnek yer tutucuları (ör. AWS AKIA...EXAMPLE) eler. */

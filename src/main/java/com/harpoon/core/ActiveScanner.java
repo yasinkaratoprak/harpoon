@@ -8,6 +8,7 @@ import com.harpoon.core.scan.ScanControl;
 import com.harpoon.core.scan.ScanSafety;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -47,8 +49,8 @@ import java.util.regex.Pattern;
  * <p><b>İstek bütçesi (belgelenmiş).</b> Taban çizgisi bir kez gönderilir ve tüm kontrollerce paylaşılır.
  * Her farksal kontrol en fazla {@value DifferentialProbe#DEFAULT_ROUNDS} karışık sıralı kontrol/mutasyon turu
  * çalıştırır, ama ilk turda sinyal yoksa orada durur: sinyalsiz (olağan) durumda kontrol başına 2 istek, sinyal
- * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 6–11
- * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 2–6 (yalnız URL benzeri parametreler), OOB 1 istek;
+ * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2 (iz görülürse doğrulama için 2 daha), zamanlama 6–12 (sayısal değerlerde 12–18; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 10–18
+ * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 4–8 (yalnız URL benzeri parametreler), OOB 1 istek;
  * kayıt başına ayrıca CORS 2–6 ve Host 2–6 istek. Toplam, {@link ScanSafety} tarafından kayıt başına
  * {@value #MAX_REQUESTS_PER_ENTRY} istekte sabitlenir; tavana ulaşılırsa o kayıt için tarama durur.
  */
@@ -71,6 +73,11 @@ public final class ActiveScanner {
      * {@code OR}, so it neither widens the result set nor multiplies the delay on a large table.
      */
     record TimePayload(String dbms, boolean quoted, String suffix) {
+
+        /** The same statement asking for no delay at all. */
+        String zeroDelaySuffix() {
+            return suffix.replace("SLEEP(5)", "SLEEP(0)").replace("0:0:5", "0:0:0");
+        }
     }
 
     /** Payloads tried by the timing check, in order; the first confirmed one ends the check for the parameter. */
@@ -93,7 +100,9 @@ public final class ActiveScanner {
             "pg_query(): query failed", "odbc sql server driver", "warning: mysql", "sqlexception",
             "syntax error at or near", "unterminated quoted string", "quoted string not properly terminated",
             "incorrect syntax near", "microsoft ole db provider for sql server", "sqlite_error", "pdoexception",
-            "ora-00933", "ora-00921", "db2 sql error", "you have an error in your sql syntax");
+            "ora-00933", "ora-00921", "db2 sql error", "you have an error in your sql syntax",
+            "unrecognized token:", "sqlite3.operationalerror", "sqlsyntaxerrorexception", "sqlgrammarexception",
+            "syntax error in sql statement", "in query expression");
 
     /** Parametrenin dosya/yol gibi dizin gezinmeye açık bir role işaret eden ad/değer ipuçları. */
     private static final String[] TRAVERSAL_HINTS = {
@@ -101,10 +110,27 @@ public final class ActiveScanner {
 
     /** Dizin gezinmede sızan sistem dosyalarına işaret eden klasik içerik izleri. */
     private static final List<String> TRAVERSAL_CONTENT_MARKERS = List.of(
-            "root:x:0:0:", "daemon:x:", "[extensions]", "[fonts]", "[boot loader]");
+            "root:x:0:0:", "root:*:0:0:", "daemon:x:", "[extensions]", "[fonts]", "[boot loader]");
 
     /** World-readable files whose content {@link #TRAVERSAL_CONTENT_MARKERS} recognises. */
     private static final List<String> SYSTEM_FILES = List.of("etc/passwd", "windows/win.ini");
+
+    /**
+     * Values that ask for a system file: the plain way up for each file, then the ways around the usual half-hearted
+     * filters: an absolute path, {@code ../} that survives being removed once, and the value's own folder in front.
+     */
+    static List<String> systemFileValues(String original) {
+        String up = "../".repeat(8);
+        List<String> values = new ArrayList<>();
+        SYSTEM_FILES.forEach(file -> values.add(up + file));
+        values.add("/" + SYSTEM_FILES.get(0));
+        values.add("....//".repeat(8) + SYSTEM_FILES.get(0));
+        int folder = original.lastIndexOf('/');
+        if (folder > 0 && !original.contains("://")) {
+            values.add(original.substring(0, folder + 1) + up + SYSTEM_FILES.get(0));
+        }
+        return values;
+    }
 
     /** Parametrenin bir URL/hedef taşıdığına işaret eden, OOB kontrolünü tetikleyen ipuçları. */
     private static final String[] OOB_HINTS = {
@@ -128,6 +154,7 @@ public final class ActiveScanner {
     private Supplier<OobBackend> oobSupplier;
     private String oobBindHost;
     private InsertionPoints.Profile profile = InsertionPoints.Profile.LEGACY;
+    private long delayThresholdMs = DELAY_THRESHOLD_MS;
 
     public ActiveScanner(RequestSender upstream, Scope scope) {
         this.upstream = upstream;
@@ -142,6 +169,12 @@ public final class ActiveScanner {
 
     public ActiveScanner withExtendedInsertionPoints(boolean extended) {
         this.profile = extended ? InsertionPoints.Profile.ALL : InsertionPoints.Profile.LEGACY;
+        return this;
+    }
+
+    /** Another threshold for the timing check, so a test does not have to wait for real five-second delays. */
+    ActiveScanner withDelayThreshold(long millis) {
+        this.delayThresholdMs = millis;
         return this;
     }
 
@@ -206,8 +239,9 @@ public final class ActiveScanner {
 
     // ---- çekirdek akış (tek iş parçacığında seri/bloklayıcı) ----
 
-    private List<Issue> scanEntry(Entry entry, ScanSafety safety, long oobTotalMs) {
+    private List<Issue> scanEntry(Entry recorded, ScanSafety safety, long oobTotalMs) {
         List<Issue> issues = new ArrayList<>();
+        Entry entry = withoutCacheValidators(recorded);
 
         // Kapsam kapısının denetim kaydı, taramanın başladığı History kaydını (varsa) taşır.
         DifferentialProbe.Sender sender = wire -> ScopeGuard.withEntry(entry.id(),
@@ -350,20 +384,23 @@ public final class ActiveScanner {
 
     /** Inert markup characters appended to a reflected marker: both quotes and an unknown element. */
     private static final String MARKUP_PROBE = "'\"<hpn>";
-    private static final Pattern URL_ATTRIBUTE = Pattern.compile("(?i)\\b(?:href|src|action|formaction|data)\\s*=\\s*[\"']?$");
+    private static final Pattern URL_ATTRIBUTE = Pattern.compile("(?i)(?<![\\w-])(?:href|src|action|formaction|data)\\s*=\\s*[\"']?$");
 
     private static boolean rendersMarkup(String contentType) {
         String t = contentType.toLowerCase(Locale.ROOT);
         return t.contains("html") || t.contains("xml") || t.contains("svg");
     }
 
+    /** The start of an event handler attribute, up to the marker; group 1 is the script text before it. */
+    private static final Pattern HANDLER_ATTRIBUTE = Pattern.compile("(?i)\\son[a-z]{2,30}\\s*=\\s*(?:\"([^\"]*)|'([^']*))$");
+
     /**
      * Whether, at any place the marker came back, a character that ends the surrounding context came back with it:
-     * {@code <} anywhere; inside a tag or a script the quote that delimits the value; at the start of a URL attribute
-     * nothing is needed ({@code javascript:}).
+     * {@code <} anywhere; inside a tag or a script string the quote that delimits the value; outside any quote (an
+     * unquoted attribute, plain script code) and at the start of a URL attribute ({@code javascript:}) nothing is
+     * needed. In an event handler the browser decodes entities first, so an encoded quote ends the string as well.
      */
     static boolean markupSurvives(String body, String marker) {
-        String lower = body.toLowerCase(Locale.ROOT);
         for (int i = body.indexOf(marker); i >= 0; i = body.indexOf(marker, i + 1)) {
             int after = i + marker.length();
             String tail = body.substring(after, Math.min(body.length(), after + 60));
@@ -371,31 +408,99 @@ public final class ActiveScanner {
             if (element >= 0 && element <= 20) {
                 return true;
             }
-            boolean inScript = lower.lastIndexOf("<script", i) > lower.lastIndexOf("</script", i);
-            boolean inTag = body.lastIndexOf('<', i) > body.lastIndexOf('>', i);
-            if (!inTag && !inScript) {
-                continue;
-            }
-            if (inTag && URL_ATTRIBUTE.matcher(body.substring(Math.max(0, i - 40), i)).find()) {
-                return true;
-            }
-            int start = i - 1;
-            while (start >= 0 && "\"'`=<>\n".indexOf(body.charAt(start)) < 0) {
-                start--;
-            }
-            char delimiter = start < 0 ? '\n' : body.charAt(start);
-            if (inTag && delimiter == '=') {
-                return true;                    // an unquoted attribute ends at a space
-            }
             // MARKUP_PROBE is '"<hpn>: only what stands before the element name belongs to the value
             int name = tail.indexOf("hpn");
             String value = name < 0 ? tail.substring(0, Math.min(tail.length(), 2)) : tail.substring(0, name);
-            int quote = delimiter == '"' || delimiter == '\'' ? value.indexOf(delimiter) : -1;
-            if (quote >= 0 && !(inScript && quote > 0 && value.charAt(quote - 1) == '\\')) {
+            int script = scriptStart(body, i);
+            if (script >= 0) {
+                if (leavesScriptString(body.substring(script, i), value)) {
+                    return true;
+                }
+                continue;
+            }
+            int tag = body.lastIndexOf('<', i);
+            if (tag < 0 || body.lastIndexOf('>', i) > tag || !Character.isLetter(body.charAt(tag + 1))) {
+                continue;       // text, a comment, or a '<' that starts no tag
+            }
+            String before = body.substring(tag, i);
+            if (URL_ATTRIBUTE.matcher(before).find()) {
+                return true;
+            }
+            char quote = openQuote(before);
+            if (quote == 0 || value.indexOf(quote) >= 0) {
+                return true;                    // an unquoted attribute ends at a space
+            }
+            Matcher handler = HANDLER_ATTRIBUTE.matcher(before);
+            if (handler.find() && leavesScriptString(CrawlerEngine.decodeEntities(
+                    handler.group(1) != null ? handler.group(1) : handler.group(2)), CrawlerEngine.decodeEntities(value))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Where the script code around {@code at} starts, or -1 when that place is not inside a script element. */
+    private static int scriptStart(String body, int at) {
+        for (int i = body.lastIndexOf('<', at); i >= 0; i = body.lastIndexOf('<', i - 1)) {
+            if (body.regionMatches(true, i, "</script", 0, 8)) {
+                return -1;
+            }
+            if (body.regionMatches(true, i, "<script", 0, 7)) {
+                int end = body.indexOf('>', i);
+                return end >= 0 && end < at ? end + 1 : -1;
+            }
+        }
+        return -1;
+    }
+
+    /** The quote still open at the end of a piece of a tag, or 0. */
+    private static char openQuote(String tag) {
+        char open = 0;
+        for (int i = 0; i < tag.length(); i++) {
+            char c = tag.charAt(i);
+            if (open == 0 ? c == '"' || c == '\'' : c == open) {
+                open = open == 0 ? c : 0;
+            }
+        }
+        return open;
+    }
+
+    /**
+     * Whether {@code value}, written after the script {@code code}, is code itself: it stands outside a string and a
+     * comment, or it holds the quote that ends its string without a backslash before it.
+     */
+    private static boolean leavesScriptString(String code, String value) {
+        char open = 0;              // a quote, '/' in a line comment, '*' in a block comment
+        for (int i = 0; i < code.length(); i++) {
+            char c = code.charAt(i);
+            char next = i + 1 < code.length() ? code.charAt(i + 1) : 0;
+            if (open == '*') {
+                if (c == '*' && next == '/') {
+                    open = 0;
+                    i++;
+                }
+            } else if (c == '\n' && open != '`') {
+                open = 0;           // neither a line comment nor a plain string goes past the line
+            } else if (open == 0) {
+                if (c == '"' || c == '\'' || c == '`') {
+                    open = c;
+                } else if (c == '/' && (next == '/' || next == '*')) {
+                    open = next;
+                    i++;
+                }
+            } else if (open != '/') {
+                if (c == '\\') {
+                    i++;
+                } else if (c == open) {
+                    open = 0;
+                }
+            }
+        }
+        if (open == 0) {
+            return true;
+        }
+        int quote = open == '"' || open == '\'' ? value.indexOf(open) : -1;
+        return quote == 0 || quote > 0 && value.charAt(quote - 1) != '\\';
     }
 
     private static String responseBody(byte[] response) {
@@ -417,6 +522,9 @@ public final class ActiveScanner {
                 String lower = safeResponseText(o.response()).toLowerCase(Locale.ROOT);
                 for (String signature : ERROR_SIGNATURES) {
                     if (lower.contains(signature) && !c.baseLower().contains(signature)) {
+                        if (!errorFollowsTheQuote(c, probe, original, trigger, signature, lower)) {
+                            return;
+                        }
                         String what = trigger.equals("'") ? "a single quote" : "a double quote";
                         issues.add(newIssue(Severity.HIGH, "Error-based injection indicator: " + paramName,
                                 "A database error trace ('" + signature + "') appeared after adding " + what
@@ -430,6 +538,42 @@ public final class ActiveScanner {
                 // this trigger could not be sent; try the next one
             }
         }
+    }
+
+    /**
+     * Whether the trace is really caused by the quote: it must come back when the same request is sent again (a page
+     * that changes on its own may show it once), and a plain value that is merely unknown must not lead to the same
+     * text (a "not found" page that links to an article about SQL syntax). For a number that value is {@code 1-0}: no
+     * number to the application, yet valid inside a statement.
+     */
+    private boolean errorFollowsTheQuote(Ctx c, Probe probe, String original, String trigger, String signature,
+                                         String errorPage) {
+        boolean numeric = !original.isEmpty() && original.chars().allMatch(Character::isDigit);
+        String unknown = original + (numeric ? "-0" : "x");
+        try {
+            byte[] again = probe.with(original + trigger);
+            if (!safeResponseText(sendOnce(c.safety(), c.entry(), again).response()).toLowerCase(Locale.ROOT)
+                    .contains(signature)) {
+                return false;
+            }
+            byte[] plain = probe.with(unknown);
+            String page = plain == null ? "" : safeResponseText(sendOnce(c.safety(), c.entry(), plain).response())
+                    .toLowerCase(Locale.ROOT);
+            // A real error may show for the plain value as well ("undefined column"), but not with the same words.
+            return !page.contains(signature) || !around(page, unknown, signature)
+                    .equals(around(errorPage, original + trigger, signature));
+        } catch (CancellationException stop) {
+            throw stop;
+        } catch (RuntimeException e) {
+            return true;        // not comparable: the trace itself was seen
+        }
+    }
+
+    /** The words next to a signature, without the value that was sent (a page may repeat it, encoded or not). */
+    private static String around(String page, String sent, String signature) {
+        int at = page.indexOf(signature);
+        return page.substring(Math.max(0, at - 40), Math.min(page.length(), at + signature.length() + 40))
+                .replace(sent.toLowerCase(Locale.ROOT), "").replaceAll("[^\\p{L} ]", "");
     }
 
     // ---- (c) Timing: differential + robust statistics (WAF delays and unstable measurements are discarded) ----
@@ -447,16 +591,45 @@ public final class ActiveScanner {
         for (TimePayload payload : timePayloadsFor(original)) {
             ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
                     () -> probe.with(original), () -> probe.with(original + payload.suffix()),
-                    DifferentialProbe.timing(DELAY_THRESHOLD_MS));
+                    DifferentialProbe.timing(delayThresholdMs));
             if (r.confirmed()) {
+                List<Issue.Evidence> evidence = new ArrayList<>(r.evidence());
+                if (slowWithoutADelay(c, probe, original + payload.zeroDelaySuffix(), r, evidence)) {
+                    return;     // the target delays this kind of text; the other payloads would look the same
+                }
                 String reason = r.reasons().isEmpty() ? "" : " (" + r.reasons().get(0) + ")";
                 issues.add(newIssue(Severity.HIGH, "Time-based injection indicator: " + paramName,
                         "Response time rose consistently over baseline and control after adding a "
                                 + payload.dbms() + " delay (" + (payload.quoted() ? "string" : "numeric")
-                                + " context)" + reason + ": " + c.entry().path(), c, r.evidence()));
+                                + " context)" + reason + ": " + c.entry().path(), c, evidence));
                 return;
             }
         }
+    }
+
+    /**
+     * Whether the statement is as slow when it asks for a zero delay: then a WAF holds back anything that looks like
+     * SQL, or every unknown value is slow, and no database slept. One slow answer may be load, so it is asked twice.
+     */
+    private boolean slowWithoutADelay(Ctx c, Probe probe, String value, ProbeResult r, List<Issue.Evidence> evidence) {
+        byte[] req = probe.with(value);
+        if (req == null) {
+            return false;
+        }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                ScanSafety.Timed o = sendOnce(c.safety(), c.entry(), req);
+                if (o.millis() - r.controlTiming().median() < delayThresholdMs) {
+                    evidence.add(new Issue.Evidence("zero delay", req, o.response(), o.millis()));
+                    return false;
+                }
+            } catch (CancellationException stop) {
+                throw stop;
+            } catch (RuntimeException e) {
+                return false;       // not comparable: the confirmed rounds stand
+            }
+        }
+        return true;
     }
 
     // ---- (d) Dizin gezinme: üst dizin geçişi yanıtı, kontrolün değiştirmediği biçimde değiştiriyor mu (farksal) ----
@@ -470,20 +643,21 @@ public final class ActiveScanner {
         String[] trace = new String[1];     // analizörün bulduğu sistem dosyası izi (yoksa null)
         ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
                 () -> probe.with(original), () -> probe.with("../../../../" + original), traversalAnalyzer(trace, true));
-        // The value's own file name does not exist up there, so ask for a file that does (read only, one per OS).
-        for (String file : SYSTEM_FILES) {
+        // The value's own file name does not exist up there, so ask for a file that does (read only).
+        for (String value : systemFileValues(original)) {
             if (r.worthReporting() && trace[0] != null) {
                 break;
             }
             String[] fileTrace = new String[1];
             ProbeResult f = c.diff().run(c.entry().host(), c.baseSample(), null, () -> probe.with(original),
-                    () -> probe.with("../../../../../../../../" + file), traversalAnalyzer(fileTrace, false));
+                    () -> probe.with(value), traversalAnalyzer(fileTrace, false));
             if (f.worthReporting()) {
                 r = f;
                 trace[0] = fileTrace[0];
             }
         }
-        if (!r.worthReporting() || trace[0] == null && anyUnknownValueDoesTheSame(c, original, probe, r)) {
+        if (!r.worthReporting() || trace[0] == null && (anotherValueDoesTheSame(c, "xq/xq/xq/xq/" + original, probe, r)
+                || anotherValueDoesTheSame(c, "xq/xq/xq/../" + original, probe, r))) {
             return;
         }
         if (trace[0] != null && r.confirmed()) {
@@ -503,10 +677,11 @@ public final class ActiveScanner {
 
     /**
      * A changed 2xx page proves nothing when a value that is merely wrong changes it the same way (a soft 404, an
-     * empty result list). The comparison value has the length of the traversal one, so an echo does not matter.
+     * empty result list), or one that has a {@code ../} but stays below the folder (a WAF's block page). The comparison
+     * values have the length of the traversal one, so an echo does not matter.
      */
-    private boolean anyUnknownValueDoesTheSame(Ctx c, String original, Probe probe, ProbeResult traversal) {
-        byte[] req = probe.with("xq/xq/xq/xq/" + original);
+    private boolean anotherValueDoesTheSame(Ctx c, String value, Probe probe, ProbeResult traversal) {
+        byte[] req = probe.with(value);
         if (req == null) {
             return false;
         }
@@ -588,16 +763,19 @@ public final class ActiveScanner {
         if (!relevant) {
             return;
         }
-        String tTarget = "https://" + REDIRECT_CANARY_T + "/harpoon";
-        String cTarget = "https://" + REDIRECT_CANARY_C + "/harpoon";
-        ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
-                () -> probe.with(cTarget), () -> probe.with(tTarget),
-                redirectAnalyzer(REDIRECT_CANARY_T, REDIRECT_CANARY_C));
-        if (r.worthReporting()) {
+        for (String scheme : List.of("https:", "")) {    // "//host" passes a check for "starts with a slash"
+            ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
+                    () -> probe.with(scheme + "//" + REDIRECT_CANARY_C + "/harpoon"),
+                    () -> probe.with(scheme + "//" + REDIRECT_CANARY_T + "/harpoon"),
+                    redirectAnalyzer(REDIRECT_CANARY_T, REDIRECT_CANARY_C));
+            if (!r.worthReporting()) {
+                continue;
+            }
             Severity sev = r.confirmed() ? Severity.MEDIUM : Severity.LOW;
             issues.add(newIssue(sev, "Open redirect: " + paramName,
                     "The Location header followed an attacker-controlled canary host, so the redirect target is "
                             + "user-controllable: " + c.entry().path(), c, r.evidence()));
+            return;
         }
     }
 
@@ -839,6 +1017,29 @@ public final class ActiveScanner {
         return RawHttp.fromView(replacement + remaining, v.bodyCharset());
     }
 
+    private static final Pattern CACHE_VALIDATOR = Pattern.compile("(?im)^(?:if-none-match|if-modified-since)[ \\t]*:[^\\n]*\\n");
+
+    /**
+     * The same entry without If-None-Match and If-Modified-Since. A browser sends them for a page it has seen before,
+     * and the target then answers 304 without a body, whatever the parameters or the user are: nothing to compare.
+     */
+    public static Entry withoutCacheValidators(Entry entry) {
+        byte[] request = entry.request();
+        if (request == null) {
+            return entry;
+        }
+        String text = new String(request, StandardCharsets.ISO_8859_1);
+        int split = text.indexOf("\r\n\r\n");
+        String head = split < 0 ? text : text.substring(0, split + 2);
+        String kept = CACHE_VALIDATOR.matcher(head).replaceAll("");
+        if (kept.length() == head.length()) {
+            return entry;
+        }
+        return new Entry(entry.id(), entry.timeMillis(), entry.tls(), entry.host(), entry.port(), entry.method(),
+                entry.path(), entry.status(), (kept + text.substring(head.length())).getBytes(StandardCharsets.ISO_8859_1),
+                entry.response(), entry.durationMillis(), entry.requestBody(), entry.responseBody(), entry.full());
+    }
+
     private static String responseHeader(byte[] resp, String paramName) {
         if (resp == null) {
             return null;
@@ -858,8 +1059,9 @@ public final class ActiveScanner {
 
     private static boolean locationHostEquals(byte[] resp, String host) {
         String loc = responseHeader(resp, "Location");
-        if (loc == null) {
-            return false;
+        int status = RawHttp.responseStatus(resp);
+        if (loc == null || status < 300 || status >= 400) {
+            return false;       // with any other status (201 Created, say) the browser does not go there
         }
         try {
             String h = URI.create(loc.trim()).getHost();

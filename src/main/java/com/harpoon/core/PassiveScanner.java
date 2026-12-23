@@ -202,7 +202,8 @@ public final class PassiveScanner {
     private static final Pattern HTTP_FORM = Pattern.compile("(?i)<form\\s[^<>]{0,500}?action\\s*=\\s*[\"']?http://");
     private static final Pattern HTTP_SCRIPT = Pattern.compile("(?i)<(?:script|iframe)\\s[^<>]{0,500}?src\\s*=\\s*[\"']?http://");
     private static final Pattern LISTING = Pattern.compile(
-            "(?i)<title>\\s*(?:Index of /|Directory listing for /)|>\\[To Parent Directory]</a>");
+            "(?i)<title>\\s*(?:Index of /|Directory listing for [/\\[]|Directory: /|listing directory /)|<h1>\\s*Index of /"
+                    + "|>\\[To Parent Directory]</a>");
 
     private record ErrorTrace(String name, Pattern pattern) {
     }
@@ -210,14 +211,18 @@ public final class PassiveScanner {
     /** Error output that names code, files or queries. Every repeat is bounded, so no page can stall a scan. */
     private static final List<ErrorTrace> ERROR_TRACES = List.of(
             new ErrorTrace("Java stack trace", Pattern.compile(
-                    "\\bat (?:[\\w$]{1,80}\\.){2,12}[\\w$<>]{1,80}\\((?:[\\w$]{1,80}\\.(?:java|kt|scala):\\d{1,6}|Native Method)\\)")),
+                    "\\bat (?:[\\w.@-]{1,80}/)?(?:[\\w$]{1,80}\\.){2,12}[\\w$<>]{1,80}\\((?:[\\w$]{1,80}\\.(?:java|kt|scala):\\d{1,6}|Native Method)\\)")),
             new ErrorTrace("Python traceback", Pattern.compile("Traceback \\(most recent call last\\)")),
             new ErrorTrace("PHP error", Pattern.compile("(?:Fatal error|Parse error|Warning|Notice|Deprecated)(?:</b>)?: "
-                    + "[^\\n]{1,500}? in (?:<b>)?[^\\s<>]{1,300}\\.php(?:</b>)? on line (?:<b>)?\\d")),
+                    + "[^\\n]{1,500}? in (?:<b>)?[^\\s<>]{1,300}\\.php(?:</b>)? on line (?:<b>)?\\d"
+                    + "|\\bthrown in (?:<b>)?[^\\s<>]{1,300}\\.php(?:</b>)? on line (?:<b>)?\\d")),
             new ErrorTrace(".NET error page", Pattern.compile(
                     "Server Error in '[^'\\n]{0,200}' Application|\\) in [^\\n]{1,300}\\.(?:cs|vb):line \\d")),
             new ErrorTrace("Node.js stack trace", Pattern.compile(
-                    "\\bat [^()\\n]{1,120} \\([^()\\n]{1,300}\\.[cm]?js:\\d{1,6}:\\d{1,6}\\)")),
+                    "\\bat (?:[^()\\n]{1,120} \\([^()\\n]{1,300}\\.[cm]?js:\\d{1,6}:\\d{1,6}\\)"
+                            + "|(?:file://)?/[^()\\s]{1,300}\\.[cm]?js:\\d{1,6}:\\d{1,6})")),
+            new ErrorTrace("Ruby stack trace", Pattern.compile("\\.rb:\\d{1,6}:in [`']")),
+            new ErrorTrace("Go panic", Pattern.compile("\\bgoroutine \\d{1,9} \\[running]:")),
             new ErrorTrace("database error", Pattern.compile("You have an error in your SQL syntax|\\bORA-\\d{5}: |"
                     + "Unclosed quotation mark after the character string|SQLSTATE\\[\\w{5}]|PG::SyntaxError")));
 

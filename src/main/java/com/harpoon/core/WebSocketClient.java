@@ -58,7 +58,7 @@ public final class WebSocketClient implements AutoCloseable {
             var headers = new DefaultHttpHeaders();
             for (var header : request.headers()) if (!WebSocketHandshake.isHandshakeManagedHeader(header.getKey()) && !HttpHeaderNames.CONTENT_LENGTH.contentEqualsIgnoreCase(header.getKey())) headers.add(header.getKey(),header.getValue());
             handshaker = WebSocketClientHandshakerFactory.newHandshaker(WebSocketHandshake.buildTargetUri(session.tls(),session.host(),session.port(),request.uri()),
-                    WebSocketVersion.V13,request.headers().get(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL),false,headers,WsSession.MAX_PAYLOAD,
+                    WebSocketVersion.V13,WebSocketHandshake.joined(request.headers(),HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL),false,headers,WsSession.MAX_PAYLOAD,
                     true,false,-1,false,false); // Netty's defaults, except no generated Origin: a handshake without one goes out without one
         } catch (RuntimeException ex) { request.release(); ready.completeExceptionally(new IllegalArgumentException("Invalid WebSocket handshake")); return ready; }
         request.release();
@@ -73,7 +73,7 @@ public final class WebSocketClient implements AutoCloseable {
                     upstream.network().shape(ch.pipeline());
                     if (proxy != null) ch.pipeline().addLast(proxy);
                     if (session.tls()) ch.pipeline().addLast(WebSocketHandshake.tls(upstream,ch,session.host(),session.port()));
-                    ch.pipeline().addLast(new HttpClientCodec(16384,32768,8192),new HttpObjectAggregator(65536),new SimpleChannelInboundHandler<Object>() {
+                    ch.pipeline().addLast(new HttpClientCodec(RawHttp.responseDecoderConfig(8192),false,false),new HttpObjectAggregator(65536),new SimpleChannelInboundHandler<Object>() {
                         @Override protected void channelRead0(ChannelHandlerContext ctx,Object object) {
                             if (!handshaker.isHandshakeComplete()) {
                                 if (!(object instanceof FullHttpResponse response)) { fail(ctx,new IOException("Invalid handshake response")); return; }
@@ -88,7 +88,9 @@ public final class WebSocketClient implements AutoCloseable {
                                     ctx.writeAndFlush(new PongWebSocketFrame(frame.content().retainedDuplicate())); emit("C2S","PONG",payload);
                                 }
                                 if (frame instanceof CloseWebSocketFrame) {
-                                    ctx.channel().attr(CLOSE_SEEN).set(Boolean.TRUE); emit("C2S","CLOSE",payload);
+                                    // The answer to our own close frame ends the connection; it is not answered again.
+                                    if (Boolean.TRUE.equals(ctx.channel().attr(CLOSE_SEEN).getAndSet(Boolean.TRUE))) { ctx.close(); return; }
+                                    emit("C2S","CLOSE",payload);
                                     ctx.writeAndFlush(frame.retainedDuplicate()).addListener(ChannelFutureListener.CLOSE);
                                 }
                             }

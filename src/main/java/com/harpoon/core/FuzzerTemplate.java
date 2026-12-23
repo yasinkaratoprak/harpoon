@@ -56,16 +56,14 @@ public final class FuzzerTemplate {
             // Şablonda başlık/gövde sınırı yoksa pozisyonları başlık olarak kısıtlama.
             return flags;
         }
-        boolean seenBoundary = false;
-        String tail = "";
+        StringBuilder prefix = new StringBuilder();
         for (int i = 0; i < count; i++) {
-            String seg = segments.get(2 * i).replace("\r\n", "\n");
-            String combined = tail + seg;
-            if (combined.contains("\n\n")) {
-                seenBoundary = true;
+            prefix.append(segments.get(2 * i).replace("\r\n", "\n"));
+            if (prefix.indexOf("\n\n") >= 0) {
+                break;  // this position and all later ones are in the body
             }
-            flags[i] = !seenBoundary;
-            tail = seg.endsWith("\n") ? "\n" : "";
+            flags[i] = true;
+            prefix.append(segments.get(2 * i + 1).replace("\r\n", "\n"));
         }
         return flags;
     }

@@ -111,4 +111,15 @@ final class PrivateFiles {
             // an exotic file system that refuses permissions is not worth stopping the app for
         }
     }
+
+    /** Renames a file whose content is damaged, because the next save would write a new one in its place. */
+    static void keepDamaged(Path file, org.slf4j.Logger log) {
+        Path aside = file.resolveSibling(file.getFileName() + ".corrupt-" + System.currentTimeMillis());
+        try {
+            Files.move(file, aside);
+            log.warn("{} is damaged; it was kept as {}", file, aside.getFileName());
+        } catch (IOException e) {
+            log.warn("{} is damaged and could not be moved aside", file, e);
+        }
+    }
 }

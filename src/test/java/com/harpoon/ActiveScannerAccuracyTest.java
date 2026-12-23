@@ -18,10 +18,12 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -85,6 +87,83 @@ class ActiveScannerAccuracyTest {
         assertTrue(i.detail().contains("application/json"), i.detail());
     }
 
+    @Test
+    void anEncodedReflectionInsideALinkAddressIsOnlyLow() throws Exception {
+        page("/pager", "text/html", q -> "<a href=\"/pager?q=" + URLEncoder.encode(q, StandardCharsets.UTF_8)
+                + "&amp;page=2\">next</a>");
+        assertEquals(Severity.LOW, reflection(scan("/pager?q=shoes")).severity(), "the '=' belongs to the address");
+        page("/data", "text/html", q -> "<div data-href=\"" + escape(q) + "\">x</div>");
+        assertEquals(Severity.LOW, reflection(scan("/data?q=shoes")).severity(), "data-href is not followed");
+        page("/comment", "text/html", q -> "<!-- q=\"" + q.replace("<", "").replace(">", "") + "\" -->");
+        assertEquals(Severity.LOW, reflection(scan("/comment?q=shoes")).severity(), "a quote does not end a comment");
+    }
+
+    @Test
+    void aReflectionThatIsScriptCodeOrLeavesItsStringIsMedium() throws Exception {
+        page("/code", "text/html", q -> "<script>var a = 'x', q = " + escape(q) + ";</script>");
+        assertEquals(Severity.MEDIUM, reflection(scan("/code?q=1")).severity(), "outside a string no quote is needed");
+        page("/string", "text/html", q -> "<script>load('/api?q=" + q.replace("<", "") + "');</script>");
+        assertEquals(Severity.MEDIUM, reflection(scan("/string?q=1")).severity(), "the string can be closed");
+        page("/escaped", "text/html", q -> "<script>load('/api?q=" + q.replace("'", "\\'").replace("\"", "\\\"")
+                .replace("<", "") + "');</script>");
+        assertEquals(Severity.LOW, reflection(scan("/escaped?q=1")).severity(), "both quotes are escaped");
+        page("/handler", "text/html", q -> "<a onclick=\"go('" + escape(q) + "')\">x</a>");
+        assertEquals(Severity.MEDIUM, reflection(scan("/handler?q=1")).severity(),
+                "the browser decodes &#39; before it runs the handler");
+    }
+
+    @Test
+    void aCachedPageIsStillScanned() throws Exception {
+        server.createContext("/cached", ex -> {
+            if (ex.getRequestHeaders().containsKey("If-Modified-Since")) {
+                ex.sendResponseHeaders(304, -1);
+                ex.close();
+                return;
+            }
+            String q = URLDecoder.decode(ex.getRequestURI().getRawQuery().substring(2), StandardCharsets.UTF_8);
+            respond(ex, "text/html", "<p>" + q + "</p>");
+        });
+        assertEquals(Severity.MEDIUM, reflection(scan("/cached?q=shoes",
+                "If-Modified-Since: Wed, 21 Oct 2026 07:28:00 GMT\r\n")).severity());
+    }
+
+    // ---- database errors ----
+
+    @Test
+    void databaseErrorsOfMoreEnginesAreRecognised() throws Exception {
+        List<String> errors = List.of(
+                "sqlite3.OperationalError: unrecognized token: \"1'\"",
+                "java.sql.SQLSyntaxErrorException: ORA-00907: missing right parenthesis",
+                "org.h2.jdbc.JdbcSQLSyntaxErrorException: Syntax error in SQL statement",
+                "[Microsoft][ODBC Microsoft Access Driver] Syntax error in string in query expression 'id=1''",
+                "org.hibernate.exception.SQLGrammarException: could not extract ResultSet");
+        for (int i = 0; i < errors.size(); i++) {
+            String error = errors.get(i);
+            page("/sql" + i, "text/html", q -> q.contains("'") ? escape(error) : "item");
+            List<Issue> issues = scan("/sql" + i + "?q=1");
+            assertTrue(issues.stream().anyMatch(ActiveScannerAccuracyTest::sqlError), error + ": " + issues);
+        }
+    }
+
+    @Test
+    void aPageThatOnlyMentionsSqlIsNotADatabaseError() throws Exception {
+        page("/help", "text/html", q -> q.equals("1") ? "item" : "Not found. Popular: <a href=\"/docs\">SQL syntax guide</a>");
+        assertTrue(scan("/help?q=1").stream().noneMatch(ActiveScannerAccuracyTest::sqlError),
+                "every unknown value shows that link");
+        AtomicInteger views = new AtomicInteger();
+        page("/news", "text/html", q -> views.incrementAndGet() % 2 == 0 ? "How to fix 'incorrect syntax near'" : "Hats");
+        assertTrue(scan("/news?q=1").stream().noneMatch(ActiveScannerAccuracyTest::sqlError),
+                "the headline changes on every view");
+    }
+
+    @Test
+    void aSortColumnThatFailsDifferentlyForAnyUnknownNameIsStillReported() throws Exception {
+        page("/sorted", "text/html", q -> q.equals("name") ? "list" : q.contains("'")
+                ? "SQLSTATE[42601]: Syntax error: 7 ERROR: unterminated quoted string" : "SQLSTATE[42703]: Undefined column: " + q);
+        List<Issue> issues = scan("/sorted?q=name");
+        assertTrue(issues.stream().anyMatch(ActiveScannerAccuracyTest::sqlError), issues.toString());
+    }
+
     // ---- directory traversal ----
 
     @Test
@@ -115,6 +194,42 @@ class ActiveScannerAccuracyTest {
         assertTrue(issues.stream().anyMatch(i -> i.title().startsWith("Possible directory traversal")), issues.toString());
     }
 
+    @Test
+    void aBlockPageForDotDotIsNotTraversal() throws Exception {
+        page("/waf", "text/html", q -> q.contains("../") ? "Your request was stopped by the firewall. ".repeat(5)
+                : q.equals("report.pdf") ? "the report" : "none");
+        List<Issue> issues = scan("/waf?q=report.pdf");
+        assertTrue(issues.stream().noneMatch(i -> i.title().contains("irectory traversal")), issues.toString());
+    }
+
+    @Test
+    void traversalIsFoundBehindCommonFilters() throws Exception {
+        String passwd = "root:x:0:0:root:/root:/bin/sh\n";
+        page("/absolute", "text/plain", q -> q.equals("/etc/passwd") ? passwd : "none");
+        page("/stripped", "text/plain", q -> q.replace("../", "").matches("(\\.\\./){4,}etc/passwd") ? passwd : "none");
+        page("/prefix", "text/plain", q -> q.matches("images/(\\.\\./){4,}etc/passwd") ? passwd : "none");
+        page("/bsd", "text/plain", q -> q.matches("(\\.\\./){4,}etc/passwd") ? "root:*:0:0:System Administrator:" : "none");
+        for (String target : List.of("/absolute?q=a.txt", "/stripped?q=a.txt", "/prefix?q=images/a.png", "/bsd?q=a.txt")) {
+            List<Issue> issues = scan(target);
+            assertTrue(issues.stream().anyMatch(i -> i.title().equals("Directory traversal indicator: q")), target + ": " + issues);
+        }
+    }
+
+    // ---- open redirect ----
+
+    @Test
+    void aRedirectThatOnlyTakesASchemeRelativeAddressIsFound() throws Exception {
+        location("/local", 302, q -> q.startsWith("/") ? q : "/");
+        assertTrue(scan("/local?q=/home").stream().anyMatch(i -> i.title().equals("Open redirect: q")));
+    }
+
+    @Test
+    void aLocationWithoutARedirectStatusIsNotARedirect() throws Exception {
+        location("/created", 201, q -> q);
+        List<Issue> issues = scan("/created?q=http://a.example/");
+        assertTrue(issues.stream().noneMatch(i -> i.title().startsWith("Open redirect")), issues.toString());
+    }
+
     // ---- which parameter is probed ----
 
     @Test
@@ -139,6 +254,19 @@ class ActiveScannerAccuracyTest {
         });
     }
 
+    private void location(String path, int status, UnaryOperator<String> location) {
+        server.createContext(path, ex -> {
+            ex.getResponseHeaders().set("Location", location.apply(
+                    URLDecoder.decode(ex.getRequestURI().getRawQuery().substring(2), StandardCharsets.UTF_8)));
+            ex.sendResponseHeaders(status, -1);
+            ex.close();
+        });
+    }
+
+    private static boolean sqlError(Issue issue) {
+        return issue.title().startsWith("Error-based injection indicator");
+    }
+
     private static Issue reflection(List<Issue> issues) {
         return issues.stream().filter(i -> i.title().equals("Reflected parameter: q")).findFirst()
                 .orElseThrow(() -> new AssertionError("expected a reflection finding: " + issues));
@@ -149,9 +277,13 @@ class ActiveScannerAccuracyTest {
     }
 
     private List<Issue> scan(String target) throws Exception {
+        return scan(target, "");
+    }
+
+    private List<Issue> scan(String target, String headers) throws Exception {
         Scope scope = new Scope();
         scope.add("127.0.0.1");
-        byte[] req = ("GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        byte[] req = ("GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" + headers + "Connection: close\r\n\r\n")
                 .getBytes(StandardCharsets.ISO_8859_1);
         Entry entry = new Entry(1, 0, false, "127.0.0.1", port, "GET", target, 200, req, null, 0);
         return new ActiveScanner(new Upstream(group), scope)

@@ -52,6 +52,9 @@ final class MapRulesTab extends Tab {
     private final FlowPane localRow, remoteRow;
     private final VBox mockBox;
 
+    /** True while a click on a rule's Enabled box replaces its row. */
+    private boolean toggling;
+
     MapRulesTab(MapRules rules) {
         super("Local/Mock");
         setClosable(false);
@@ -71,7 +74,13 @@ final class MapRulesTab extends Tab {
         table.getColumns().add(column("Name", 140, Rule::name));
         table.getColumns().add(column("Match → action", 420, r -> (r.method().isEmpty() ? "" : r.method() + " ") + r.describe()));
         table.setPlaceholder(Ui.placeholder("No Local/Mock rules yet. Proxied requests reach their real targets."));
-        table.getSelectionModel().selectedItemProperty().addListener((o, a, r) -> load(r));
+        table.getSelectionModel().selectedItemProperty().addListener((o, a, r) -> {
+            if (!toggling) {
+                load(r);
+            } else if (r != null) {     // only the box changed: keep what is typed in the form
+                enabled.setSelected(r.enabled());
+            }
+        });
 
         kind.setValue(Kind.MOCK_RESPONSE);
         kind.valueProperty().addListener((o, a, k) -> showKind());
@@ -221,6 +230,13 @@ final class MapRulesTab extends Tab {
         if (i < 0) return;
         list.set(i, now);
         rules.setRules(list);
+        // The row has to become the new rule as well: the next click, Remove, Up and Down look the row's rule up.
+        toggling = true;
+        try {
+            Ui.replaceRow(table, items, items.indexOf(old), now);
+        } finally {
+            toggling = false;
+        }
     }
 
     private void commit(List<Rule> list, Rule select) {

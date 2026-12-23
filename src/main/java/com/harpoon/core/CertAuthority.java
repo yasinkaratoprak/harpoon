@@ -450,8 +450,12 @@ public final class CertAuthority {
         b.addExtension(Extension.extendedKeyUsage, false, new ExtendedKeyUsage(KeyPurposeId.id_kp_serverAuth));
         b.addExtension(Extension.subjectKeyIdentifier, false, utils.createSubjectKeyIdentifier(r.leafKeys().getPublic()));
         b.addExtension(Extension.authorityKeyIdentifier, false, utils.createAuthorityKeyIdentifier(caCert));
-        boolean ip = NetUtil.isValidIpV4Address(host) || NetUtil.isValidIpV6Address(host);
-        String sanValue = ip ? host : toAsciiDnsName(host);
+        // Netty accepts "[::1]" and "fe80::1%en0" as IPv6; a certificate holds the bare address only.
+        String bare = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+        int zone = bare.indexOf('%');
+        String address = zone >= 0 ? bare.substring(0, zone) : bare;
+        boolean ip = NetUtil.isValidIpV4Address(address) || NetUtil.isValidIpV6Address(address);
+        String sanValue = ip ? address : toAsciiDnsName(host);
         b.addExtension(Extension.subjectAlternativeName, false,
                 new GeneralNames(new GeneralName(ip ? GeneralName.iPAddress : GeneralName.dNSName, sanValue)));
         return sign(b, r.key());

@@ -75,6 +75,8 @@ final class DiffTab extends Tab {
             unifiedView.getItems().clear();
             sideLeftView.getItems().clear();
             sideRightView.getItems().clear();
+            diffGeneration.incrementAndGet();       // a comparison still running must not fill the view again
+            compare.setDisable(false);
             summary.setText("");
         });
 

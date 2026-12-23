@@ -123,6 +123,11 @@ public final class EnvironmentStore {
         return store;
     }
 
+    /** True when the stored data could not be read: changes of this session are not saved, so that it is not replaced. */
+    public synchronized boolean savingSuspended() {
+        return savingSuspended;
+    }
+
     public void onChange(Runnable hook) {
         if (hook != null) {
             hooks.add(hook);

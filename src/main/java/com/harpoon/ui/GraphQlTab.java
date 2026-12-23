@@ -105,8 +105,9 @@ final class GraphQlTab extends Tab {
         help.setWrapText(true);
         VBox top=new VBox(6,endpointLabel,savedBar,actions,builder,help,status);
         top.setPadding(new Insets(6));
-        VBox browser=new VBox(6,search,tree);
-        javafx.scene.layout.VBox.setVgrow(tree,javafx.scene.layout.Priority.ALWAYS);
+        javafx.scene.layout.StackPane fields=Ui.withPlaceholder(tree,"No schema yet. Run introspection or load a schema.");
+        VBox browser=new VBox(6,search,fields);
+        javafx.scene.layout.VBox.setVgrow(fields,javafx.scene.layout.Priority.ALWAYS);
         TabPane editors=new TabPane(new Tab("Request draft",draft.container()),new Tab("Last request",sentRequest.container()),new Tab("Last response",response.container()));
         editors.getTabs().forEach(t -> t.setClosable(false));
         SplitPane panes=new SplitPane(browser,editors);

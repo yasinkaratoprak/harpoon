@@ -250,4 +250,29 @@ class PassiveScannerTest {
         assertEquals(Severity.MEDIUM, severity(html(true, "200 OK", "", search
                 + login.replace("https:", "http:")), "Password form over HTTP"));
     }
+
+    @Test
+    void directoryListingsOfMoreServersAreRecognised() {
+        for (String page : List.of("<title>Directory Listing For [/docs/]</title>", "<title>Directory: /docs/</title>",
+                "<title>listing directory /public</title>", "<body><h1>Index of /pub/</h1>")) {
+            assertTrue(has(PassiveScanner.scan(html(200, page)), "Directory listing"), page);
+        }
+        for (String page : List.of("<title>Index of economic freedom</title>", "<title>Business directory: Berlin</title>")) {
+            assertFalse(has(PassiveScanner.scan(html(200, page)), "Directory listing"), page);
+        }
+    }
+
+    @Test
+    void errorOutputOfMoreRuntimesIsRecognised() {
+        for (String error : List.of("Fatal error: Uncaught Error: x in /var/www/a.php:12\nStack trace:\n#0 {main}\n  thrown "
+                        + "in <b>/var/www/a.php</b> on line <b>12</b>", "\tat java.base/java.lang.Thread.run(Thread.java:1583)",
+                "Error: x\n    at /srv/app/index.js:3:9", "app/models/user.rb:12:in `find'",
+                "goroutine 1 [running]:\nmain.main()")) {
+            assertTrue(has(PassiveScanner.scan(html(500, "<pre>" + error + "</pre>")), "Error details"), error);
+        }
+    }
+
+    private static Entry html(int status, String body) {
+        return entry(true, "HTTP/1.1 " + status + " X\r\nContent-Type: text/html\r\n\r\n" + body);
+    }
 }

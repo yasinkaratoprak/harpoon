@@ -143,7 +143,7 @@ final class IssuesTab extends Tab {
                 }
             }
         });
-        table.setPlaceholder(Ui.placeholder("No findings yet. Scanners add them here; you can also create one from a History or Requester exchange."));
+        table.setPlaceholder(Ui.filteredPlaceholder(all, "No findings yet. Scanners add them here; you can also create one from a History or Requester exchange."));
         table.getSelectionModel().selectedItemProperty().addListener((o, old, f) -> {
             if (!refreshing) {
                 show(f);

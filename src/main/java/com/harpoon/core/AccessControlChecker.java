@@ -3,11 +3,15 @@ package com.harpoon.core;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Yetki matrisi (IDOR/BOLA — Broken Object Level Authorization) testi: "Kullanıcı A" olarak
@@ -65,6 +69,13 @@ public final class AccessControlChecker {
             "sign in", "authentication required", "permission_denied", "not_authorized",
             "yetkisiz", "erişim reddedildi", "giriş yapın", "oturum aç", "yetkiniz yok"
     );
+    /** Of those, the ones an ordinary page shows in its menu to anyone who is not logged in. */
+    private static final Set<String> LOGIN_LINKS = Set.of("please log in", "sign in", "giriş yapın", "oturum aç");
+    private static final Pattern PASSWORD_FIELD = Pattern.compile("(?i)<input\\s[^<>]{0,500}?type\\s*=\\s*[\"']?password\\b");
+    private static final Pattern MARKUP = Pattern.compile("(?is)<(script|style)\\b.{0,100000}?</\\1>|<[^<>]{0,5000}>");
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]+");
+    /** How many words of the owner's page may be missing (a user name, "Sign out") while it still counts as the page. */
+    private static final int MISSING_WORDS = 5;
 
     private final RequestSender upstream;
     private final Scope scope;
@@ -111,7 +122,8 @@ public final class AccessControlChecker {
 
     // ---- çekirdek akış (tek iş parçacığında seri/bloklayıcı; ActiveScanner'daki desenle tutarlı) ----
 
-    private Report checkIdentity(Entry baselineEntry, List<Identity> identities) {
+    private Report checkIdentity(Entry recorded, List<Identity> identities) {
+        Entry baselineEntry = ActiveScanner.withoutCacheValidators(recorded);
         // 1. Taban çizgisi: isteği olduğu gibi tekrar gönder ve ölçüleri sakla.
         Measurement base;
         try {
@@ -141,7 +153,10 @@ public final class AccessControlChecker {
         try {
             String modifiedText = applyHeaders(originalText, identity.headerBlock());
             req = RawHttp.fromView(modifiedText, cs);
-            Measurement o = sendAndMeasure(baselineEntry, req);
+            byte[] asIdentity = req;
+            // Without a header of its own the "identity" is the recorded user, whose session the rules may refresh.
+            Measurement o = modifiedText.equals(originalText) ? sendAndMeasure(baselineEntry, req)
+                    : SessionAwareSender.withoutRules(() -> sendAndMeasure(baselineEntry, asIdentity));
             int statusCode = RawHttp.responseStatus(o.resp());
             int size = o.resp().length;
             String identityBody = bodyText(o.resp());
@@ -172,6 +187,10 @@ public final class AccessControlChecker {
      */
     private static IdentityResult evaluate(String name, int baseStatus, int baseSize, String baseBody,
                                                int statusCode, int size, String identityBody) {
+        if (!isSuccess(baseStatus) && statusCode >= 300 && statusCode < 400) {
+            return new IdentityResult(name, statusCode, size, false,
+                    "Inconclusive, the baseline request itself got " + baseStatus + " (expired session?)");
+        }
         if (statusCode == 401 || statusCode == 403 || (statusCode >= 300 && statusCode < 400)) {
             return new IdentityResult(name, statusCode, size, false, "Rejected as expected");
         }
@@ -179,7 +198,7 @@ public final class AccessControlChecker {
             if (!baseBody.isBlank() && identityBody.isBlank()) {
                 return new IdentityResult(name, statusCode, size, false, "Inconclusive, review manually (empty 2xx body)");
             }
-            if (isSoftDenial(identityBody) && !isSoftDenial(baseBody)) {
+            if (isSoftDenial(baseBody, identityBody)) {
                 return new IdentityResult(name, statusCode, size, false, "Rejected as expected (soft denial in 2xx body)");
             }
             if (looksLikeJson(baseBody) && looksLikeHtml(identityBody)) {
@@ -207,17 +226,40 @@ public final class AccessControlChecker {
         return new String(b, StandardCharsets.UTF_8).strip();
     }
 
-    private static boolean isSoftDenial(String body) {
-        if (body == null || body.isEmpty()) {
-            return false;
-        }
-        String lower = body.toLowerCase(Locale.ROOT);
+    /**
+     * Whether a 2xx answer refuses the request: it says so in words the owner's answer does not have, or it asks for a
+     * password. A login link or form alone is no refusal when the owner's page is still there around it.
+     */
+    static boolean isSoftDenial(String ownerBody, String otherBody) {
+        String owner = ownerBody.toLowerCase(Locale.ROOT);
+        String other = otherBody.toLowerCase(Locale.ROOT);
+        boolean asksToLogIn = PASSWORD_FIELD.matcher(other).find() && !PASSWORD_FIELD.matcher(owner).find();
         for (String marker : SOFT_DENIAL_MARKERS) {
-            if (lower.contains(marker)) {
-                return true;
+            if (other.contains(marker) && !owner.contains(marker)) {
+                if (!LOGIN_LINKS.contains(marker)) {
+                    return true;
+                }
+                asksToLogIn = true;
             }
         }
-        return false;
+        return asksToLogIn && !showsTheSamePage(owner, other);
+    }
+
+    private static boolean showsTheSamePage(String owner, String other) {
+        Set<String> words = words(owner);
+        int total = words.size();
+        words.removeAll(words(other));
+        return words.size() <= MISSING_WORDS && words.size() * 2 < total;
+    }
+
+    /** The distinct words of the visible text. */
+    private static Set<String> words(String body) {
+        Set<String> words = new HashSet<>();
+        Matcher m = WORD.matcher(MARKUP.matcher(body).replaceAll(" "));
+        while (m.find()) {
+            words.add(m.group());
+        }
+        return words;
     }
 
     private static boolean looksLikeJson(String body) {

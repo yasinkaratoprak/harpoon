@@ -5,6 +5,8 @@ import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.Region;
 
@@ -24,6 +26,7 @@ final class TagFilterBar extends FlowPane {
     private final TagStore store;
     private final CheckBox bookmarksOnly = new CheckBox("★ Bookmarks only");
     private final ComboBox<String> tag = new ComboBox<>();
+    private final Label notSaved = new Label("⚠ Tags are not being saved");
     private Runnable onChange = () -> { };
 
     TagFilterBar(TagStore store) {
@@ -36,7 +39,11 @@ final class TagFilterBar extends FlowPane {
         bookmarksOnly.setOnAction(a -> onChange.run());
         tag.valueProperty().addListener((o, was, now) -> onChange.run());
         setAlignment(Pos.CENTER_LEFT);
-        getChildren().addAll(bookmarksOnly, Ui.labeled("Tag:", tag));
+        notSaved.setMinWidth(Region.USE_PREF_SIZE);
+        notSaved.getStyleClass().add("status-warn");
+        notSaved.setTooltip(new Tooltip("tags.db could not be read. The file was left as it is; tags and bookmarks changed "
+                + "now are lost when Harpoon closes. Open the project again once the file is readable."));
+        getChildren().addAll(bookmarksOnly, Ui.labeled("Tag:", tag), notSaved);
         WeakReference<TagFilterBar> self = new WeakReference<>(this);
         store.onChange(() -> Platform.runLater(() -> {
             TagFilterBar bar = self.get();
@@ -73,6 +80,7 @@ final class TagFilterBar extends FlowPane {
     }
 
     private void refreshTags() {
+        Ui.showNotSaved(notSaved, store.savingSuspended());
         String keep = tag.getValue();
         List<String> items = new ArrayList<>();
         items.add(ANY);

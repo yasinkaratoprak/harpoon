@@ -157,6 +157,10 @@ public final class BrowserLauncher implements AutoCloseable {
     }
 
     static List<String> command(Family family, Path browser, Path profile, int port, String spki) {
+        return command(family, browser, profile, port, spki, System.getProperty("os.name", "").startsWith("Windows"));
+    }
+
+    static List<String> command(Family family, Path browser, Path profile, int port, String spki, boolean windows) {
         List<String> args = new ArrayList<>();
         args.add(browser.toString());
         if (family == Family.CHROMIUM) {
@@ -170,6 +174,9 @@ public final class BrowserLauncher implements AutoCloseable {
             args.add("--disable-sync");
             if (spki != null) args.add("--ignore-certificate-errors-spki-list=" + spki);
         } else {
+            // firefox.exe is a launcher process that starts the browser and exits; the profile would be deleted under
+            // the running browser. This flag (LauncherProcessWin.cpp) keeps the launcher alive as long as the browser.
+            if (windows) args.add("-wait-for-browser");
             args.add("-no-remote");
             args.add("-profile");
             args.add(profile.toString());

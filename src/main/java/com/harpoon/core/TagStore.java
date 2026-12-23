@@ -91,6 +91,11 @@ public final class TagStore {
         return s;
     }
 
+    /** True when the stored data could not be read: changes of this session are not saved, so that it is not replaced. */
+    public boolean savingSuspended() {
+        return unreadable;
+    }
+
     public void onChange(Runnable hook) {
         if (hook != null) {
             hooks.add(hook);

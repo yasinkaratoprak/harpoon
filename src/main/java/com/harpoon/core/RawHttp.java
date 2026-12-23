@@ -64,6 +64,14 @@ public final class RawHttp {
                 .setHeadersFactory(ANY_HEADERS).setTrailersFactory(ANY_HEADERS).setAllowDuplicateContentLengths(true);
     }
 
+    /**
+     * {@link #decoderConfig} for what a target answers: a head whose lines end with a bare LF is read too, as browsers
+     * and curl do (RFC 9112, 2.2). Requests keep the strict rule, where two readings of one message are dangerous.
+     */
+    static HttpDecoderConfig responseDecoderConfig(int maxChunkSize) {
+        return decoderConfig(maxChunkSize).setStrictLineParsing(false);
+    }
+
     // ---- Netty nesnesi -> wire ----
 
     public static byte[] toWire(FullHttpRequest req) {
@@ -184,14 +192,19 @@ public final class RawHttp {
                 || !originalLength.equals(Integer.toString(originalBody))) {
             return modified;
         }
-        String fixed = CONTENT_LENGTH.matcher(modifiedHead).replaceFirst("Content-Length: " + modifiedBody);
+        String fixed = CONTENT_LENGTH.matcher(modifiedHead).replaceAll("Content-Length: " + modifiedBody);
         return join(new StringBuilder(fixed).append("\r\n\r\n"),
                 Arrays.copyOfRange(modified, modifiedSplit + 4, modified.length));
     }
 
+    /** The Content-Length value (repeated identical ones count once), "a, b" for conflicting ones, or {@code null}. */
     private static String declaredContentLength(String head) {
         Matcher m = CONTENT_LENGTH.matcher(head);
-        return m.find() ? m.group(1).trim() : null;
+        java.util.Set<String> values = new java.util.LinkedHashSet<>();
+        while (m.find()) {
+            values.add(m.group(1).trim());
+        }
+        return values.isEmpty() ? null : String.join(", ", values);
     }
 
     private static void addHeaders(HttpHeaders headers, String[] lines) {
@@ -216,16 +229,19 @@ public final class RawHttp {
 
     /** @param decodeBody yanıt gösteriminde gzip/deflate gövdeyi açar (yalnızca görüntü için) */
     public static View toView(byte[] wire, boolean decodeBody) {
-        int split = headEnd(wire);
+        // Recorded responses are the target's own bytes, so the lines of the head can end with a bare LF.
+        int blank = blankLine(wire);
+        int split = blank > 0 && wire[blank - 1] == '\r' ? blank - 1 : blank;
         String head = new String(wire, 0, split < 0 ? wire.length : split, StandardCharsets.ISO_8859_1);
-        byte[] body = split < 0 ? new byte[0] : Arrays.copyOfRange(wire, split + 4, wire.length);
+        byte[] body = split < 0 ? new byte[0]
+                : Arrays.copyOfRange(wire, blank + (wire[blank + 1] == '\r' ? 3 : 2), wire.length);
         String decoding = null;
         if (decodeBody) {
             Decoded d = decompress(head, body);
             body = d.body();
             decoding = d.note();
             if (body.length > MAX_DISPLAY_BODY) {
-                body = Arrays.copyOf(body, MAX_DISPLAY_BODY);
+                body = cutForDisplay(body);
             }
         }
         Charset cs = isValidUtf8(body) ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
@@ -245,11 +261,12 @@ public final class RawHttp {
      *                            (ör. Fuzzer doğrudan Content-Length değerini fuzz ederken)
      */
     public static byte[] fromView(String text, Charset bodyCharset, boolean updateContentLength) {
-        String t = text.replace("\r\n", "\n");
-        int i = t.indexOf("\n\n");
-        String head = i < 0 ? t : t.substring(0, i);
-        byte[] body = (i < 0 ? "" : t.substring(i + 2)).getBytes(bodyCharset);
-        head = head.replace("\n", "\r\n");
+        // Only the header lines are normalised: a CRLF in the body (multipart, binary) is content.
+        Matcher blankLine = BLANK_LINE.matcher(text);
+        boolean hasBody = blankLine.find();
+        String head = hasBody ? text.substring(0, blankLine.start()) : text;
+        byte[] body = (hasBody ? text.substring(blankLine.end()) : "").getBytes(bodyCharset);
+        head = head.replace("\r\n", "\n").replace("\n", "\r\n");
         if (updateContentLength) {
             head = fixContentLength(head, body.length);
         }
@@ -257,6 +274,7 @@ public final class RawHttp {
         return join(sb, body);
     }
 
+    private static final Pattern BLANK_LINE = Pattern.compile("\\r?\\n\\r?\\n");
     private static final Pattern CONTENT_LENGTH = Pattern.compile("(?im)^content-length:[ \\t]*([^\\r\\n]*)$");
     private static final Pattern CHUNKED = Pattern.compile("(?im)^transfer-encoding:.*chunked");
 
@@ -264,14 +282,13 @@ public final class RawHttp {
         if (CHUNKED.matcher(head).find()) {
             return head;
         }
-        Matcher m = CONTENT_LENGTH.matcher(head);
-        if (m.find()) {
-            String existing = m.group(1).trim();
+        String existing = declaredContentLength(head);
+        if (existing != null) {
             if (!isDigitsOrEmpty(existing)) {
-                // Kullanıcı/fuzzer sayısal olmayan bir Content-Length verdiyse üzerine yazma ve ikinci başlık ekleme.
+                // A non-numeric value or conflicting headers are deliberate: do not overwrite, do not add another one.
                 return head;
             }
-            return m.replaceFirst("Content-Length: " + length);
+            return CONTENT_LENGTH.matcher(head).replaceAll("Content-Length: " + length);
         }
         return length > 0 ? head + "\r\nContent-Length: " + length : head;
     }
@@ -291,6 +308,16 @@ public final class RawHttp {
     private static int headEnd(byte[] b) {
         for (int i = 0; i + 3 < b.length; i++) {
             if (b[i] == '\r' && b[i + 1] == '\n' && b[i + 2] == '\r' && b[i + 3] == '\n') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** The LF that ends the last header line (an empty line follows, with or without CR), or -1. */
+    private static int blankLine(byte[] b) {
+        for (int i = 0; i + 1 < b.length; i++) {
+            if (b[i] == '\n' && (b[i + 1] == '\n' || (b[i + 1] == '\r' && i + 2 < b.length && b[i + 2] == '\n'))) {
                 return i;
             }
         }
@@ -342,11 +369,22 @@ public final class RawHttp {
             }
             if (next.length > MAX_DISPLAY_BODY) {
                 truncated = true;
-                next = Arrays.copyOf(next, MAX_DISPLAY_BODY);
+                next = cutForDisplay(next);
             }
             current = next;
         }
         return new Decoded(current, label + (truncated ? " (decoded for display, stopped at 8 MiB)" : " (decoded for display)"));
+    }
+
+    /** The first {@code MAX_DISPLAY_BODY} bytes, without a UTF-8 character that the cut would split. */
+    private static byte[] cutForDisplay(byte[] b) {
+        int lead = MAX_DISPLAY_BODY - 1;
+        while (lead > MAX_DISPLAY_BODY - 4 && (b[lead] & 0xC0) == 0x80) {
+            lead--;
+        }
+        int v = b[lead] & 0xFF;
+        int length = v >= 0xF0 ? 4 : v >= 0xE0 ? 3 : v >= 0xC0 ? 2 : 1;
+        return Arrays.copyOf(b, lead + length > MAX_DISPLAY_BODY ? lead : MAX_DISPLAY_BODY);
     }
 
     /** At most {@code MAX_DISPLAY_BODY + 1} bytes: the extra byte only tells that the limit was reached. */

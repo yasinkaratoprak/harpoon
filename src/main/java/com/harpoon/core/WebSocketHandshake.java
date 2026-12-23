@@ -13,6 +13,12 @@ final class WebSocketHandshake {
         return upstream == null ? SslContextBuilder.forClient().trustManager(InsecureTrustManagerFactory.INSTANCE)
                 .build().newHandler(ch.alloc(), host, port) : upstream.webSocketTls(ch, host, port);
     }
+    /** All values of a list header as one ({@code HttpHeaders.get} sees the first line only), or {@code null}. */
+    static String joined(io.netty.handler.codec.http.HttpHeaders headers, CharSequence name) {
+        var values = headers.getAll(name);
+        return values.isEmpty() ? null : String.join(", ", values);
+    }
+
     static boolean isHandshakeManagedHeader(String name) {
         return HttpHeaderNames.UPGRADE.contentEqualsIgnoreCase(name)
                 || HttpHeaderNames.CONNECTION.contentEqualsIgnoreCase(name)

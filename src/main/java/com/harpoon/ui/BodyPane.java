@@ -33,7 +33,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -102,6 +101,8 @@ final class BodyPane {
     private final Label searchStatus = new Label();
     private final List<Integer> matchOffsets = new ArrayList<>();
     private int currentMatchIndex = -1;
+    /** The text was edited since {@link #matchOffsets} was filled. */
+    private boolean matchesOutdated;
     private final boolean editable;
     /** true: Raw/Pretty/Hex/Render/JSON are hidden (an editor whose text is not an HTTP message view). */
     private boolean viewModesHidden;
@@ -137,6 +138,7 @@ final class BodyPane {
 
         area.scrollTopProperty().addListener((obs, old, val) -> lineGutter.setScrollTop(val.doubleValue()));
         area.textProperty().addListener((obs, old, val) -> {
+            matchesOutdated = true;
             updateLineNumbers(val);
             updateCaretInfo();
         });
@@ -276,7 +278,7 @@ final class BodyPane {
                 if (suppressListener || mode != Mode.RAW) {
                     return;
                 }
-                rawText = now;
+                rawText = com.harpoon.core.EditedText.restore(rawText, now);
                 splitRaw();
                 editedBodyCheck.playFromStart();
                 if (onRawEdited != null) {
@@ -585,6 +587,7 @@ final class BodyPane {
     private void recomputeMatches(boolean selectFirst) {
         matchOffsets.clear();
         currentMatchIndex = -1;
+        matchesOutdated = false;
         String q = searchField.getText();
         if (q == null || q.isEmpty()) {
             searchStatus.setText("");
@@ -595,8 +598,8 @@ final class BodyPane {
             searchStatus.setText("0/0");
             return;
         }
-        String lowerContent = content.toLowerCase(Locale.ROOT);
-        String lowerQuery = q.toLowerCase(Locale.ROOT);
+        String lowerContent = lower(content);
+        String lowerQuery = lower(q);
         int idx = 0;
         while ((idx = lowerContent.indexOf(lowerQuery, idx)) >= 0) {
             matchOffsets.add(idx);
@@ -613,8 +616,29 @@ final class BodyPane {
         }
     }
 
+    /** Lower case one character at a time: String.toLowerCase makes "İ" two characters, which moves every offset after it. */
+    private static String lower(String s) {
+        char[] chars = s.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            chars[i] = Character.toLowerCase(chars[i]);
+        }
+        return new String(chars);
+    }
+
     private void stepMatch(int delta) {
         String q = searchField.getText();
+        if (matchesOutdated) {      // the text was edited: search again and go on from the caret
+            int caret = area.getSelection().getStart();
+            recomputeMatches(false);
+            if (matchOffsets.isEmpty()) {
+                return;
+            }
+            int next = 0;
+            while (next < matchOffsets.size() && matchOffsets.get(next) < caret) {
+                next++;
+            }
+            currentMatchIndex = delta > 0 ? next - 1 : next;
+        }
         if (q == null || q.isEmpty() || matchOffsets.isEmpty()) {
             return;
         }

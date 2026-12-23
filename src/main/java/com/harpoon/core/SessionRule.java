@@ -1,5 +1,7 @@
 package com.harpoon.core;
 
+import java.util.List;
+import java.util.ArrayList;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -203,28 +205,53 @@ public final class SessionRule {
     // ---- enjeksiyon yardımcıları (başlık satırları "\n" ile ayrılmış metin üzerinde) ----
 
     private static String addOrReplaceHeader(String head, String name, String value) {
-        String[] lines = head.split("\n", -1);
-        for (int i = 1; i < lines.length; i++) {
-            int colon = lines[i].indexOf(':');
-            if (colon > 0 && lines[i].substring(0, colon).strip().equalsIgnoreCase(name)) {
-                lines[i] = name + ": " + value;
-                return String.join("\n", lines);
-            }
+        List<String> out = new ArrayList<>();
+        boolean found = false;
+        for (String line : head.split("\n", -1)) {
+            if (out.isEmpty() || !isHeader(line, name)) {
+                out.add(line);
+            } else if (!found) {
+                out.add(name + ": " + value);
+                found = true;
+            }   // a second line would still carry the old credential
         }
-        return head + "\n" + name + ": " + value; // bulunamadı: başlıkların sonuna ekle
+        if (!found) {
+            out.add(name + ": " + value); // bulunamadı: başlıkların sonuna ekle
+        }
+        return String.join("\n", out);
+    }
+
+    private static boolean isHeader(String line, String name) {
+        int colon = line.indexOf(':');
+        return colon > 0 && line.substring(0, colon).strip().equalsIgnoreCase(name);
     }
 
     private static String addOrReplaceCookie(String head, String name, String value) {
-        String[] lines = head.split("\n", -1);
-        for (int i = 1; i < lines.length; i++) {
-            int colon = lines[i].indexOf(':');
-            if (colon > 0 && lines[i].substring(0, colon).strip().equalsIgnoreCase("Cookie")) {
-                String cookies = lines[i].substring(colon + 1).strip();
-                lines[i] = "Cookie: " + updateCookieValue(cookies, name, value);
-                return String.join("\n", lines);
+        List<String> out = new ArrayList<>();
+        boolean found = false;
+        for (String line : head.split("\n", -1)) {
+            if (out.isEmpty() || !isHeader(line, "Cookie")) {
+                out.add(line);
+                continue;
+            }
+            String cookies = line.substring(line.indexOf(':') + 1).strip();
+            if (!found) {
+                out.add("Cookie: " + updateCookieValue(cookies, name, value));
+                found = true;
+                continue;
+            }
+            // HTTP/2 clients send several Cookie lines: the old value must not go out in a later one.
+            String others = java.util.Arrays.stream(cookies.split(";")).map(String::strip)
+                    .filter(c -> !c.isEmpty() && !c.split("=", 2)[0].strip().equals(name))
+                    .collect(java.util.stream.Collectors.joining("; "));
+            if (!others.isEmpty()) {
+                out.add("Cookie: " + others);
             }
         }
-        return head + "\n" + "Cookie: " + name + "=" + value; // Cookie başlığı yok: yeni ekle
+        if (!found) {
+            out.add("Cookie: " + name + "=" + value); // Cookie başlığı yok: yeni ekle
+        }
+        return String.join("\n", out);
     }
 
     private static String updateCookieValue(String cookies, String name, String value) {

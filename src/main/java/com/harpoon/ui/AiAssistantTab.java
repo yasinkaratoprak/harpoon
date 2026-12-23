@@ -37,6 +37,8 @@ final class AiAssistantTab extends Tab {
     private final TextArea output = new TextArea();
     private final Label status = new Label("Select traffic in History, then choose an action. Configure the provider in Settings.");
     private final Button cancel = new Button("Cancel request");
+    private static final String CANCELLED_UNSENT = "Cancelled; no request sent.";
+    private static final String CANCELLED_SENT = "Cancelled; the provider may already have received the request.";
     private volatile Thread worker;
     private boolean closed;
     private long lastSend;
@@ -104,6 +106,31 @@ final class AiAssistantTab extends Tab {
         };
         return what + " (actions.db request " + outcome.id() + ")";
     }
+    /** The checks before the preview say themselves what to change; anything else may quote project content and is not shown. */
+    static String previewFailure(Throwable error) {
+        Throwable cause = cause(error);
+        return "Preview unavailable: " + (cause.getClass() == IllegalArgumentException.class && cause.getMessage() != null ? cause.getMessage()
+                : "could not read the selected entries or the AI settings (" + cause.getClass().getSimpleName() + ").");
+    }
+    /** Shows only what AiRequest worded itself: a parser or HTTP client message can quote the response. */
+    static String sendFailure(Throwable error) {
+        Throwable cause = cause(error);
+        String message = cause.getMessage() == null ? "" : cause.getMessage();
+        String reason = message.startsWith("Provider ") || cause instanceof IllegalStateException ? message
+                : cause instanceof java.util.concurrent.TimeoutException || cause instanceof java.net.http.HttpTimeoutException
+                        ? "The provider did not answer within the timeout in Settings."
+                : cause instanceof java.net.ConnectException ? "Could not connect to the provider; check the base URL in Settings and that it is running."
+                : cause instanceof javax.net.ssl.SSLException ? "The TLS connection to the provider failed."
+                : cause instanceof IllegalArgumentException || cause instanceof com.fasterxml.jackson.core.JsonProcessingException
+                        ? "The provider's response was not in the expected format."
+                : "The request failed (" + cause.getClass().getSimpleName() + ").";
+        return reason + " No automatic retry.";
+    }
+    private static Throwable cause(Throwable error) {
+        while ((error instanceof java.util.concurrent.ExecutionException || error instanceof java.util.concurrent.CompletionException)
+                && error.getCause() != null) error = error.getCause();
+        return error;
+    }
     private void busy(boolean value) { actions.setDisable(value); cancel.setDisable(!value); }
     private void prepare(AiPrompt.Action action) {
         if (worker != null || closed) return;
@@ -137,9 +164,13 @@ final class AiAssistantTab extends Tab {
                 if (source.isEmpty()) throw new IllegalArgumentException("Select History entries or add findings first.");
                 AiRequest request = new AiRequest(settings, AiPrompt.prepare(action, source.toString(), List.copyOf(sourceIds), redactor));
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                Platform.runLater(() -> { worker = null; busy(false); if (!closed && current == generation) preview(request, key); });
+                Platform.runLater(() -> {
+                    worker = null; busy(false);
+                    if (closed) return;
+                    if (current == generation) preview(request, key); else status.setText(CANCELLED_UNSENT);
+                });
             } catch (Exception e) {
-                Platform.runLater(() -> { worker = null; busy(false); status.setText("Preview unavailable: select less data and check AI settings / redaction expressions."); });
+                Platform.runLater(() -> { worker = null; busy(false); status.setText(current == generation ? previewFailure(e) : CANCELLED_UNSENT); });
             }
         });
         worker.start();
@@ -162,7 +193,7 @@ final class AiAssistantTab extends Tab {
         dialog.getDialogPane().setContent(new VBox(8, info, payload));
         ButtonType send = new ButtonType("Send", ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().setAll(send, ButtonType.CANCEL);
-        if (dialog.showAndWait().orElse(ButtonType.CANCEL) != send || closed) { status.setText("Cancelled; no request sent."); return; }
+        if (dialog.showAndWait().orElse(ButtonType.CANCEL) != send || closed) { status.setText(CANCELLED_UNSENT); return; }
         if (System.nanoTime() - lastSend < 1_000_000_000L) { status.setText("Wait a second before sending again."); return; }
         long current = ++generation;
         lastSend = System.nanoTime(); busy(true); status.setText("Waiting for provider…");
@@ -174,9 +205,9 @@ final class AiAssistantTab extends Tab {
                         output.setText("UNTRUSTED SUGGESTIONS — source entry ids: " + request.prompt().entryIds() + "\n\n" + result);
                         showSuggestions(AiSuggestion.parse(result, request.prompt().entryIds()));
                         status.setText("Complete. Verify suggestions against the source evidence.");
-                    }
+                    } else status.setText(CANCELLED_SENT);
                 });
-            } catch (Exception e) { Platform.runLater(() -> status.setText("Request cancelled or failed; check provider settings and audit outcome. No automatic retry.")); }
+            } catch (Exception e) { Platform.runLater(() -> status.setText(current == generation ? sendFailure(e) : CANCELLED_SENT)); }
             finally { Platform.runLater(() -> { worker = null; busy(false); }); }
         });
         worker.start();

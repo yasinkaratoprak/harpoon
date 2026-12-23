@@ -86,10 +86,10 @@ public final class CdpClient implements AutoCloseable {
     public static CdpClient connect(String webSocketUrl, Duration commandTimeout) throws IOException {
         URI uri = Loopback.require(webSocketUrl, "ws");
         CdpClient client = new CdpClient(commandTimeout);
+        CompletableFuture<WebSocket> opening = Http.CLIENT.newWebSocketBuilder().connectTimeout(CONNECT_TIMEOUT)
+                .buildAsync(uri, client.new Listener());
         try {
-            WebSocket ws = Http.CLIENT.newWebSocketBuilder().connectTimeout(CONNECT_TIMEOUT)
-                    .buildAsync(uri, client.new Listener())
-                    .get(CONNECT_TIMEOUT.toSeconds() + 2, TimeUnit.SECONDS);
+            WebSocket ws = opening.get(CONNECT_TIMEOUT.toSeconds() + 2, TimeUnit.SECONDS);
             client.socket = ws;
             return client;
         } catch (ExecutionException e) {
@@ -99,6 +99,7 @@ public final class CdpClient implements AutoCloseable {
         } catch (TimeoutException e) {
             throw new IOException("Timed out connecting to " + uri.getHost() + ":" + uri.getPort(), e);
         } catch (InterruptedException e) {
+            opening.thenAccept(WebSocket::abort);   // the handshake goes on without us; nobody would close its socket
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted while connecting", e);
         }

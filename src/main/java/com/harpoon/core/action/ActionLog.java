@@ -14,9 +14,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.LoggerFactory;
 
 /**
  * Append-only trail of everything the {@link ActionDispatcher} sees: the request, the decision at each gate, and the
@@ -72,6 +75,29 @@ public final class ActionLog {
         Row r = new Row(0, System.currentTimeMillis(), requestId, actor == null ? "" : actor.name(),
                 type == null ? "" : type.name(), phase, verdict == null ? "" : verdict, clipDetail(detail));
         worker.execute(() -> write(r));
+    }
+
+    /**
+     * Writes the {@link Phase#REQUEST} row of a new action and returns the request id it was given: one more than the
+     * highest in the log. Id and row are one statement, so another process on the same project never gets the same id.
+     *
+     * @return 0 when the row could not be written
+     */
+    long appendRequest(Actor actor, ActionType type, String verdict, String detail) {
+        if (closed) {
+            return 0;
+        }
+        Row r = new Row(0, System.currentTimeMillis(), 0, actor == null ? "" : actor.name(),
+                type == null ? "" : type.name(), Phase.REQUEST, verdict, clipDetail(detail));
+        try {
+            return worker.submit(() -> writeRequest(r)).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return 0;
+        } catch (ExecutionException | RejectedExecutionException e) {
+            LoggerFactory.getLogger(ActionLog.class).debug("Could not record an action request", e);
+            return 0;
+        }
     }
 
     private static String clipDetail(String detail) {
@@ -135,6 +161,32 @@ public final class ActionLog {
     }
 
     // ---- worker thread ----
+
+    private long writeRequest(Row r) throws SQLException {
+        if (file == null) {
+            long id = memory.stream().mapToLong(Row::requestId).max().orElse(0) + 1;
+            memory.add(new Row(++memoryIds, r.ts(), id, r.actor(), r.type(), r.phase(), r.verdict(), r.detail()));
+            return id;
+        }
+        Connection c = connection();
+        if (c == null) {
+            return 0;
+        }
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO actions(ts, request_id, actor, type, phase,"
+                + " verdict, detail) VALUES(?,(SELECT COALESCE(MAX(request_id),0)+1 FROM actions),?,?,?,?,?)")) {
+            p.setLong(1, r.ts());
+            p.setString(2, r.actor());
+            p.setString(3, r.type());
+            p.setString(4, r.phase().name());
+            p.setString(5, r.verdict());
+            p.setString(6, r.detail());
+            p.executeUpdate();
+        }
+        try (Statement s = c.createStatement();
+             ResultSet rs = s.executeQuery("SELECT request_id FROM actions WHERE id = last_insert_rowid()")) {
+            return rs.next() ? rs.getLong(1) : 0;
+        }
+    }
 
     private void write(Row r) {
         if (file == null) {

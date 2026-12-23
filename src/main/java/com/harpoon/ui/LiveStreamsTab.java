@@ -17,6 +17,7 @@ final class LiveStreamsTab extends Tab {
         super("Live responses"); setClosable(false);
         Button cancel = new Button("Cancel stream");
         cancel.setOnAction(e -> { var selected = streams.getSelectionModel().getSelectedItem(); if (selected != null) selected.cancel(); });
+        streams.setPlaceholder(Ui.placeholder("No responses yet. Those passing through the proxy appear here while they arrive."));
         var split = new SplitPane(streams, Ui.titled("Live SSE events (last 64 KiB)", body)); split.setDividerPositions(.3);
         BorderPane root = new BorderPane(split); root.setTop(new FlowPane(8, 6, cancel, status)); setContent(root);
         refresh = new Timeline(new KeyFrame(Duration.millis(200), e -> refresh(engine.liveStreams)));

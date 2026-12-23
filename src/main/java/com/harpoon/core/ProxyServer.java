@@ -453,25 +453,22 @@ public final class ProxyServer implements AutoCloseable {
             final int portNumber = p;
             ctx.writeAndFlush(new DefaultFullHttpResponse(
                     HttpVersion.HTTP_1_1, new HttpResponseStatus(200, "Connection Established"))
-            ).addListener(f -> {
-                if (!f.isSuccess()) {
-                    ctx.close();
-                    return;
-                }
-                try {
-                    var pipe = ctx.pipeline();
-                    pipe.remove("codec");
-                    pipe.remove("agg");
-                    // Browsers open ws:// through an HTTP proxy with CONNECT too, so the tunnel is not always TLS.
-                    pipe.addLast("sniff", new Socks5Listener.Sniff(
-                            tls -> interceptTls(pipe, hostName, portNumber),
-                            plain -> interceptPlain(pipe, hostName, portNumber)));
-                    pipe.remove(this);
-                    ctx.channel().config().setAutoRead(true);   // paused when the CONNECT waited behind another request
-                } catch (RuntimeException e) {
-                    ctx.close();
-                }
-            });
+            ).addListener(io.netty.channel.ChannelFutureListener.CLOSE_ON_FAILURE);
+            // Now, not when the answer is out: a client may send the tunnel's first bytes together with the CONNECT, and the
+            // codec would take them for the next request.
+            try {
+                var pipe = ctx.pipeline();
+                // Browsers open ws:// through an HTTP proxy with CONNECT too, so the tunnel is not always TLS.
+                pipe.addLast("sniff", new Socks5Listener.Sniff(
+                        tls -> interceptTls(pipe, hostName, portNumber),
+                        plain -> interceptPlain(pipe, hostName, portNumber)));
+                pipe.remove("agg");
+                pipe.remove(this);
+                pipe.remove("codec");   // last: it hands the bytes it has not decoded to the handler behind it
+                ctx.channel().config().setAutoRead(true);   // paused when the CONNECT waited behind another request
+            } catch (RuntimeException e) {
+                ctx.close();
+            }
         }
 
         /**

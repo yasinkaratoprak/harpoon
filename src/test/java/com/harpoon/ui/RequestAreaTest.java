@@ -152,6 +152,22 @@ class RequestAreaTest {
         assertEquals(request(BODY), nextReceived());
     }
 
+    @Test
+    void theTokenAnalyzerSendsLettersOutsideLatin1() throws Exception {
+        TokenAnalyzerTab tab = fx(() -> new TokenAnalyzerTab(engine));
+        fx(() -> {
+            paste(field(tab, "requestArea"), "POST / HTTP/1.1\nHost: a\n\nad=\u015f\u011f");
+            target(tab);
+            ((javafx.scene.control.CheckBox) field(tab, "tls")).setSelected(false);
+            ((TextField) field(tab, "regexField")).setText("(tok1)");
+            ((TextField) field(tab, "sampleCountField")).setText("2");
+            ((Button) field(tab, "analyzeButton")).fire();
+            return null;
+        });
+        String sent = new String(nextReceived().getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
+        assertEquals("ad=\u015f\u011f", sent.substring(sent.indexOf("\r\n\r\n") + 4));
+    }
+
     private void target(Tab tab) throws Exception {
         ((TextField) field(tab, "host")).setText(server.getInetAddress().getHostAddress());
         ((TextField) field(tab, "port")).setText(Integer.toString(server.getLocalPort()));

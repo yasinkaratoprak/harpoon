@@ -27,7 +27,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /** "Copy as cURL" must send the captured request: curl gives '@', '[]', '{}', dot segments and HEAD a meaning of its own. */
 class CurlExportTest {
 
-    private static final String ODD_PATH = "/a/../b/./%2e%2e/{x,y}[1-3]?q[]=1&r={z}";
+    /** Escapes in capitals: newer curl versions write %2e as %2E, which is the same path. */
+    private static final String ODD_PATH = "/a/../b/./%2E%2E/{x,y}[1-3]?q[]=1&r={z}";
 
     private static Entry entry(int port, String method, String path, String headers, String body) {
         String wire = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" + headers

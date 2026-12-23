@@ -66,7 +66,10 @@ final class OpenApiTab extends Tab {
         status.setWrapText(true);status.setPadding(new javafx.geometry.Insets(6));BorderPane root=new BorderPane(split);root.setTop(bar);root.setBottom(status);setContent(root);
     }
     void load(OpenApiImporter.Document document,URI source) {
-        this.document=document;this.source=source;select(null);rebuild();
+        this.document=document;this.source=source;select(null);
+        // Another document is another target: a server typed for the last one must not get its requests.
+        automaticServer="";server.getItems().clear();server.getEditor().setText("");
+        rebuild();
         status.setText("Imported "+document.operations().size()+" operations; not seen in traffic. "+String.join(" ",document.warnings()));
     }
     /** Lists the matching operations; the current one keeps its edits, and is selected again when it is listed. */

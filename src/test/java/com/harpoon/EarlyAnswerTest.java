@@ -8,6 +8,8 @@ import io.netty.handler.codec.http.HttpContent;
 import io.netty.util.ReferenceCountUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -67,6 +69,7 @@ class EarlyAnswerTest {
 
     @ParameterizedTest
     @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows drops received data that was not read yet when a reset arrives")
     void theAnswerReachesTheClient(boolean tls, boolean aggregated) throws Exception {
         try (ProxyFixture f = new ProxyFixture(dir, REFUSES); var tlsOrigin = tlsOrigin(REFUSES)) {
             if (aggregated) {
@@ -101,11 +104,14 @@ class EarlyAnswerTest {
     /** While a slow client holds the answer back, the event loop must not spin on the socket that takes no more upload. */
     @Test
     @Timeout(20)
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows drops received data that was not read yet when a reset arrives")
     void aSlowClientDoesNotKeepTheEventLoopBusy() throws Exception {
-        int length = 100_000; // more than one read, so the connection stays open while the client takes the first
+        int length = 20_000; // sent after the head has been read, and small enough to be in the socket buffer before the reset
         var group = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
         try (var origin = new StreamingKeepAliveTest.Origin(new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")), (head, out) -> {
             out.write(latin1("HTTP/1.1 413 Content Too Large\r\nContent-Length: " + length + "\r\n\r\n"));
+            out.flush();
+            Thread.sleep(100); // a read of its own for the head, which the client then holds
             out.write(new byte[length]);
             out.flush();
             Thread.sleep(200); // the reset would overtake what the kernel has not delivered yet

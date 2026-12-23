@@ -159,6 +159,7 @@ class OpenApiTabTest {
     @Test
     void anotherDocumentReplacesTheCurrentOperation() throws Exception {
         select("/users", "q");
+        type(serverField(), "https://typed.test/api");
         search("orders");
         fx(() -> {
             tab.load(OpenApiImporter.parse(DOCUMENT.getBytes(StandardCharsets.UTF_8)), null);
@@ -168,6 +169,7 @@ class OpenApiTabTest {
         assertNull(selected());
         TableView<?> parameters = field(tab, "parameters");
         assertEquals(0, fx(() -> parameters.getItems().size()));
+        assertEquals("", server(), "a server typed for the last document");
     }
 
     private void assertEdits() throws Exception {

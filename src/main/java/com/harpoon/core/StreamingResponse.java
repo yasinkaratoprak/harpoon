@@ -33,6 +33,8 @@ final class StreamingResponse {
             boolean terminal, interim;
             /** A close that waits until the parts already read are handled; closing drops them with the pipeline. */
             Runnable close;
+            /** Why the upload failed, while parts of a possible early answer are still being handled. */
+            Throwable uploadFailure;
             void fail(ChannelHandlerContext ctx, Throwable error) { if (!terminal) { terminal = true; result.completeExceptionally(error); } ctx.close(); }
         }
         State state = new State();
@@ -76,6 +78,7 @@ final class StreamingResponse {
                                 state.writes.whenComplete((sent, failure) -> ctx.executor().execute(() -> {
                                     if (failure != null) state.fail(ctx, failure);
                                     else if (--state.parts > 0) return;
+                                    else if (state.uploadFailure != null && !state.terminal) state.fail(ctx, state.uploadFailure);
                                     else if (state.close != null) state.close.run();
                                     else if (!state.terminal && !result.isDone()) ctx.read();
                                 }));
@@ -129,6 +132,8 @@ final class StreamingResponse {
                     // The target closed without reading the upload. Its answer (413, 401) can still be waiting to be
                     // read; without one, the end of the connection is reported as for any other response.
                     if (connected.channel().isActive() && ((SocketChannel) connected.channel()).isOutputShutdown()) return;
+                    // Over TLS the target's close_notify fails the upload while the answer read with it is still being stored.
+                    if (state.parts > 0) { state.uploadFailure = sent.cause(); return; }
                     result.completeExceptionally(sent.cause());
                 });
                 // Read while the request is still going out: a server may answer (413, 401) without reading the body,

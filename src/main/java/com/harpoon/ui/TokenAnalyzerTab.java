@@ -148,7 +148,7 @@ final class TokenAnalyzerTab extends Tab {
         }
         byte[] wire;
         try {
-            wire = RawHttp.fromView(requestArea.fullText(), StandardCharsets.ISO_8859_1);
+            wire = RawHttp.fromView(requestArea.fullText(), StandardCharsets.UTF_8);
         } catch (RuntimeException e) {
             Ui.showAlert(Alert.AlertType.ERROR, "Failed to parse request: " + e.getMessage());
             return;

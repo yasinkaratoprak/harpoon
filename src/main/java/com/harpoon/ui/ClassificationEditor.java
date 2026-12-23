@@ -76,7 +76,7 @@ final class ClassificationEditor extends VBox {
         else {
             loading=true; version.setValue("3.1"); build(null); loading=false;
         }
-        cwe.select(value.cwe()); owasp.select(value.owasp());
+        cwe.show(value.cwe()); owasp.show(value.owasp());
         updateScore();
     }
     private void fill(Cvss value) {
@@ -129,6 +129,8 @@ final class ClassificationEditor extends VBox {
         }
         void setSource(List<ClassificationCatalog.Category> value) { source=value; filter(); }
         void filter() { list.getItems().setAll(ClassificationCatalog.search(source,search.getText())); }
+        /** The category of another finding: a row left selected in the list could not be chosen again. */
+        void show(ClassificationCatalog.Category value) { list.getSelectionModel().clearSelection(); select(value); }
         void select(ClassificationCatalog.Category value) { selected=value; chosen.setText(value == null ? "None" : value.toString()); }
     }
 }

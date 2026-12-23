@@ -76,7 +76,7 @@ public final class CustomChecksTab extends Tab {
         table.setPlaceholder(new Label("No custom checks. Drop *.hcheck.json into the project's checks/ folder."));
         table.getColumns().add(enabledColumn());
         table.getColumns().add(textColumn("Check", 200, CheckStore.Loaded::displayName));
-        table.getColumns().add(textColumn("Type", 70, l -> l.ok() ? l.check().type().name().toLowerCase() : "—"));
+        table.getColumns().add(textColumn("Type", 70, l -> l.ok() ? l.check().type().name().toLowerCase(java.util.Locale.ROOT) : "—"));
         table.getColumns().add(textColumn("Severity", 80,
                 l -> l.ok() ? l.check().severity().label() : "—"));
         table.getColumns().add(textColumn("Safe", 60, l -> !l.ok() ? "—" : l.check().safe() ? "yes" : "NO"));

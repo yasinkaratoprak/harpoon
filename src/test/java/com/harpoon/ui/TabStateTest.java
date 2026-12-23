@@ -252,6 +252,91 @@ class TabStateTest {
         assertTrue(filtered.startsWith("Nothing matches the filter."), filtered);
     }
 
+    // ---- command palette ----
+
+    @Test
+    void theCommandPaletteOpensMoreThanOnce() throws Exception {
+        CommandPalette palette = fx(() -> new CommandPalette(new CommandRegistry()));
+        for (int i = 0; i < 3; i++) {
+            assertTrue(fx(() -> {
+                palette.show(null);
+                boolean open = palette.isShowing();
+                palette.close();
+                return open;
+            }));
+        }
+    }
+
+    // ---- checklist ----
+
+    @Test
+    void aNoteBeingWrittenSurvivesAStatusChangeAndNewLinks() throws Exception {
+        ChecklistTab tab = fx(() -> new ChecklistTab(com.harpoon.core.WstgChecklist.loadOrCreate(tmp.resolve("checklist.json")), () -> List.of(7L)));
+        TableView<com.harpoon.core.ChecklistItem> table = field(tab, "table");
+        TextArea note = field(tab, "noteArea");
+        Label linked = field(tab, "linkedIdsLabel");
+        Button link = field(tab, "linkHistoryBtn"), clear = field(tab, "clearIdsBtn");
+        javafx.scene.control.ComboBox<com.harpoon.core.ChecklistStatus> status = field(tab, "statusCombo");
+        fx(() -> {
+            table.getSelectionModel().select(0);
+            note.setText("not saved yet");
+            for (var item : table.getContextMenu() != null ? table.getContextMenu().getItems()
+                    : table.getRowFactory().call(table).getContextMenu().getItems()) {
+                if (item.getText() != null && item.getText().contains("Done")) item.fire();
+            }
+            assertEquals(com.harpoon.core.ChecklistStatus.DONE, status.getValue());
+            assertEquals("not saved yet", note.getText());
+            link.fire();
+            assertTrue(linked.getText().contains("7"), linked.getText());
+            assertFalse(clear.isDisabled());
+            assertEquals("not saved yet", note.getText());
+            clear.fire();
+            assertTrue(clear.isDisabled());
+            assertEquals("not saved yet", note.getText());
+            return null;
+        });
+    }
+
+    @Test
+    void theChecklistFilterWorksInTurkish() throws Exception {
+        java.util.Locale before = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+        try {
+            ChecklistTab tab = fx(() -> new ChecklistTab(com.harpoon.core.WstgChecklist.loadOrCreate(tmp.resolve("checklist.json"))));
+            TableView<com.harpoon.core.ChecklistItem> table = field(tab, "table");
+            TextField filter = field(tab, "filterField");
+            fx(() -> {
+                for (String text : List.of("wstg-info", "WSTG-INFO")) {
+                    filter.setText(text);
+                    assertFalse(table.getItems().isEmpty(), text);
+                }
+                return null;
+            });
+        } finally {
+            java.util.Locale.setDefault(before);
+        }
+    }
+
+    // ---- classification ----
+
+    @Test
+    void theSameCategoryCanBeGivenToTwoFindingsInARow() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<com.harpoon.core.classify.FindingClassification> saved = new java.util.concurrent.atomic.AtomicReference<>();
+        ClassificationEditor editor = fx(() -> new ClassificationEditor(saved::set));
+        Button apply = (Button) fx(() -> find(editor, n -> n instanceof Button b && "Apply classification".equals(b.getText())));
+        await("the catalogs", () -> !apply.isDisabled());
+        javafx.scene.control.ListView<?> list = field(field(editor, "cwe"), "list");
+        for (int finding = 0; finding < 2; finding++) {
+            fx(() -> {
+                editor.show(new com.harpoon.core.classify.FindingClassification(null, null, null));
+                list.getSelectionModel().select(0);
+                apply.fire();
+                return null;
+            });
+            assertNotNull(saved.get().cwe(), "finding " + finding);
+        }
+    }
+
     private static Node find(Node root, Predicate<Node> what) {
         if (what.test(root)) {
             return root;

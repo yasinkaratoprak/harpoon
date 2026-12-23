@@ -66,7 +66,11 @@ final class BrowserStatePane extends VBox {
     private final ComboBox<String> cSameSite = new ComboBox<>(FXCollections.observableArrayList("", "Lax", "Strict", "None"));
     private final ComboBox<Area> sArea = new ComboBox<>(FXCollections.observableArrayList(Area.values()));
     private final TextField sKey = new TextField(), sValue = new TextField();
+    /** Shown in place of the value fields while values are masked. */
+    private final PasswordField cMasked = new PasswordField(), sMasked = new PasswordField();
     private volatile BrowserStateInspector.State state;
+    /** Counts reads and tab changes, so that a late answer is not shown for another tab. */
+    private int reads;
 
     BrowserStatePane(Supplier<CdpClient> client, ObservableList<Attached> attached, Path projectDir) {
         super(6);
@@ -77,7 +81,16 @@ final class BrowserStatePane extends VBox {
         attached.addListener((javafx.collections.ListChangeListener<Attached>) ch -> {
             if (tabs.getValue() == null || !attached.contains(tabs.getValue())) tabs.setValue(attached.isEmpty() ? null : attached.getLast());
         });
-        tabs.valueProperty().addListener((o, a, b) -> { state = null; showState(); });
+        tabs.valueProperty().addListener((o, a, b) -> {
+            state = null;
+            reads++;
+            status.setText("");
+            for (TextField f : List.of(cName, cValue, cDomain, sKey, sValue)) f.clear();     // they hold values of the other tab
+            cPath.setText("/");
+            showState();
+        });
+        maskWith(cValue, cMasked);
+        maskWith(sValue, sMasked);
         Button refresh = new Button("Refresh");
         refresh.setOnAction(e -> refresh());
         showValues.selectedProperty().addListener((o, a, b) -> { cookies.refresh(); storage.refresh(); });
@@ -126,10 +139,17 @@ final class BrowserStatePane extends VBox {
         clearArea.setOnAction(e -> {
             var s = state;
             if (s == null) { status.setText("Refresh first."); return; }
-            var confirm = Ui.alert(javafx.scene.control.Alert.AlertType.CONFIRMATION, "Clear all " + (sArea.getValue() == Area.LOCAL
+            Area area = sArea.getValue();
+            var confirm = Ui.alert(javafx.scene.control.Alert.AlertType.CONFIRMATION, "Clear all " + (area == Area.LOCAL
                     ? "local" : "session") + " storage of " + s.origin() + "?", ButtonType.OK, ButtonType.CANCEL);
             confirm.setHeaderText(null);
-            if (confirm.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) edit("Storage cleared", (i, origin) -> i.clear(origin, sArea.getValue()));
+            if (confirm.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+            // A read may have ended behind the question: only the origin that was named in it may be cleared.
+            if (state == null || !state.origin().equals(s.origin())) {
+                status.setText("Not cleared: the tab is no longer on " + s.origin() + ".");
+                return;
+            }
+            edit("Storage cleared", (i, origin) -> i.clear(origin, area));
         });
         Button export = new Button("Export snapshot…"), importSnapshot = new Button("Import snapshot…");
         export.setOnAction(e -> exportSnapshot());
@@ -145,9 +165,9 @@ final class BrowserStatePane extends VBox {
                 new FlowPane(8, 6, Ui.labeled("Tab:", tabs), refresh, showValues),
                 target,
                 cookies,
-                new FlowPane(6, 6, cName, cValue, cDomain, cPath, cSecure, cHttpOnly, cSameSite, saveCookie, deleteCookie),
+                new FlowPane(6, 6, cName, cValue, cMasked, cDomain, cPath, cSecure, cHttpOnly, cSameSite, saveCookie, deleteCookie),
                 storage,
-                new FlowPane(6, 6, sArea, sKey, sValue, setItem, removeItem, clearArea),
+                new FlowPane(6, 6, sArea, sKey, sValue, sMasked, setItem, removeItem, clearArea),
                 new FlowPane(8, 6, export, importSnapshot),
                 Ui.hint("Harpoon changes the page only when you click an action, and refuses when the tab has moved to "
                         + "another origin since the last refresh. Snapshots hold session secrets: they are encrypted with "
@@ -155,6 +175,15 @@ final class BrowserStatePane extends VBox {
                         + "project exports."),
                 status);
         setPadding(new javafx.geometry.Insets(8));
+    }
+
+    private void maskWith(TextField plain, PasswordField masked) {
+        masked.textProperty().bindBidirectional(plain.textProperty());
+        masked.promptTextProperty().bind(plain.promptTextProperty());
+        plain.visibleProperty().bind(showValues.selectedProperty());
+        masked.visibleProperty().bind(showValues.selectedProperty().not());
+        plain.managedProperty().bind(plain.visibleProperty());
+        masked.managedProperty().bind(masked.visibleProperty());
     }
 
     private String shown(String v) {
@@ -187,8 +216,10 @@ final class BrowserStatePane extends VBox {
         var inspector = inspector();
         if (inspector.isEmpty()) return CompletableFuture.completedFuture(null);
         status.setText("Reading…");
+        int read = ++reads;
         return inspector.get().read().handle((s, error) -> {
             Platform.runLater(() -> {
+                if (read != reads) return;
                 if (error != null) { status.setText("Could not read the tab: " + rootMessage(error)); return; }
                 state = s;
                 showState();

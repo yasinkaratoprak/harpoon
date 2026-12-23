@@ -35,8 +35,36 @@ class AccessControlAccuracyTest {
     private static final String ORDER = "<h1>Order 42</h1><p>Ada Lovelace, 12 Example Street, London, total 310.50</p>";
 
     @Test
+    void aLoginPageWithoutAnyKnownPhraseIsADenial() throws Exception {
+        assertFinding(false, r -> page(owner(r) ? LAYOUT + ORDER
+                : LAYOUT + "<form><input name=user><input name=pw type=\"password\"><button>Log in</button></form>"));
+    }
+
+    @Test
+    void aDenialIsRecognisedEvenWhenTheOwnersPageHasAnotherOfThePhrases() throws Exception {
+        assertFinding(false, r -> page(owner(r) ? LAYOUT + ORDER + "<a>Sign in history</a>"
+                : LAYOUT + "<h1>Access denied</h1>"));
+    }
+
+    @Test
+    void aSignInLinkNextToTheOwnersDataIsNotADenial() throws Exception {
+        assertFinding(true, r -> page((owner(r) ? "<a href=/out>Sign out</a>" : "<a href=/in>Sign in</a>") + LAYOUT + ORDER));
+        // The same link on a page without the data is a denial.
+        assertFinding(false, r -> page((owner(r) ? "<a href=/out>Sign out</a>" : "<a href=/in>Sign in</a>") + LAYOUT
+                + (owner(r) ? ORDER : "")));
+    }
+
+    @Test
     void aCacheValidatorInTheRecordedRequestDoesNotHideTheAnswer() throws Exception {
         assertFinding(true, r -> r.contains("If-None-Match") ? "HTTP/1.1 304 Not Modified\r\n\r\n" : page(ORDER));
+    }
+
+    @Test
+    void anExpiredBaselineSessionIsNotReportedAsAWorkingDenial() throws Exception {
+        RequestSender sender = fake(r -> "HTTP/1.1 302 Found\r\nLocation: /login\r\n\r\n");
+        AccessControlChecker.IdentityResult r = check(sender, 80);
+        assertFalse(r.suspiciousAccess());
+        assertTrue(r.note().startsWith("Inconclusive"), r.note());
     }
 
     // ---- helpers ----

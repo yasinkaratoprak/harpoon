@@ -158,10 +158,6 @@ public final class IdentityMatrix {
 
     // ---- engine ----
 
-    private static final List<String> SOFT_DENIAL = List.of(
-            "access denied", "unauthorized", "forbidden", "permission denied", "not authorized",
-            "unauthenticated", "login required", "please log in", "sign in", "authentication required",
-            "permission_denied", "not_authorized", "yetkisiz", "erişim reddedildi", "giriş yapın", "yetkiniz yok");
     private static final List<String> CREDENTIAL_HEADERS = List.of(
             "authorization", "proxy-authorization", "cookie", "x-api-key", "x-auth-token");
 
@@ -287,7 +283,7 @@ public final class IdentityMatrix {
         }
         String rb = reference.normalizedBody();
         String ob = other.normalizedBody();
-        if (softDenial(ob) && !softDenial(rb)) {
+        if (AccessControlChecker.isSoftDenial(rb, ob)) {
             return new Cell(r, o, Outcome.SOFT_DENIED, "2xx status but the body says access is denied");
         }
         if (!rb.isEmpty() && ob.isEmpty()) {
@@ -306,16 +302,6 @@ public final class IdentityMatrix {
 
     private static boolean ok(int status) {
         return status >= 200 && status < 300;
-    }
-
-    private static boolean softDenial(String body) {
-        String lower = body.toLowerCase(Locale.ROOT);
-        for (String m : SOFT_DENIAL) {
-            if (lower.contains(m)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     // ---- findings ----

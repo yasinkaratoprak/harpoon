@@ -74,6 +74,9 @@ All notable changes to Harpoon are listed here. The format follows
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
 - The diagnostics log works in folders with `%` in their name.
+- A request edited in Intercept is recorded in History with its new method, path and content, also when it fails, and Map Local, Map Remote and Mock rules look at the edited request.
+- A tunnel (`CONNECT`) or WebSocket opened right behind another request on the same connection no longer hangs.
+- HTTP/2 targets: a failed request is repeated once at most, not twice, and a request that finds its connection closed uses a new one.
 - Large HTTPS downloads no longer reach the browser with parts swapped, and a slow client no longer makes the response pile up in memory.
 - HTTP/2 targets may send more than 64 KiB ahead; many parallel downloads no longer fail with 502.
 - Slow uploads and paused downloads are no longer cut off after 60 seconds, and quiet event streams stay open.

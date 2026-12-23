@@ -467,6 +467,7 @@ public final class ProxyServer implements AutoCloseable {
                             tls -> interceptTls(pipe, hostName, portNumber),
                             plain -> interceptPlain(pipe, hostName, portNumber)));
                     pipe.remove(this);
+                    ctx.channel().config().setAutoRead(true);   // paused when the CONNECT waited behind another request
                 } catch (RuntimeException e) {
                     ctx.close();
                 }
@@ -529,6 +530,7 @@ public final class ProxyServer implements AutoCloseable {
                     ctx.close(); // hata ya da intercept'te düşürüldü: bağlantıyı kes
                     return;
                 }
+                ctx.channel().config().setAutoRead(true);   // paused when the upgrade waited behind another request
                 String line = RawHttp.firstLine(finalWire);
                 String[] parts = line.split(" ", 3);
                 String method = parts[0];
@@ -565,8 +567,10 @@ public final class ProxyServer implements AutoCloseable {
                              boolean keepAlive, long start, long flowId) {
             String line = RawHttp.firstLine(wire);
             String[] parts = line.split(" ", 3);
-            String method = parts[0];
-            String path = parts.length > 1 ? parts[1] : "";
+            String clientMethod = parts[0];
+            String clientPath = parts.length > 1 ? parts[1] : "";
+            // What Intercept let through: rules, extensions and History work on this request, not on the one before the edit.
+            java.util.concurrent.atomic.AtomicReference<byte[]> forwarded = new java.util.concurrent.atomic.AtomicReference<>(wire);
 
             // Tarayıcı bağlantısı kapanırsa tutulan istek/yanıt kuyrukta sonsuza dek beklemez: düşürülür.
             InterceptManager.ClientLink client = clientLink(ctx);
@@ -579,9 +583,13 @@ public final class ProxyServer implements AutoCloseable {
                     // İstek Intercept'te düşürüldü: hedefe hiç gitmedi. Yine de History'de iz
                     // bırakmalı (aksi halde kullanıcı neyin olduğunu asla göremez) — bu yüzden
                     // whenComplete'teki res==null dalını beklemeden burada kaydediyoruz.
-                    recordDropped(h, p, t, method, path, wire, start, flowId);
+                    recordDropped(h, p, t, clientMethod, clientPath, wire, start, flowId);
                     return java.util.concurrent.CompletableFuture.<byte[]>completedFuture(null);
                 }
+                forwarded.set(finalWire);
+                String[] sentLine = RawHttp.firstLine(finalWire).split(" ", 3);
+                String method = sentLine[0];
+                String path = sentLine.length > 1 ? sentLine[1] : "";
                 MapRules rules = mapRules;
                 var rule = rules == null ? java.util.Optional.<MapRules.Rule>empty() : rules.match(h, method, path);
                 if (rule.isPresent()) {
@@ -606,7 +614,9 @@ public final class ProxyServer implements AutoCloseable {
                                 })));
             }).whenComplete((res, err) -> {
                 if (err != null) {
-                    record(h, p, t, method, path, wire, null, start, flowId);
+                    byte[] sent = forwarded.get();
+                    String[] sentLine = RawHttp.firstLine(sent).split(" ", 3);
+                    record(h, p, t, sentLine[0], sentLine.length > 1 ? sentLine[1] : "", sent, null, start, flowId);
                     var f = respond(ctx, HttpResponseStatus.BAD_GATEWAY,
                             "Harpoon proxy error: " + rootMessage(err), keepAlive);
                     if (keepAlive) {
@@ -626,7 +636,7 @@ public final class ProxyServer implements AutoCloseable {
                                 + rootMessage(unreadable) + ")", false);
                         return;
                     }
-                    boolean bodiless = Upstream.bodiless("HEAD".equals(method), response.status().code());
+                    boolean bodiless = Upstream.bodiless("HEAD".equals(clientMethod), response.status().code());
                     if (!bodiless && !trailers.get().isEmpty()) {
                         response.headers().remove(HttpHeaderNames.CONTENT_LENGTH); // only a chunked body has trailers
                         HttpUtil.setTransferEncodingChunked(response, true);

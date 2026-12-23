@@ -53,6 +53,7 @@ final class StreamingResponse {
                     pipe.addLast(new ChannelInboundHandlerAdapter() {
                         @Override public void channelRead(ChannelHandlerContext ctx, Object value) {
                             if (!(value instanceof ByteBuf buffer)) { ctx.fireChannelRead(value); return; }
+                            if (result.isDone()) { buffer.release(); return; }   // cancelled: its worker may be gone already
                             byte[] read = new byte[buffer.readableBytes()]; buffer.getBytes(buffer.readerIndex(), read);
                             byte[] bytes = interim.accept(read); // recorded without 1xx heads; the client side skips them below
                             // At most one 64 KiB socket read is in flight. Disk and client flush both gate the next read.

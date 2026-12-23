@@ -289,8 +289,12 @@ public final class Upstream implements RequestSender {
             result.completeExceptionally(e);
             return;
         }
-        Runnable retry = allowRetry && isRetryable(request) ? () ->
-                sendAttempt(host, port, tls, requestWire, result, false) : null;
+        // An error and the close that follows it both report a failure; only the first of them sends again.
+        AtomicBoolean retried = new AtomicBoolean();
+        Runnable again = !allowRetry ? null : () -> {
+            if (retried.compareAndSet(false, true)) sendAttempt(host, port, tls, requestWire, result, false);
+        };
+        Runnable retry = isRetryable(request) ? again : null;
         ResolvedProxy resolved = this.resolvedProxy;
         UpstreamProxyConfig proxy = resolved.config();
         H2Key h2Key = tls ? H2Key.of(host, port, proxy, tlsContexts.revision()) : null;
@@ -302,9 +306,14 @@ public final class Upstream implements RequestSender {
                         // Hedef ALPN'de HTTP/1.1 seçti; bu istek henüz tel üzerinden hiç gönderilmediği
                         // için (POST/PUT/DELETE dahil) doğrudan bağımsız bir TLS bağlantısıyla gönderilir.
                         openDirectConnection(host, port, true, request, result, retry, resolved, null, null);
-                    } else if (error != null || !parent.isActive()) {
+                    } else if (error != null) {
                         request.release();
-                        retryOrFail(result, retry, error == null ? new IOException("HTTP/2 connection closed") : error);
+                        retryOrFail(result, retry, error);
+                    } else if (!parent.isActive()) {
+                        // Closed a moment ago and nothing was sent on it: any method may use a new connection.
+                        request.release();
+                        h2Connections.remove(h2Key, pooled);
+                        retryOrFail(result, again, new IOException("HTTP/2 connection closed"));
                     } else {
                         openHttp2Stream(parent, request, result, retry);
                     }
@@ -319,9 +328,14 @@ public final class Upstream implements RequestSender {
                 raced.whenComplete((parent, error) -> {
                     if (error == null && parent == null) {
                         openDirectConnection(host, port, true, request, result, retry, resolved, null, null);
-                    } else if (error != null || !parent.isActive()) {
+                    } else if (error != null) {
                         request.release();
-                        retryOrFail(result, retry, error == null ? new IOException("HTTP/2 connection closed") : error);
+                        retryOrFail(result, retry, error);
+                    } else if (!parent.isActive()) {
+                        // Closed a moment ago and nothing was sent on it: any method may use a new connection.
+                        request.release();
+                        h2Connections.remove(h2Key, raced);
+                        retryOrFail(result, again, new IOException("HTTP/2 connection closed"));
                     } else {
                         openHttp2Stream(parent, request, result, retry);
                     }
@@ -357,7 +371,9 @@ public final class Upstream implements RequestSender {
                             p.addLast(proxyHandler);
                         }
                         if (tls) {
-                            p.addLast(tlsContexts.handler(ch.alloc(), host, port, false));
+                            // Without a pool key the request is written as HTTP/1.1, so HTTP/2 must not be offered.
+                            boolean http1Only = h2Key == null && tlsContexts.refusal(host, "http/1.1") == null;
+                            p.addLast(tlsContexts.handler(ch.alloc(), host, port, http1Only));
                             // ALPN tamamlanmadan önce bağlantı koparsa (TLS handshake hatası/reset
                             // veya üst proxy reddi/EOF), Netty bunu SslHandshakeCompletionEvent,
                             // exceptionCaught ya da doğrudan channelInactive olarak bildirebilir.

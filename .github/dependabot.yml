@@ -8,6 +8,10 @@ updates:
       interval: weekly
     commit-message:
       prefix: ci
+    groups:
+      # init and analyze must run the same version, so they are updated in one pull request.
+      codeql:
+        patterns: ['github/codeql-action*']
 
   - package-ecosystem: gradle
     directory: /

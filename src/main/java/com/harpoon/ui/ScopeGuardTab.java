@@ -126,7 +126,7 @@ final class ScopeGuardTab extends Tab {
         table.getColumns().add(col("Time", 150, r -> TIME.format(Instant.ofEpochMilli(r.ts()))));
         table.getColumns().add(col("Source", 100, AuditLog.Record::source));
         table.getColumns().add(col("Host", 220, AuditLog.Record::host));
-        table.getColumns().add(col("Port", 60, r -> Integer.toString(r.port())));
+        table.getColumns().add(Ui.numeric(col("Port", 60, r -> Integer.toString(r.port()))));
         table.getColumns().add(col("Decision", 90, AuditLog.Record::decision));
         table.getColumns().add(col("Mode", 70, AuditLog.Record::mode));
         table.getColumns().add(col("Override reason", 300, r -> r.overrideReason() == null ? "" : r.overrideReason()));

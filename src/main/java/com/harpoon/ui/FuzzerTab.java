@@ -98,6 +98,9 @@ final class FuzzerTab extends Tab {
     private Charset charset;
     private final Consumer<Entry> sendToRequester;
     private FuzzerEngine.Handle running;
+    /** True from Start until the last answer of the attack is in (or was given up after Stop). */
+    private boolean attacking;
+    private int positionCount;
     private final ComboBox<String> savedAttacks = new ComboBox<>();
     private final Button saveAttack = new Button("Save attack as…");
     private final Button loadAttack = new Button("Load attack");
@@ -115,6 +118,7 @@ final class FuzzerTab extends Tab {
         this.sourceEntryId = source.id();
         this.projectDir = engine.projectDir();
         this.environment = new EnvironmentPicker(engine.environments);
+        environment.combo().valueProperty().addListener((o, old, v) -> refreshPositions());
         pipelineInfo.getStyleClass().add("hint-label");
         this.sendToRequester = sendToRequester;
         setClosable(true);
@@ -155,6 +159,12 @@ final class FuzzerTab extends Tab {
             }
         });
         stop.setDisable(true);
+        // Nothing could stop the attack once its tab is gone.
+        Ui.onTabClosed(this, () -> {
+            if (running != null) {
+                running.cancel();
+            }
+        });
 
         savedAttacks.setPromptText("Saved attacks");
         savedAttacks.setPrefWidth(180);
@@ -171,11 +181,11 @@ final class FuzzerTab extends Tab {
         loadAttack.setDisable(true);
         deleteAttack.setDisable(true);
 
-        table.getColumns().add(column("#", 50, r -> Integer.toString(r.id())));
+        table.getColumns().add(Ui.numeric(column("#", 50, r -> Integer.toString(r.id()))));
         table.getColumns().add(column("Payload", 280, r -> String.join("  |  ", r.payloads())));
-        table.getColumns().add(column("Status", 60, r -> r.status() == 0 ? "error" : Integer.toString(r.status())));
-        table.getColumns().add(column("Size", 70, r -> Integer.toString(r.length())));
-        table.getColumns().add(column("ms", 60, r -> Long.toString(r.durationMillis())));
+        table.getColumns().add(Ui.numeric(column("Status", 60, r -> r.status() == 0 ? "error" : Integer.toString(r.status()))));
+        table.getColumns().add(Ui.numeric(column("Size", 70, r -> Integer.toString(r.length()))));
+        table.getColumns().add(Ui.numeric(column("ms", 60, r -> Long.toString(r.durationMillis()))));
         table.getColumns().add(column("Regex match", 90,
                 r -> r.grepMatch() == null ? "" : (r.grepMatch() ? "match" : "no match")));
         table.getColumns().add(column("Regex extract", 160, r -> r.grepExtract() == null ? "" : r.grepExtract()));
@@ -190,10 +200,9 @@ final class FuzzerTab extends Tab {
         resultFilter.setPromptText("Filter results: payload, status, or grep…");
         resultFilter.textProperty().addListener((o, old, q) -> applyResultFilter());
         matchesOnly.setOnAction(a -> applyResultFilter());
-        HBox.setHgrow(resultFilter, Priority.ALWAYS);
-        resultFilter.setMinWidth(0);
+        resultFilter.setPrefColumnCount(14);
         matchesOnly.setMinWidth(Region.USE_PREF_SIZE);
-        HBox filterBar = new HBox(8, resultFilter, matchesOnly);
+        FlowPane filterBar = new FlowPane(8, 4, resultFilter, matchesOnly);     // wraps next to a wide message view
         filterBar.setPadding(new Insets(4));
         filterBar.setAlignment(Pos.CENTER_LEFT);
         VBox tableBox = new VBox(2, filterBar, table);
@@ -212,6 +221,7 @@ final class FuzzerTab extends Tab {
 
         Label hint = new Label("Mark positions in the request with §markers§ (select text and wrap it manually with the § character).");
         hint.setWrapText(true);
+        hint.setMinHeight(Region.USE_PREF_SIZE);
         VBox templateBox = new VBox(6, hint, requestArea, positionInfo);
         VBox.setVgrow(requestArea, Priority.ALWAYS);
         templateBox.setPadding(new Insets(6));
@@ -255,7 +265,7 @@ final class FuzzerTab extends Tab {
     }
 
     private void saveCurrentAttack() {
-        TextInputDialog dialog = new TextInputDialog("fuzzer-attack");
+        TextInputDialog dialog = Ui.styleDialog(new TextInputDialog("fuzzer-attack"));
         dialog.setTitle("Save Fuzzer attack");
         dialog.setHeaderText("Save this attack definition in the current project");
         dialog.setContentText("Attack name:");
@@ -311,8 +321,7 @@ final class FuzzerTab extends Tab {
     }
 
     private boolean confirmOverwrite(String name) {
-        javafx.scene.control.Alert confirm = new javafx.scene.control.Alert(
-                javafx.scene.control.Alert.AlertType.CONFIRMATION,
+        javafx.scene.control.Alert confirm = Ui.alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
                 "A saved attack named '" + name + "' already exists. Overwrite it?",
                 javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
         confirm.setTitle("Overwrite saved attack");
@@ -348,8 +357,7 @@ final class FuzzerTab extends Tab {
         if (name == null || name.isBlank()) {
             return;
         }
-        javafx.scene.control.Alert confirm = new javafx.scene.control.Alert(
-                javafx.scene.control.Alert.AlertType.CONFIRMATION,
+        javafx.scene.control.Alert confirm = Ui.alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
                 "Delete saved attack '" + name + "'?",
                 javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
         confirm.setTitle("Delete saved attack");
@@ -492,18 +500,19 @@ final class FuzzerTab extends Tab {
         } else {
             environment.show(null);
         }
-        attackEnvironment = envName;
         try {
             t = FuzzerTemplate.parse(templateText);
         } catch (IllegalArgumentException e) {
             // Kullanıcı henüz ikinci § işaretini yazmamış olabilir; mevcut payload kutularını SİLME,
             // yalnızca uyarı göster ve Start butonunu devre dışı bırak.
             positionInfo.setText("Error: " + e.getMessage());
-            start.setDisable(true);
+            positionCount = 0;
+            updateStart();
             return;
         }
         positionInfo.setText(t.positionCount + " position(s) found");
-        start.setDisable(t.positionCount == 0);
+        positionCount = t.positionCount;
+        updateStart();
 
         AttackType type = attackType.getValue();
         boolean sharedList = type == AttackType.SINGLE || type == AttackType.UNIFORM;
@@ -528,10 +537,19 @@ final class FuzzerTab extends Tab {
         }
     }
 
+    /** One attack at a time: editing the request while one runs must not offer Start again. */
+    private void updateStart() {
+        start.setDisable(attacking || positionCount == 0);
+    }
+
     private void startAttack() {
+        refreshPositions();     // the environment's values may have been edited since the request was typed
+        String envName = environment.selected();
+        String templateText = envName == null ? requestArea.getText()
+                : engine.environments.applyText(requestArea.getText(), envName).text();
         FuzzerTemplate t;
         try {
-            t = FuzzerTemplate.parse(requestArea.getText());
+            t = FuzzerTemplate.parse(templateText);
         } catch (IllegalArgumentException e) {
             progress.setText("Error: " + e.getMessage());
             return;
@@ -601,7 +619,9 @@ final class FuzzerTab extends Tab {
         }
 
         results.clear();
-        start.setDisable(true);
+        attackEnvironment = envName;
+        attacking = true;
+        updateStart();
         stop.setDisable(false);
         int total = combos.size();
         int[] done = {0};
@@ -627,8 +647,12 @@ final class FuzzerTab extends Tab {
                     progress.setText(done[0] + " / " + total);
                 }),
                 () -> Platform.runLater(() -> {
-                    start.setDisable(false);
+                    attacking = false;
+                    updateStart();
                     stop.setDisable(true);
+                    if (running != null && running.cancelled().get()) {
+                        progress.setText("Stopped: " + done[0] + " / " + total);
+                    }
                 }));
     }
 

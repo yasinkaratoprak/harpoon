@@ -3,6 +3,7 @@ package com.harpoon.ui;
 import com.harpoon.core.HexDump;
 import com.harpoon.core.JsonTree;
 import com.harpoon.core.PrettyPrint;
+import javafx.animation.PauseTransition;
 import javafx.concurrent.Worker;
 import javafx.geometry.Pos;
 import javafx.geometry.VPos;
@@ -25,6 +26,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
+import javafx.util.Duration;
 
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -113,6 +115,8 @@ final class BodyPane {
     private Mode mode = Mode.RAW;
     private boolean suppressListener;
     private Consumer<String> onRawEdited;
+    /** Parses the body again once typing pauses, so the JSON and Render buttons follow the edited text. */
+    private final PauseTransition editedBodyCheck = new PauseTransition(Duration.millis(200));
 
     // Render'ın gezinme engelleme mekanizması için: true iken loadWorker'ın RUNNING'e geçmesi
     // bizim kendi loadHtml() çağrımızdan kaynaklanıyor demektir; false iken (ör. kullanıcı
@@ -266,6 +270,7 @@ final class BodyPane {
             render();
         });
 
+        editedBodyCheck.setOnFinished(e -> updateRenderAvailability());
         if (editable) {
             area.textProperty().addListener((obs, old, now) -> {
                 if (suppressListener || mode != Mode.RAW) {
@@ -273,6 +278,7 @@ final class BodyPane {
                 }
                 rawText = now;
                 splitRaw();
+                editedBodyCheck.playFromStart();
                 if (onRawEdited != null) {
                     onRawEdited.accept(rawText);
                 }

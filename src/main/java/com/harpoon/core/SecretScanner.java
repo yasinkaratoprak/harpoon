@@ -24,7 +24,7 @@ public final class SecretScanner {
 
     private static final List<Rule> RULES = List.of(
             new Rule("AWS access key (Access Key ID)", Severity.HIGH,
-                    Pattern.compile("AKIA[0-9A-Z]{16}")),
+                    Pattern.compile("(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])")),
             new Rule("Private key block (PEM private key)", Severity.HIGH,
                     Pattern.compile("-----BEGIN (RSA |EC |OPENSSH |DSA |)?PRIVATE KEY-----")),
             new Rule("Slack token", Severity.HIGH,
@@ -32,7 +32,7 @@ public final class SecretScanner {
             new Rule("Google API key", Severity.HIGH,
                     Pattern.compile("AIza[0-9A-Za-z\\-_]{35}")),
             new Rule("GitHub token", Severity.HIGH,
-                    Pattern.compile("gh[pousr]_[A-Za-z0-9]{36}")),
+                    Pattern.compile("gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}")),
             // Her {n,} grubu SINIRLI (n,m} olmalı: sınırsız bir grubun ardından bazı metinlerde HİÇ
             // bulunmayabilecek bir literal "." gelirse, regex motoru grubu bir karakter azaltıp
             // noktayı yeniden aramayı metnin SONUNA kadar tekrarlar (ReDoS) — "eyJ" ile başlayıp
@@ -46,10 +46,13 @@ public final class SecretScanner {
             new Rule("JWT observed (informational, not a leak by itself)", Severity.INFO,
                     Pattern.compile("eyJ[A-Za-z0-9_-]{10,300}\\.[A-Za-z0-9_-]{10,3000}\\.[A-Za-z0-9_-]{10,300}")));
 
-    /** "anahtar=değer" / "anahtar: değer" biçiminde, yüksek entropili değerleri yakalayan genel kural. */
+    /**
+     * "anahtar=değer" / "anahtar: değer" / {@code "anahtar":"değer"} (JSON) biçiminde,
+     * yüksek entropili değerleri yakalayan genel kural.
+     */
     private static final Pattern GENERIC_SECRET = Pattern.compile(
             "(?i)(api[_-]?key|secret|access[_-]?token|auth[_-]?token|password|passwd|client[_-]?secret)"
-                    + "\\s*[:=]\\s*[\"']?([A-Za-z0-9+/_\\-]{20,100})[\"']?");
+                    + "\\\\?[\"']?\\s*[:=]\\s*\\\\?[\"']?([A-Za-z0-9+/_\\-]{20,100})[\"']?");
 
     private static final int MAX_MATCHES_PER_RULE = 20;
 

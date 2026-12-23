@@ -17,6 +17,13 @@ final class StreamingResponse {
     interface Sink { CompletionStage<Void> write(HttpObject object); }
     static CompletableFuture<BodyStore.Stored> send(EventLoopGroup group, ProxyHandler proxy, NetworkControls network, java.util.function.Function<SocketChannel, io.netty.handler.ssl.SslHandler> tlsHandler,
             String host, int port, boolean tls, byte[] wire, BodyStore.Capture capture, Sink sink) {
+        FullHttpRequest request;
+        try {
+            request = RawHttp.parseRequest(wire);
+        } catch (RuntimeException unsendable) { // a rule can break the request line: answered as an error, never connected
+            Thread.ofVirtual().name("body-capture-close").start(() -> { try { capture.close(); } catch (IOException ignored) { } });
+            return CompletableFuture.failedFuture(unsendable);
+        }
         CompletableFuture<BodyStore.Stored> result = new CompletableFuture<>();
         var workers = Executors.newVirtualThreadPerTaskExecutor();
         final class State {
@@ -41,10 +48,12 @@ final class StreamingResponse {
                         pipe.addLast(handler);
                     }
                     pipe.addLast(new ReadTimeoutHandler(60));
+                    InterimFilter interim = new InterimFilter();
                     pipe.addLast(new ChannelInboundHandlerAdapter() {
                         @Override public void channelRead(ChannelHandlerContext ctx, Object value) {
                             if (!(value instanceof ByteBuf buffer)) { ctx.fireChannelRead(value); return; }
-                            byte[] bytes = new byte[buffer.readableBytes()]; buffer.getBytes(buffer.readerIndex(), bytes);
+                            byte[] read = new byte[buffer.readableBytes()]; buffer.getBytes(buffer.readerIndex(), read);
+                            byte[] bytes = interim.accept(read); // recorded without 1xx heads; the client side skips them below
                             // At most one 64 KiB socket read is in flight. Disk and client flush both gate the next read.
                             // A storage error only drops the spool: the client still gets every byte.
                             state.work = state.work.thenRunAsync(() -> capture.appendOrAbandon(bytes), workers);
@@ -58,7 +67,8 @@ final class StreamingResponse {
                             }));
                         }
                     });
-                    pipe.addLast(new HttpClientCodec(16384, 32768, 64 * 1024));
+                    pipe.addLast(new RawRequestTarget());
+                    pipe.addLast(new HttpClientCodec(RawHttp.decoderConfig(64 * 1024), false, false));
                     pipe.addLast(new SimpleChannelInboundHandler<HttpObject>() {
                         @Override protected void channelRead0(ChannelHandlerContext ctx, HttpObject object) {
                             if (object.decoderResult().isFailure()) { state.fail(ctx, new IOException("Malformed upstream response")); return; }
@@ -88,16 +98,17 @@ final class StreamingResponse {
             });
         var connected = network.connect(bootstrap, host, port, proxy != null);
         connected.addListener(f -> {
-            if (!f.isSuccess()) result.completeExceptionally(f.cause());
+            if (!f.isSuccess()) { request.release(); result.completeExceptionally(f.cause()); }
             else {
-                var request = RawHttp.parseRequest(wire);
                 // Dedicated stream; no hidden automatic replay and no cross-request pooling. The request goes as the
                 // aggregate path sends it (no injected "Connection: close", which servers echo and which would then
                 // close the browser's keep-alive connection too); this connection is closed when the stream ends.
                 connected.channel().writeAndFlush(request).addListener(sent -> {
-                    if (!sent.isSuccess()) result.completeExceptionally(sent.cause());
-                    else connected.channel().read();
+                    if (!sent.isSuccess() && !state.terminal) result.completeExceptionally(sent.cause());
                 });
+                // Read while the request is still going out: a server may answer (413, 401) without reading the body,
+                // and then the write never completes.
+                connected.channel().read();
             }
         });
         result.whenComplete((value, error) -> {

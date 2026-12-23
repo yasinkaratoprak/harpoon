@@ -66,7 +66,7 @@ final class CrawlerTab extends Tab {
     private final Label progress = new Label();
 
     private final ObservableList<CrawlerEngine.Discovered> rows = FXCollections.observableArrayList();
-    private final TableView<CrawlerEngine.Discovered> table = new TableView<>(rows);
+    private final TableView<CrawlerEngine.Discovered> table = new TableView<>();
     /** URL -> satır indeksi; aynı adres tekrar bildirilince satırı yeniden ekleme yerine günceller. */
     private final Map<String, Integer> rowIndex = new HashMap<>();
 
@@ -100,9 +100,10 @@ final class CrawlerTab extends Tab {
 
         table.getColumns().add(column("URL", 380, CrawlerEngine.Discovered::url));
         table.getColumns().add(column("Host", 170, CrawlerEngine.Discovered::host));
-        table.getColumns().add(column("Depth", 70, d -> Integer.toString(d.depth())));
-        table.getColumns().add(column("Status", 90, CrawlerTab::formatStatus));
+        table.getColumns().add(Ui.numeric(column("Depth", 70, d -> Integer.toString(d.depth()))));
+        table.getColumns().add(Ui.numeric(column("Status", 90, CrawlerTab::formatStatus)));
         table.getColumns().add(column("Visited", 70, d -> d.visited() ? "yes" : "no"));
+        Ui.sortable(table, rows);
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
         table.setPlaceholder(Ui.placeholder("No URLs crawled yet. Enter a host in Scope and click 'Start crawl'."));
@@ -168,29 +169,40 @@ final class CrawlerTab extends Tab {
             return;
         }
 
+        start.setDisable(true);
         ScanJob.Crawl seed = new ScanJob.Crawl(h, p, tls.isSelected(), path, mp, md);
         try {
             engine.scans.submitCrawl(null, ScanProfile.SAFE_ACTIVE, seed, false)
-                    .whenComplete((job, err) -> Platform.runLater(() -> {
-                        if (err != null) {
-                            Throwable c = err.getCause() != null ? err.getCause() : err;
-                            Ui.showAlert(Alert.AlertType.WARNING, c.getMessage());
-                            return;
+                    .whenComplete((job, err) -> {
+                        // Listen before the UI thread gets its turn: a small crawl can be over by then.
+                        if (err == null) {
+                            engine.scans.watchCrawl(job.id(), d -> Platform.runLater(() -> {
+                                upsert(d);
+                                updateProgress();
+                            }));
                         }
-                        jobId = job.id();
-                        // Keşfedilen linkler canlı olarak bu işten dinlenir (başka crawl işleri listeyi kirletmesin).
-                        engine.scans.watchCrawl(jobId, d -> Platform.runLater(() -> {
-                            upsert(d);
-                            updateProgress();
-                        }));
-                        start.setDisable(true);
-                        stop.setDisable(false);
-                        progress.setText("Crawl queued…");
-                    }));
+                        Platform.runLater(() -> crawlSubmitted(job, err));
+                    });
         } catch (IllegalStateException ex) {
             // Ör. kapsam dışı/boş kapsam seed'i: tarama başlatılmaz.
+            start.setDisable(false);
             Ui.showAlert(Alert.AlertType.WARNING, ex.getMessage());
         }
+    }
+
+    private void crawlSubmitted(ScanJob job, Throwable err) {
+        if (err != null) {
+            start.setDisable(false);
+            Throwable c = err.getCause() != null ? err.getCause() : err;
+            Ui.showAlert(Alert.AlertType.WARNING, c.getMessage());
+            return;
+        }
+        jobId = job.id();
+        stop.setDisable(false);
+        progress.setText("Crawl queued…");
+        // The end of a crawl that finished before its id was known here was not recognised as this tab's: look again.
+        engine.scans.job(jobId).filter(now -> now.state().terminal())
+                .ifPresent(ended -> Platform.runLater(() -> onJobEvent(ended)));
     }
 
     private void startBrowser(String host, int port, String path, int pages, int depth) {

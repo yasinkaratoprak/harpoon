@@ -345,7 +345,7 @@ final class ChecklistTab extends Tab {
         if (it == null) {
             return;
         }
-        TextInputDialog dialog = new TextInputDialog();
+        TextInputDialog dialog = Ui.styleDialog(new TextInputDialog());
         dialog.setTitle("Link History Entry");
         dialog.setHeaderText("Add History Entry ID for " + it.getId());
         dialog.setContentText("History ID (#):");

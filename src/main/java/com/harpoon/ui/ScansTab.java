@@ -13,6 +13,7 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
@@ -21,6 +22,7 @@ import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextInputDialog;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.Region;
@@ -60,10 +62,10 @@ final class ScansTab extends Tab {
         table.getColumns().add(col("Profile", 110, j -> j.profile().name()));
         table.getColumns().add(stateColumn());
         table.getColumns().add(progressColumn());
-        table.getColumns().add(col("Requests", 80, j -> Long.toString(j.requests())));
-        table.getColumns().add(col("Findings", 80, j -> Integer.toString(j.issues())));
-        table.getColumns().add(col("Skipped", 75, j -> j.skipped() == 0 ? "" : Integer.toString(j.skipped())));
-        table.getColumns().add(col("Errors", 65, j -> j.errors() == 0 ? "" : Integer.toString(j.errors())));
+        table.getColumns().add(Ui.numeric(col("Requests", 80, j -> Long.toString(j.requests()))));
+        table.getColumns().add(Ui.numeric(col("Findings", 80, j -> Integer.toString(j.issues()))));
+        table.getColumns().add(Ui.numeric(col("Skipped", 75, j -> j.skipped() == 0 ? "" : Integer.toString(j.skipped()))));
+        table.getColumns().add(Ui.numeric(col("Errors", 65, j -> j.errors() == 0 ? "" : Integer.toString(j.errors()))));
         table.getColumns().add(col("Elapsed", 85, ScansTab::elapsed));
         table.getColumns().add(col("Note", 260, j -> j.message()));
 
@@ -266,12 +268,15 @@ final class ScansTab extends Tab {
         detail.getStyleClass().add("hint-label");
         picker.getSelectionModel().selectedItemProperty().addListener((o, was, is) ->
                 detail.setText(is == null ? "" : is.summary() + (is.requiresConfirmation() ? "  ⚠ needs confirmation" : "")));
-        dialog.getDialogPane().setContent(new VBox(8, Ui.labeled("Profile", picker), detail));
+        CheckBox customChecks = new CheckBox("Also run the enabled custom checks (Analysis → Checks)");
+        customChecks.setTooltip(new Tooltip("Passive checks read the stored response. Active checks send requests of "
+                + "their own: only those marked safe, on GET/HEAD, within this job's rate and request budget."));
+        dialog.getDialogPane().setContent(new VBox(8, Ui.labeled("Profile", picker), detail, customChecks));
         Ui.styleDialog(dialog);
         if (dialog.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) {
             return;
         }
-        ScanProfile profile = picker.getValue();
+        ScanProfile profile = picker.getValue().withCustomChecks(customChecks.isSelected());
         boolean confirmed = !profile.requiresConfirmation() || confirmAggressive(profile);
         if (profile.requiresConfirmation() && !confirmed) {
             return;

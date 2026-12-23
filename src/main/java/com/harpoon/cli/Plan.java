@@ -63,13 +63,15 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
         }
     }
 
-    public record PassiveScan(long timeoutMs) implements Step {
+    /** @param customChecks also run the enabled passive custom checks */
+    public record PassiveScan(long timeoutMs, boolean customChecks) implements Step {
         public String type() {
             return "passive-scan";
         }
     }
 
-    public record ActiveScan(long timeoutMs, String profile) implements Step {
+    /** @param customChecks also run the enabled custom checks; active ones only when marked safe, on GET/HEAD */
+    public record ActiveScan(long timeoutMs, String profile, boolean customChecks) implements Step {
         public String type() {
             return "active-scan";
         }
@@ -160,8 +162,9 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
             case "crawl" -> new Crawl(timeout, required(node, "url", path),
                     requireInt(node, "maxPages", 20, false, path),
                     requireInt(node, "maxDepth", 3, false, path));
-            case "passive-scan" -> new PassiveScan(timeout);
-            case "active-scan" -> new ActiveScan(timeout, profile(node, path));
+            case "passive-scan" -> new PassiveScan(timeout, requireBoolean(node, "customChecks", path));
+            case "active-scan" -> new ActiveScan(timeout, profile(node, path),
+                    requireBoolean(node, "customChecks", path));
             case "export" -> new Export(timeout, exportFormat(node, path), required(node, "file", path));
             case "wait" -> new Wait(timeout, requireLong(node, "ms", 0, path));
             case "action" -> new Action(timeout, actionType(node, path), target(node, path), params(node, path));
@@ -186,6 +189,18 @@ public record Plan(int requestBudget, Severity failOn, List<Step> steps) {
             throw new PlanException(path + "." + field + ": must be a non-negative integer, got " + value);
         }
         return value;
+    }
+
+    /** Reads an optional boolean field (default false); a present value must be a JSON boolean, not a string. */
+    private static boolean requireBoolean(JsonNode node, String field, String path) {
+        JsonNode v = node.get(field);
+        if (v == null || v.isNull()) {
+            return false;
+        }
+        if (!v.isBoolean()) {
+            throw new PlanException(path + "." + field + ": expected true or false, got " + v);
+        }
+        return v.asBoolean();
     }
 
     /** Reads an optional {@code long} field; a present value must be a JSON integer, not a string or a fraction. */

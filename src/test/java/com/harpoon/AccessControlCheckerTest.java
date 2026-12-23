@@ -57,6 +57,29 @@ class AccessControlCheckerTest {
         group.shutdownGracefully();
     }
 
+    /** Every Cookie line is replaced: a leftover one would keep the first user's session and fake an IDOR. */
+    @Test
+    void anIdentityReplacesEveryHeaderOfThatName() throws Exception {
+        server.createContext("/two", ex -> {
+            boolean owner = ex.getRequestHeaders().getOrDefault("Cookie", List.of()).toString().contains("session=A");
+            byte[] b = (owner ? "{\"order\":42}" : "{}").getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(owner ? 200 : 401, b.length);
+            try (var os = ex.getResponseBody()) {
+                os.write(b);
+            }
+        });
+        byte[] req = "GET /two HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: lang=en\r\nCookie: session=A\r\n\r\n"
+                .getBytes(StandardCharsets.ISO_8859_1);
+        Scope scope = new Scope();
+        scope.add("127.0.0.1");
+        AccessControlChecker.Report r = new AccessControlChecker(upstream, scope)
+                .check(new Entry(1, 0, false, "127.0.0.1", port, "GET", "/two", 200, req, null, 0),
+                        List.of(new Identity("C", "Cookie: session=C"))).get(10, TimeUnit.SECONDS);
+        assertEquals(200, r.baselineStatus());
+        assertEquals(401, r.perIdentity().get(0).status());
+        assertFalse(r.perIdentity().get(0).suspiciousAccess(), r.perIdentity().get(0).note());
+    }
+
     private Entry baseline() {
         byte[] req = ("GET /orders/42 HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: session=A\r\nConnection: close\r\n\r\n")
                 .getBytes(StandardCharsets.ISO_8859_1);

@@ -17,6 +17,8 @@ import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http2.Http2FrameCodecBuilder;
 import io.netty.handler.codec.http2.Http2GoAwayFrame;
 import io.netty.handler.codec.http2.Http2MultiplexHandler;
+import io.netty.handler.codec.http2.Http2Settings;
+import io.netty.handler.codec.http2.Http2SettingsFrame;
 import io.netty.handler.codec.http2.Http2StreamChannelBootstrap;
 import io.netty.handler.codec.http2.Http2StreamFrameToHttpObjectCodec;
 import io.netty.handler.proxy.HttpProxyHandler;
@@ -32,6 +34,7 @@ import java.net.InetSocketAddress;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -41,7 +44,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Upstream implements RequestSender {
 
     static final int MAX_BODY = 64 * 1024 * 1024;
+    /**
+     * HTTP/2 settings for both sides of the proxy. Netty's default header list limit of 8 KiB is below what browsers and
+     * targets send (large cookies, tokens, CSP); an over-long list ends the stream or the whole connection.
+     */
+    static Http2Settings http2Settings() {
+        return Http2Settings.defaultSettings().maxHeaderListSize(65_536);
+    }
+
     private static final int DEFAULT_READ_TIMEOUT_SECONDS = 60;
+    /** How long requests wait for a new HTTP/2 connection's SETTINGS (always its first frame) before using it anyway. */
+    private static final int SETTINGS_WAIT_SECONDS = 5;
 
     private final EventLoopGroup group;
     private volatile TlsContexts tlsContexts;
@@ -424,7 +437,8 @@ public final class Upstream implements RequestSender {
     }
 
     private void configureHttp1Client(io.netty.channel.ChannelPipeline p, CompletableFuture<byte[]> result) {
-        p.addLast(new HttpClientCodec(16384, 32768, 8192));
+        p.addLast(new RawRequestTarget());
+        p.addLast(new HttpClientCodec(RawHttp.decoderConfig(8192), false, false));
         p.addLast(new ReadTimeoutHandler(readTimeoutSeconds));
         p.addLast(new HttpObjectAggregator(MAX_BODY));
         p.addLast(new Collector(result, false));
@@ -434,7 +448,9 @@ public final class Upstream implements RequestSender {
     private void configureHttp2Client(ChannelHandlerContext ctx, H2Key key, CompletableFuture<Channel> ready,
                                       FullHttpRequest request, CompletableFuture<byte[]> result, Runnable retry) {
         var parent = ctx.channel();
-        parent.pipeline().addLast(Http2FrameCodecBuilder.forClient().build());
+        // Streams above the target's MAX_CONCURRENT_STREAMS wait for a free one instead of failing.
+        parent.pipeline().addLast(Http2FrameCodecBuilder.forClient().initialSettings(http2Settings())
+                .encoderEnforceMaxConcurrentStreams(true).build());
         // GOAWAY mevcut stream'lerin bitmesine izin verir ama yeni stream kabul edilmez. Bu parent'ı
         // havuzdan anında çıkarıyoruz; böylece sonraki istek yeni bir h2 bağlantısına gider.
         parent.pipeline().addLast(new SimpleChannelInboundHandler<Http2GoAwayFrame>() {
@@ -443,9 +459,19 @@ public final class Upstream implements RequestSender {
                 goAwayCtx.fireChannelRead(frame.retain());
             }
         });
+        parent.pipeline().addLast(new SimpleChannelInboundHandler<Http2SettingsFrame>() {
+            @Override protected void channelRead0(ChannelHandlerContext settingsCtx, Http2SettingsFrame frame) {
+                ready.complete(parent);
+                settingsCtx.fireChannelRead(frame);
+            }
+        });
         parent.pipeline().addLast(new Http2MultiplexHandler(new ChannelInboundHandlerAdapter()));
-        parent.closeFuture().addListener(ignored -> h2Connections.remove(key, ready));
-        ready.complete(parent);
+        parent.closeFuture().addListener(ignored -> {
+            h2Connections.remove(key, ready);
+            ready.completeExceptionally(new IOException("HTTP/2 connection closed")); // no effect once it was shared
+        });
+        // This request goes at once; the ones waiting to share the connection start when its limits are known.
+        parent.eventLoop().schedule(() -> ready.complete(parent), SETTINGS_WAIT_SECONDS, TimeUnit.SECONDS);
         openHttp2Stream(parent, request, result, retry);
     }
 
@@ -498,6 +524,13 @@ public final class Upstream implements RequestSender {
 
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, FullHttpResponse res) {
+            if (res.decoderResult().isFailure()) {
+                // The decoder stops at the damage, so what it hands over (a 200 without a body, say) is not the answer.
+                result.completeExceptionally(new IOException("Malformed upstream response: "
+                        + res.decoderResult().cause().getMessage(), res.decoderResult().cause()));
+                ctx.close();
+                return;
+            }
             int code = res.status().code();
             if (code >= 100 && code < 200 && code != 101) {
                 // 100 Continue / 102 Processing / 103 Early Hints gibi ara bilgilendirme yanıtlarını atla;

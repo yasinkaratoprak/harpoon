@@ -4,6 +4,8 @@ import com.harpoon.core.Entry;
 import com.harpoon.core.HttpParts;
 import com.harpoon.core.RawHttp;
 import javafx.animation.PauseTransition;
+import javafx.collections.ObservableList;
+import javafx.collections.transformation.SortedList;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -15,7 +17,10 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.Tab;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.TextInputControl;
 import javafx.scene.control.TextInputDialog;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
@@ -37,6 +42,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -471,6 +477,19 @@ final class Ui {
         tab.setContextMenu(menu);
     }
 
+    /**
+     * Runs {@code cleanup} when {@code tab} leaves its TabPane, however it was closed. {@code Tab.CLOSED_EVENT} is not
+     * enough: JavaFX sends it only for the tab's own X button, and only when an {@code onClosed} handler is set; the
+     * Ctrl/Cmd+W shortcut and the "Close tab" menu item remove the tab from the list directly.
+     */
+    static void onTabClosed(Tab tab, Runnable cleanup) {
+        tab.tabPaneProperty().addListener((o, before, now) -> {
+            if (before != null && now == null) {
+                cleanup.run();
+            }
+        });
+    }
+
     /** Verilen diyaloğa aktif Mızrak temasını (koyu/açık) uygular. */
     static <T extends Dialog<?>> T styleDialog(T dialog) {
         Theme.load().applyTo(dialog);
@@ -498,6 +517,7 @@ final class Ui {
         Label l = new Label(text);
         l.setWrapText(true);
         l.getStyleClass().add("hint-label");
+        l.setMinHeight(Region.USE_PREF_SIZE);   // a VBox that runs out of height would cut it to one line with "…"
         return l;
     }
 
@@ -554,6 +574,63 @@ final class Ui {
         };
         c.getStyleClass().add(cls);
         return c;
+    }
+
+    /**
+     * An editor for a stored text that can be stored again while the user types. A newer version of the same item
+     * replaces only what the user has not touched: text typed since the last {@link #show} stays, with its caret.
+     */
+    static final class DraftText {
+        private final TextInputControl field;
+        private String loaded = "";
+
+        DraftText(TextInputControl field) {
+            this.field = field;
+        }
+
+        void show(String stored, boolean sameItem) {
+            boolean edited = sameItem && !loaded.equals(field.getText());
+            loaded = stored == null ? "" : stored;
+            if (!edited && !loaded.equals(field.getText())) {
+                field.setText(loaded);
+                loaded = field.getText();       // the control drops characters it cannot show (for example CR)
+            }
+        }
+    }
+
+    /** Orders cell texts by numeric value; texts that are not a number ("-", "error", "") come before every number. */
+    static final Comparator<String> NUMERIC = (a, b) -> {
+        double x = number(a);
+        double y = number(b);
+        return Double.isNaN(x) && Double.isNaN(y) ? String.valueOf(a).compareTo(String.valueOf(b))
+                : Double.isNaN(x) ? -1 : Double.isNaN(y) ? 1 : Double.compare(x, y);
+    };
+
+    private static double number(String s) {
+        if (s == null || s.isEmpty() || !(Character.isDigit(s.charAt(0)) || s.charAt(0) == '-')) {
+            return Double.NaN;
+        }
+        try {
+            return Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return Double.NaN;      // text such as "-" or "3 pages": sorted with the non-numbers
+        }
+    }
+
+    /** Makes a text column that shows numbers sort by value ("90" before "1000"), not by character. */
+    static <T> TableColumn<T, String> numeric(TableColumn<T, String> column) {
+        column.setComparator(NUMERIC);
+        return column;
+    }
+
+    /**
+     * Shows {@code rows} in {@code table} through a {@link SortedList}: a click on a column header sorts the view and
+     * new rows keep the order, while {@code rows} itself keeps its own order for code that addresses it by index.
+     */
+    static <T> void sortable(TableView<T> table, ObservableList<T> rows) {
+        SortedList<T> sorted = new SortedList<>(rows);
+        sorted.comparatorProperty().bind(table.comparatorProperty());
+        table.setItems(sorted);
     }
 
     /** Çok büyük gövdeler arayüzü dondurmasın diye gösterimi keser. */

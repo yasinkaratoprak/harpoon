@@ -60,7 +60,7 @@ final class AccessControlTab extends Tab {
     private final javafx.collections.transformation.FilteredList<AccessControlChecker.IdentityResult> shownResults =
             new javafx.collections.transformation.FilteredList<>(results);
     private final CheckBox suspiciousOnly = new CheckBox("Show suspicious only");
-    private final TableView<AccessControlChecker.IdentityResult> table = new TableView<>(shownResults);
+    private final TableView<AccessControlChecker.IdentityResult> table = new TableView<>();
     /** Baseline'ın geldiği History kaydı (0 = yok); kapsam kapısının denetim kaydına yazılır. */
     private long sourceEntryId;
     private final BodyPane reqDetail = new BodyPane(false);
@@ -120,7 +120,7 @@ final class AccessControlTab extends Tab {
         VBox tableBox = new VBox(2, testBar, table);
         VBox.setVgrow(table, Priority.ALWAYS);
 
-        SplitPane detailSplit = new SplitPane(Ui.titled("Sent Request", reqDetail), Ui.titled("Received Response", resDetail));
+        SplitPane detailSplit = new SplitPane(Ui.titled("Request", reqDetail), Ui.titled("Response", resDetail));
         SplitPane bottomSplit = new SplitPane(tableBox, detailSplit);
         bottomSplit.setDividerPositions(0.45);
 
@@ -208,9 +208,9 @@ final class AccessControlTab extends Tab {
 
     private void buildTable() {
         table.getColumns().add(column("Identity", 140, AccessControlChecker.IdentityResult::identityName));
-        table.getColumns().add(column("Status", 70,
-                r -> r.status() == 0 ? "-" : Integer.toString(r.status())));
-        table.getColumns().add(column("Size", 80, r -> Integer.toString(r.length())));
+        table.getColumns().add(Ui.numeric(column("Status", 70,
+                r -> r.status() == 0 ? "-" : Integer.toString(r.status()))));
+        table.getColumns().add(Ui.numeric(column("Size", 80, r -> Integer.toString(r.length()))));
 
         TableColumn<AccessControlChecker.IdentityResult, AccessControlChecker.IdentityResult> suspiciousCol =
                 new TableColumn<>("Suspicious");
@@ -238,6 +238,7 @@ final class AccessControlTab extends Tab {
         table.getColumns().add(suspiciousCol);
 
         table.getColumns().add(column("Note", 320, AccessControlChecker.IdentityResult::note));
+        Ui.sortable(table, shownResults);
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
         table.setPlaceholder(Ui.placeholder("No access control test results yet. Click Run test."));
@@ -305,6 +306,7 @@ final class AccessControlTab extends Tab {
             nameField.setPrefColumnCount(14);
             headerArea.setPrefRowCount(3);
             headerArea.setPrefColumnCount(42);
+            headerArea.setMinWidth(0);      // gives way to the Remove button in a narrow window
             headerArea.setPromptText("Cookie: session=...\nAuthorization: Bearer ...");
             headerArea.setText(headerBlock);
             Button remove = new Button("Remove");
@@ -314,10 +316,10 @@ final class AccessControlTab extends Tab {
                 identityList.getChildren().remove(this);
             });
             setAlignment(Pos.CENTER_LEFT);
-            getChildren().addAll(
-                    new VBox(2, new Label("Name"), nameField),
-                    new VBox(2, new Label("Headers"), headerArea),
-                    remove);
+            VBox headers = new VBox(2, new Label("Headers"), headerArea);
+            headers.setMinWidth(0);
+            HBox.setHgrow(headers, Priority.ALWAYS);
+            getChildren().addAll(new VBox(2, new Label("Name"), nameField), headers, remove);
         }
 
         String name() {

@@ -26,11 +26,13 @@ import java.util.regex.PatternSyntaxException;
  * @param extendedInsertionPoints also probe JSON, XML, multipart, cookie, header and path insertion points
  * @param skipPathPattern         regex; targets and links whose path matches are never requested ("" = none)
  * @param requiresConfirmation    the user must confirm before a job with this profile starts
+ * @param customChecks            also run the enabled custom checks: passive ones on the stored response and, when the
+ *                                profile sends traffic, the active ones marked safe on GET/HEAD requests
  */
 public record ScanProfile(String id, String name, String description, List<String> methods, int maxBodyBytes,
                           double requestsPerSecond, int burst, int maxConcurrentPerHost, int requestBudget,
                           long oobWaitMillis, boolean destructive, boolean extendedInsertionPoints,
-                          String skipPathPattern, boolean requiresConfirmation) {
+                          String skipPathPattern, boolean requiresConfirmation, boolean customChecks) {
 
     public static final double MAX_RPS = 50;
 
@@ -60,6 +62,16 @@ public record ScanProfile(String id, String name, String description, List<Strin
                 skipPathPattern = "";
             }
         }
+    }
+
+    /** A profile without custom checks, as every built-in one is. */
+    public ScanProfile(String id, String name, String description, List<String> methods, int maxBodyBytes,
+                       double requestsPerSecond, int burst, int maxConcurrentPerHost, int requestBudget,
+                       long oobWaitMillis, boolean destructive, boolean extendedInsertionPoints,
+                       String skipPathPattern, boolean requiresConfirmation) {
+        this(id, name, description, methods, maxBodyBytes, requestsPerSecond, burst, maxConcurrentPerHost,
+                requestBudget, oobWaitMillis, destructive, extendedInsertionPoints, skipPathPattern,
+                requiresConfirmation, false);
     }
 
     private static final List<String> SAFE_METHODS = List.of("GET", "HEAD");
@@ -119,36 +131,45 @@ public record ScanProfile(String id, String name, String description, List<Strin
 
     public ScanProfile withRate(double rps, int burst) {
         return new ScanProfile(id, name, description, methods, maxBodyBytes, rps, burst, maxConcurrentPerHost,
-                requestBudget, oobWaitMillis, destructive, extendedInsertionPoints, skipPathPattern, requiresConfirmation);
+                requestBudget, oobWaitMillis, destructive, extendedInsertionPoints, skipPathPattern,
+                requiresConfirmation, customChecks);
     }
 
     public ScanProfile withConcurrency(int perHost) {
         return new ScanProfile(id, name, description, methods, maxBodyBytes, requestsPerSecond, burst, perHost,
-                requestBudget, oobWaitMillis, destructive, extendedInsertionPoints, skipPathPattern, requiresConfirmation);
+                requestBudget, oobWaitMillis, destructive, extendedInsertionPoints, skipPathPattern,
+                requiresConfirmation, customChecks);
     }
 
     public ScanProfile withBudget(int requests) {
         return new ScanProfile(id, name, description, methods, maxBodyBytes, requestsPerSecond, burst,
                 maxConcurrentPerHost, requests, oobWaitMillis, destructive, extendedInsertionPoints, skipPathPattern,
-                requiresConfirmation);
+                requiresConfirmation, customChecks);
     }
 
     public ScanProfile withOobWait(long millis) {
         return new ScanProfile(id, name, description, methods, maxBodyBytes, requestsPerSecond, burst,
                 maxConcurrentPerHost, requestBudget, millis, destructive, extendedInsertionPoints, skipPathPattern,
-                requiresConfirmation);
+                requiresConfirmation, customChecks);
+    }
+
+    public ScanProfile withCustomChecks(boolean enabled) {
+        return new ScanProfile(id, name, description, methods, maxBodyBytes, requestsPerSecond, burst,
+                maxConcurrentPerHost, requestBudget, oobWaitMillis, destructive, extendedInsertionPoints, skipPathPattern,
+                requiresConfirmation, enabled);
     }
 
     /** One line for tables: "GET/HEAD · 4/s · burst 1 · 1 per host · 2000 requests". */
     public String summary() {
         if (!sendsTraffic()) {
-            return "no traffic";
+            return "no traffic" + (customChecks ? " · custom checks" : "");
         }
         String rate = requestsPerSecond == Math.rint(requestsPerSecond)
                 ? Long.toString((long) requestsPerSecond) : String.format(Locale.ROOT, "%.1f", requestsPerSecond);
         return String.join("/", methods) + " · " + rate + "/s · burst " + burst + " · " + maxConcurrentPerHost
                 + " per host · " + requestBudget + " requests" + (oobWaitMillis > 0 ? " · OOB" : "")
-                + (destructive ? " · state-changing" : "");
+                + (destructive ? " · state-changing" : "")
+                + (customChecks ? " · custom checks" : "");
     }
 
     @Override
@@ -174,6 +195,7 @@ public record ScanProfile(String id, String name, String description, List<Strin
         m.put("extendedInsertionPoints", extendedInsertionPoints);
         m.put("skipPathPattern", skipPathPattern);
         m.put("requiresConfirmation", requiresConfirmation);
+        m.put("customChecks", customChecks);
         return Json.write(m);
     }
 
@@ -198,6 +220,7 @@ public record ScanProfile(String id, String name, String description, List<Strin
                 n.path("maxConcurrentPerHost").asInt(d.maxConcurrentPerHost()),
                 n.path("requestBudget").asInt(d.requestBudget()), n.path("oobWaitMillis").asLong(0),
                 n.path("destructive").asBoolean(false), n.path("extendedInsertionPoints").asBoolean(false),
-                n.path("skipPathPattern").asText(""), n.path("requiresConfirmation").asBoolean(false));
+                n.path("skipPathPattern").asText(""), n.path("requiresConfirmation").asBoolean(false),
+                n.path("customChecks").asBoolean(false));
     }
 }

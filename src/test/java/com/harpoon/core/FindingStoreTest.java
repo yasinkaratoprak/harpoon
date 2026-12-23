@@ -439,4 +439,18 @@ class FindingStoreTest {
         }
         assertEquals(2, FindingStore.open(dir).all().size());
     }
+
+    @Test
+    void savingOneFindingDoesNotReadTheRowsOfAllOthers() throws Exception {
+        Path db = dir.resolve(FindingStore.DB_FILE);
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db); Statement s = c.createStatement()) {
+            FindingStore.migrate(c);
+            for (String table : List.of("instances", "evidence", "notes", "attachments")) {
+                try (ResultSet rs = s.executeQuery("EXPLAIN QUERY PLAN DELETE FROM " + table + " WHERE finding_id = 1")) {
+                    assertTrue(rs.next());
+                    assertTrue(rs.getString("detail").startsWith("SEARCH"), rs.getString("detail"));
+                }
+            }
+        }
+    }
 }

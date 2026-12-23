@@ -44,7 +44,7 @@ public final class FindingStore {
 
     public static final String DB_FILE = "findings.db";
     public static final String EVIDENCE_DIR = "evidence";
-    static final int SCHEMA_VERSION = 3;
+    static final int SCHEMA_VERSION = 4;
     /**
      * A finding keeps at most this many evidence snapshots from scanners. The same passive issue is seen again on
      * every visit of a URL; without a limit each visit would store another full request/response copy. Further
@@ -503,8 +503,15 @@ public final class FindingStore {
             if (version < 3) {
                 // v3: the role of an evidence snapshot; snapshots stored before it have none
                 s.execute("ALTER TABLE evidence ADD COLUMN label TEXT NOT NULL DEFAULT ''");
-                s.execute("PRAGMA user_version=" + SCHEMA_VERSION);
             }
+            if (version < 4) {
+                // v4: every write of a finding looks its rows up by finding (highlights: by snapshot)
+                for (String table : List.of("instances", "evidence", "notes", "attachments")) {
+                    s.execute("CREATE INDEX IF NOT EXISTS " + table + "_finding ON " + table + "(finding_id)");
+                }
+                s.execute("CREATE INDEX IF NOT EXISTS highlights_evidence ON highlights(evidence_id)");
+            }
+            s.execute("PRAGMA user_version=" + SCHEMA_VERSION);
             s.execute("COMMIT");
         }
     }

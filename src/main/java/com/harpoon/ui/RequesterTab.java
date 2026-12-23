@@ -60,6 +60,10 @@ final class RequesterTab extends Tab {
     /** Switches to the byte-exact HTTP/1.1 view (visible CR/LF, dedicated connection, write and connection control). */
     private final javafx.scene.control.ToggleButton rawToggle = new javafx.scene.control.ToggleButton("Raw (byte-exact)");
     private RawH1Pane rawPane;
+    private final Button cancelSend = new Button("Cancel");
+    /** The request sent from the normal editor that has no result yet. */
+    private java.util.concurrent.CompletableFuture<byte[]> inFlight;
+    private boolean closed;
     /** One-shot scope override reason for the next Send only (set by the override dialog, then cleared). */
     private String pendingOverride;
     /** The History entry this tab was opened from (0 = none): the scope guard audits it with every request sent here. */
@@ -132,7 +136,6 @@ final class RequesterTab extends Tab {
             String hostSnapshot = host.getText().trim();
             String portSnapshot = port.getText().trim();
             boolean tlsSnapshot = tls.isSelected();
-            send.setDisable(true);
             status.setText("Sending…");
             long t0 = System.currentTimeMillis();
             byte[] wire = RawHttp.fromView(reqTextSnapshot, charset);
@@ -184,9 +187,28 @@ final class RequesterTab extends Tab {
             pendingOverride = null;
             java.util.concurrent.CompletableFuture<byte[]> sent = ScopeGuard.withEntry(sourceEntryId,
                     () -> override == null ? go.get() : ScopeGuard.withOverride(override, go));
-            sent.whenComplete((res, err) ->
+            inFlight = sent;
+            updateSendState();
+            int shownWhenSent = historyIndex;
+            sent.whenComplete((res, sendError) -> {
+                    // Decompressing and decoding a large body takes long enough to freeze the window: not on its thread.
+                    RawHttp.View decoded = null;
+                    Throwable failure = sendError;
+                    if (failure == null) {
+                        try {
+                            decoded = RawHttp.toView(res, true);
+                        } catch (RuntimeException e) {
+                            failure = e;
+                        }
+                    }
+                    RawHttp.View resView = decoded;
+                    Throwable err = failure;
                     Platform.runLater(() -> {
-                        send.setDisable(false);
+                        inFlight = null;
+                        updateSendState();
+                        if (closed) {
+                            return;
+                        }
                         long ms = System.currentTimeMillis() - t0;
                         ScopeGuard.BlockedException blocked = ScopeOverrideDialog.blocked(err);
                         if (blocked != null) {
@@ -199,23 +221,36 @@ final class RequesterTab extends Tab {
                             }
                             return;
                         }
+                        // The user went to another exchange while waiting: that one stays, the new one is behind "Next".
+                        boolean show = historyIndex == shownWhenSent;
+                        HistoryItem item;
                         if (err != null) {
-                            String errMsg = "Error: " + Ui.message(err);
-                            String st = "Failed (" + ms + " ms)";
-                            response.showPlain(errMsg);
-                            status.setText(st);
-                            pushHistory(new HistoryItem(hostSnapshot, portSnapshot, tlsSnapshot,
-                                    reqTextSnapshot, null, errMsg, st, sentWire.get()));
+                            boolean cancelled = sent.isCancelled();
+                            String errMsg = cancelled ? "Cancelled. The target may already have received the request."
+                                    : "Error: " + Ui.message(err);
+                            String st = (cancelled ? "Cancelled (" : "Failed (") + ms + " ms)";
+                            item = new HistoryItem(hostSnapshot, portSnapshot, tlsSnapshot, reqTextSnapshot, null, errMsg, st,
+                                    sentWire.get());
+                            if (show) {
+                                response.showPlain(errMsg);
+                            }
                         } else {
-                            var resView = RawHttp.toView(res, true);
                             String st = res.length + " bytes, " + ms + " ms";
-                            response.showView(resView);
-                            status.setText(st);
-                            pushHistory(new HistoryItem(hostSnapshot, portSnapshot, tlsSnapshot,
-                                    reqTextSnapshot, res, null, st, sentWire.get()));
+                            item = new HistoryItem(hostSnapshot, portSnapshot, tlsSnapshot, reqTextSnapshot, res, null, st,
+                                    sentWire.get());
+                            if (show) {
+                                response.showView(resView);
+                            }
                         }
-                    }));
+                        pushHistory(item, show);
+                        status.setText(show ? item.statusText() : "New response in the tab's history: ▶");
+                    });
+            });
         });
+        cancelSend.setTooltip(new Tooltip("Stop waiting for the response"));
+        cancelSend.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+        cancelSend.setDisable(true);
+        cancelSend.setOnAction(a -> cancelInFlight());
 
         Button graphql=new Button("GraphQL");
         graphql.setTooltip(new Tooltip("Open the current request in GraphQL workbench (does not send traffic)"));
@@ -304,7 +339,7 @@ final class RequesterTab extends Tab {
             try { TlsProfilesTab.certificate(engine, this, host.getText().strip(), Ui.port(port.getText())); }
             catch (NumberFormatException ex) { status.setText("Invalid target port."); }
         });
-        FlowPane bar = new FlowPane(8, 6, targetCertificate, send, h2Toggle, rawToggle, matrix, graphql, copyAs, collection, createFinding, prevBtn, nextBtn, historyInfo,
+        FlowPane bar = new FlowPane(8, 6, targetCertificate, send, cancelSend, h2Toggle, rawToggle, matrix, graphql, copyAs, collection, createFinding, prevBtn, nextBtn, historyInfo,
                 Ui.labeled("Host:", host), Ui.labeled("Port:", port), tls,
                 applySessionRules, applyRewrite, applyExtensions, refreshLength, applyCookieJar, environment.control(),
                 environment.indicator(), status, appliedInfo);
@@ -349,7 +384,6 @@ final class RequesterTab extends Tab {
                 String h2Text = request.rawText();
                 h2Pane.loadIfChanged(h2Text, RawHttp.fromView(h2Text, charset), charset, tls.isSelected());
                 root.setCenter(h2Pane);
-                send.setDisable(true);
             } else if (rawToggle.isSelected()) {
                 if (rawPane == null) {
                     rawPane = new RawH1Pane(engine.rawH1, () -> {
@@ -368,16 +402,20 @@ final class RequesterTab extends Tab {
                 rawPane.sourceEntryId = sourceEntryId;
                 rawPane.loadIfChanged(text, RawHttp.fromView(text, charset, false));
                 root.setCenter(rawPane);
-                send.setDisable(true);
             } else {
                 root.setCenter(panes);
-                send.setDisable(false);
             }
+            updateSendState();
         };
         h2Toggle.setOnAction(a -> updateView.run());
         rawToggle.setOnAction(a -> updateView.run());
         // Sekme kapanınca açık tutulan ham bağlantı da kapanır.
         Ui.onTabClosed(this, () -> {
+            closed = true;
+            cancelInFlight();
+            if (h2Pane != null) {
+                h2Pane.cancelNow();
+            }
             if (rawPane != null) {
                 rawPane.closeConnection();
             }
@@ -391,6 +429,18 @@ final class RequesterTab extends Tab {
             }
         });
         setContent(root);
+    }
+
+    /** Send works in the normal editor only (the expert views have their own), and one request at a time. */
+    private void updateSendState() {
+        send.setDisable(inFlight != null || h2Toggle.isSelected() || rawToggle.isSelected());
+        cancelSend.setDisable(inFlight == null);
+    }
+
+    private void cancelInFlight() {
+        if (inFlight != null) {
+            inFlight.cancel(true);
+        }
     }
 
     /** Opens the byte-exact raw view, as the "Raw (byte-exact)" button does. */
@@ -430,12 +480,12 @@ final class RequesterTab extends Tab {
         refreshLength.setSelected(saved.refreshContentLength());
     }
 
-    private void pushHistory(HistoryItem item) {
-        while (history.size() > historyIndex + 1) {
-            history.remove(history.size() - 1);
-        }
+    /** Appends, also after going back: what was sent stays available. */
+    private void pushHistory(HistoryItem item, boolean show) {
         history.add(item);
-        historyIndex = history.size() - 1;
+        if (show) {
+            historyIndex = history.size() - 1;
+        }
         updateHistoryButtons();
     }
 

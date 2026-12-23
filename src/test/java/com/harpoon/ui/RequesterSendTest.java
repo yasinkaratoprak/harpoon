@@ -132,6 +132,71 @@ class RequesterSendTest {
         assertEquals("login", saved.tabs().getFirst().name());
     }
 
+    @Test
+    void goingBackAndSendingKeepsTheLaterExchanges() throws Exception {
+        sendAndWait("/1");
+        sendAndWait("/2");
+        fx(() -> {
+            ((Button) field(tab, "prevBtn")).fire();
+            return null;
+        });
+        sendAndWait("/3");
+        assertEquals("3/3", fx(() -> ((Label) field(tab, "historyInfo")).getText()));
+        fx(() -> {
+            ((Button) field(tab, "prevBtn")).fire();
+            return null;
+        });
+        assertEquals(text("/2"), fx(request::rawText));
+        assertTrue(fx(response::rawText).contains("answer to /2"));
+    }
+
+    @Test
+    void anotherExchangeOpenedWhileWaitingStaysOnScreen() throws Exception {
+        sendAndWait("/1");
+        sendAndWait("/2");
+        startSlow();
+        fx(() -> {
+            ((Button) field(tab, "prevBtn")).fire();
+            return null;
+        });
+        release.countDown();
+        await("the answer in the history", () -> "1/3".equals(((Label) field(tab, "historyInfo")).getText()));
+        assertEquals(text("/1"), fx(request::rawText));
+        assertTrue(fx(response::rawText).contains("answer to /1"), "the response belongs to the request next to it");
+    }
+
+    @Test
+    void anExpertViewDoesNotChangeWhetherARequestIsUnderWay() throws Exception {
+        ToggleButton raw = field(tab, "rawToggle");
+        startSlow();
+        fx(() -> {
+            raw.fire();
+            raw.fire();
+            return null;
+        });
+        assertTrue(fx(send::isDisabled), "the first request still has no answer");
+        fx(() -> {
+            raw.fire();
+            return null;
+        });
+        release.countDown();
+        await("the answer", () -> response.rawText().contains("answer to /slow"));
+        assertTrue(fx(send::isDisabled), "the normal Send stays off while the raw view is shown");
+    }
+
+    @Test
+    void cancelEndsTheWait() throws Exception {
+        startSlow();
+        fx(() -> {
+            button(tab.getContent(), "Cancel").fire();
+            return null;
+        });
+        await("Send to be enabled again", () -> !send.isDisabled());
+        assertTrue(fx(status::getText).startsWith("Cancelled ("), fx(status::getText));
+        assertTrue(fx(response::rawText).startsWith("Cancelled."), fx(response::rawText));
+        sendAndWait("/after");
+    }
+
     private void sendAndWait(String path) throws Exception {
         fx(() -> {
             request.area().setText(text(path));

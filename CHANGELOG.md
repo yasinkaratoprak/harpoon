@@ -75,6 +75,7 @@ All notable changes to Harpoon are listed here. The format follows
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
 - **Open browser** in History and Intercept (also in the command palette): starts a browser with a temporary profile that uses Harpoon's proxy. The browsers Harpoon starts now trust its certificate by themselves (Firefox when `certutil` is installed).
 - The command palette opens more than once per session.
+- The error page in the browser says in plain words when a site cannot be reached, its name is unknown, or the request was cancelled.
 - "Clear history" while older rows are still loading no longer brings deleted rows back.
 - Intercept: the auto-forward time is taken on Enter or when the field is left, not after each digit.
 - Fuzzer: a saved attack cannot be loaded into a running one.

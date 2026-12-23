@@ -962,9 +962,22 @@ public final class ProxyServer implements AutoCloseable {
         return f;
     }
 
-    private static String rootMessage(Throwable t) {
+    /** What the browser page says; the common cases in plain words, everything else with its type. */
+    static String rootMessage(Throwable t) {
         while (t.getCause() != null && (t instanceof java.util.concurrent.CompletionException)) {
             t = t.getCause();
+        }
+        if (t instanceof java.util.concurrent.CancellationException) {
+            return "the request was cancelled in Harpoon (Cancel stream or Clear history) before the site answered. Reload to try again.";
+        }
+        if (t instanceof io.netty.channel.ConnectTimeoutException) {
+            return "the site cannot be reached, it does not answer (" + t.getMessage() + "). It may be down or blocked on this network.";
+        }
+        if (t instanceof java.net.UnknownHostException) {
+            return "the site's name cannot be resolved (" + t.getMessage() + "). Check the address and your DNS or VPN.";
+        }
+        if (t instanceof java.net.ConnectException) {
+            return "the site refused the connection (" + t.getMessage() + ").";
         }
         return t.getClass().getSimpleName() + ": " + t.getMessage();
     }

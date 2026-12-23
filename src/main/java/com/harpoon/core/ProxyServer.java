@@ -409,7 +409,10 @@ public final class ProxyServer implements AutoCloseable {
                     var pipe = ctx.pipeline();
                     pipe.remove("codec");
                     pipe.remove("agg");
-                    interceptTls(pipe, hostName, portNumber);
+                    // Browsers open ws:// through an HTTP proxy with CONNECT too, so the tunnel is not always TLS.
+                    pipe.addLast("sniff", new Socks5Listener.Sniff(
+                            tls -> interceptTls(pipe, hostName, portNumber),
+                            plain -> interceptPlain(pipe, hostName, portNumber)));
                     pipe.remove(this);
                 } catch (RuntimeException e) {
                     ctx.close();
@@ -438,7 +441,7 @@ public final class ProxyServer implements AutoCloseable {
             });
         }
 
-        /** Plain HTTP inside a tunnel (a SOCKS5 client connecting to port 80, say): the same request handling, without TLS. */
+        /** Plain HTTP inside a tunnel (a browser's ws://, a SOCKS5 client connecting to port 80): the same request handling, without TLS. */
         void interceptPlain(io.netty.channel.ChannelPipeline pipe, String hostName, int portNumber) {
             pipe.addLast("codec2", new HttpServerCodec(16384, 32768, 8192));
             pipe.addLast("agg2", new HttpObjectAggregator(Upstream.MAX_BODY));

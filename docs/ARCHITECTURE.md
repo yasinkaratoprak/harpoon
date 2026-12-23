@@ -118,8 +118,9 @@ When a browser connects via HTTPS:
 1. **CONNECT Target Parsing**: The browser sends `CONNECT host:port HTTP/1.1`. `ProxyServer.ClientHandler.connect` parses the target authority (supporting IPv4, IPv6 brackets `[::1]`, and default port 443).
 2. **200 Connection Established**: `ProxyServer` writes `HTTP/1.1 200 Connection Established` to the client.
 3. **Pipeline Swap**: The initial `HttpServerCodec` and `HttpObjectAggregator` are removed from the pipeline.
-4. **Server SSL Context**: `CertAuthority.serverContext(hostName)` generates or retrieves a cached leaf certificate signed by Harpoon's local root CA (`~/.harpoon/ca.p12`). A Netty `SslHandler` is placed onto the pipeline.
-5. **ALPN Protocol Negotiation**: `ApplicationProtocolNegotiationHandler` negotiates the protocol:
+4. **TLS or Plain**: The first byte from the client decides. A TLS handshake record (`0x16`) continues below; anything else is plain HTTP inside the tunnel (this is how browsers open `ws://` through a proxy) and gets the same request handling without TLS.
+5. **Server SSL Context**: `CertAuthority.serverContext(hostName)` generates or retrieves a cached leaf certificate signed by Harpoon's local root CA (`~/.harpoon/ca.p12`). A Netty `SslHandler` is placed onto the pipeline.
+6. **ALPN Protocol Negotiation**: `ApplicationProtocolNegotiationHandler` negotiates the protocol:
    - **HTTP/2 (`h2`)**: Installs `Http2FrameCodecBuilder.forServer()`, `Http2MultiplexHandler`, and per-stream pipelines with `Http2StreamFrameToHttpObjectCodec`, `HttpObjectAggregator(Upstream.MAX_BODY)`, and a dedicated `ClientHandler(hostName, portNumber, true)`.
    - **HTTP/1.1 (`http/1.1`)**: Installs `HttpServerCodec(16384, 32768, 8192)`, `HttpObjectAggregator(Upstream.MAX_BODY)`, and a `ClientHandler(hostName, portNumber, true)`.
 

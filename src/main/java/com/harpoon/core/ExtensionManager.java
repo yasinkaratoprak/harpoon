@@ -223,6 +223,10 @@ public final class ExtensionManager implements AutoCloseable {
     private final Map<String, ExtensionManifest.Entry> unloaded = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Map<String, State> unloadedState = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, String> unloadedReason = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Entries {@link #restore} has read but not handled yet; a manifest written meanwhile must still list them. */
+    private final Map<String, ExtensionManifest.Entry> restoring = Collections.synchronizedMap(new LinkedHashMap<>());
+    /** Set by {@link #close} under the lock on {@link #slots}; nothing is started after that. */
+    private boolean closed;
     private final Map<ExtensionHealth.Hook, Long> deadlines = Collections.synchronizedMap(new EnumMap<>(ExtensionHealth.Hook.class));
     private final int autoDisableThreshold;
     private final Path manifestFile;
@@ -347,35 +351,43 @@ public final class ExtensionManager implements AutoCloseable {
         if (manifestFile == null) {
             return;
         }
+        Map<ExtensionManifest.Entry, Path> entries = new LinkedHashMap<>();
         for (ExtensionManifest.Entry e : ExtensionManifest.read(manifestFile)) {
-            Path file;
             try {
-                file = Path.of(e.path());
+                Path file = Path.of(e.path());
+                entries.put(e, file);
+                restoring.put(key(file), e);
             } catch (java.nio.file.InvalidPathException ex) {
                 LOGGER.warn("Extension manifest entry with an invalid path ignored: {}", ex.getMessage());
-                continue;
             }
-            byte[] source = approvedSource(e, file);
-            if (source == null) {
-                continue;
-            }
-            if (!e.enabled()) {
-                // Devre dışı eklentinin kodu, sahibi onu etkinleştirene kadar hiç çalışmaz (static başlatıcı dahil).
-                String k = key(file);
-                unloaded.put(k, e);
-                unloadedState.put(k, e.quarantineReason() != null ? State.QUARANTINED : State.DISABLED);
-                unloadedReason.put(k, "approved, SHA-256 " + abbreviate(e.sha256()) + "; not compiled until enabled");
-                continue;
-            }
-            try {
-                Slot slot = compile(file, source, sha256(source), true);
-                slot.approved.addAll(e.approved());
-                slot.settings.putAll(e.settings());
-                unloaded.remove(key(file));
-                install(slot);
-            } catch (Exception ex) {
-                markUnloaded(e, State.FAILED_TO_LOAD, ex.getMessage() == null ? ex.toString() : ex.getMessage());
-            }
+        }
+        for (Map.Entry<ExtensionManifest.Entry, Path> entry : entries.entrySet()) {
+            restore(entry.getKey(), entry.getValue());
+            restoring.remove(key(entry.getValue()));   // only now: it is in slots or unloaded
+        }
+    }
+
+    private void restore(ExtensionManifest.Entry e, Path file) {
+        byte[] source = approvedSource(e, file);
+        if (source == null) {
+            return;
+        }
+        if (!e.enabled()) {
+            // Devre dışı eklentinin kodu, sahibi onu etkinleştirene kadar hiç çalışmaz (static başlatıcı dahil).
+            String k = key(file);
+            unloaded.put(k, e);
+            unloadedState.put(k, e.quarantineReason() != null ? State.QUARANTINED : State.DISABLED);
+            unloadedReason.put(k, "approved, SHA-256 " + abbreviate(e.sha256()) + "; not compiled until enabled");
+            return;
+        }
+        try {
+            Slot slot = compile(file, source, sha256(source), true);
+            slot.approved.addAll(e.approved());
+            slot.settings.putAll(e.settings());
+            unloaded.remove(key(file));
+            install(slot);
+        } catch (Exception ex) {
+            markUnloaded(e, State.FAILED_TO_LOAD, ex.getMessage() == null ? ex.toString() : ex.getMessage());
         }
     }
 
@@ -775,10 +787,16 @@ public final class ExtensionManager implements AutoCloseable {
                 shutdown(old);
             }
         }
-        slots.add(slot);
-        if (slot.enabled) {
-            init(slot);
+        synchronized (slots) {
+            if (!closed) {
+                slots.add(slot);
+                if (slot.enabled) {
+                    init(slot);
+                }
+                return;
+            }
         }
+        shutdown(slot);   // compiled while the project was being closed: release it instead of starting it
     }
 
     private void init(Slot s) {
@@ -893,6 +911,11 @@ public final class ExtensionManager implements AutoCloseable {
     }
 
     private List<ExtensionManifest.Entry> manifestEntries() {
+        // Copied before the slots are read: restore() removes an entry here only after it was added there.
+        Map<String, ExtensionManifest.Entry> pending;
+        synchronized (restoring) {
+            pending = new LinkedHashMap<>(restoring);
+        }
         List<ExtensionManifest.Entry> entries = new ArrayList<>();
         for (Slot s : slots) {
             if (s.source == null) {
@@ -908,6 +931,10 @@ public final class ExtensionManager implements AutoCloseable {
         synchronized (unloaded) {
             entries.addAll(unloaded.values());
         }
+        for (ExtensionManifest.Entry e : entries) {
+            pending.remove(key(Path.of(e.path())));
+        }
+        entries.addAll(pending.values());
         return entries;
     }
 
@@ -924,6 +951,12 @@ public final class ExtensionManager implements AutoCloseable {
     @Override
     public void close() {
         flush();
+        synchronized (slots) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+        }
         for (Slot s : slots) {
             shutdown(s);
         }

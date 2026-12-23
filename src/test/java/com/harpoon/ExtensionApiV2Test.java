@@ -833,6 +833,128 @@ class ExtensionApiV2Test {
         System.clearProperty(flag);
     }
 
+    // ---- restoring a project while something else changes the manifest or closes it ----
+
+    /** Two approved entries; the constructor of the second one blocks until the returned gate is opened. */
+    private static ExtensionManager slowSecondEntry(Path dir, String id, java.util.concurrent.CountDownLatch entered,
+                                                    java.util.concurrent.CountDownLatch gate) throws Exception {
+        System.getProperties().put(id + ".entered", entered);
+        System.getProperties().put(id + ".gate", gate);
+        Path first = dir.resolve("First.java");
+        Files.writeString(first, """
+                import com.harpoon.core.ExtensionContext;
+                import com.harpoon.core.HarpoonExtensionV2;
+                public class First implements HarpoonExtensionV2 {
+                    public void init(ExtensionContext ctx) { ctx.settings().put("started", "yes"); }
+                }
+                """);
+        Path second = dir.resolve("Second.java");
+        Files.writeString(second, """
+                import com.harpoon.core.ExtensionContext;
+                import com.harpoon.core.HarpoonExtensionV2;
+                import java.util.concurrent.CountDownLatch;
+                public class Second implements HarpoonExtensionV2 {
+                    public Second() throws Exception {
+                        ((CountDownLatch) System.getProperties().get("ID.entered")).countDown();
+                        ((CountDownLatch) System.getProperties().get("ID.gate")).await();
+                    }
+                    public void close() { System.setProperty("ID.closed", "yes"); }
+                }
+                """.replace("ID", id));
+        Path manifest = dir.resolve(ExtensionManifest.FILE_NAME);
+        ExtensionApprovals approvals = ExtensionApprovals.inMemory();
+        List<ExtensionManifest.Entry> entries = new ArrayList<>();
+        for (Path p : List.of(first, second)) {
+            String hash = ExtensionManifest.sha256(p);
+            approvals.approve(p, hash);
+            entries.add(new ExtensionManifest.Entry(p.getFileName().toString().replace(".java", ""),
+                    p.toAbsolutePath().toString(), hash, true, Set.of(), 2, Map.of()));
+        }
+        ExtensionManifest.write(manifest, entries);
+        return new ExtensionManager(manifest, 5, approvals);
+    }
+
+    private static void await(java.util.function.BooleanSupplier condition, String what) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "timed out waiting for " + what);
+            Thread.sleep(10);
+        }
+    }
+
+    private static void forget(String id) {
+        for (String key : List.of(".entered", ".gate", ".closed")) {
+            System.getProperties().remove(id + key);
+        }
+    }
+
+    @Test
+    void aSettingSavedDuringRestoreKeepsTheEntriesNotYetCompiled(@TempDir Path dir) throws Exception {
+        String id = "harpoon.test.restore." + System.nanoTime();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var done = new java.util.concurrent.CountDownLatch(1);
+        try (ExtensionManager m = slowSecondEntry(dir, id, entered, gate)) {
+            m.restoreInBackground(done::countDown);
+            assertTrue(entered.await(15, TimeUnit.SECONDS));
+            await(() -> m.settings("First").containsKey("started"), "First.init");
+            m.flush();
+            m.flush();
+            assertEquals(List.of("First", "Second"), ExtensionManifest.read(dir.resolve(ExtensionManifest.FILE_NAME))
+                    .stream().map(ExtensionManifest.Entry::name).toList());
+            gate.countDown();
+            assertTrue(done.await(15, TimeUnit.SECONDS));
+            assertEquals(List.of("First", "Second"), m.loaded().stream().map(ExtensionManager.Loaded::name).toList());
+        } finally {
+            gate.countDown();
+            forget(id);
+        }
+    }
+
+    @Test
+    void anExtensionStillCompilingWhenTheProjectClosesIsNotStarted(@TempDir Path dir) throws Exception {
+        String id = "harpoon.test.close." + System.nanoTime();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var done = new java.util.concurrent.CountDownLatch(1);
+        try (ExtensionManager m = slowSecondEntry(dir, id, entered, gate)) {
+            m.restoreInBackground(done::countDown);
+            assertTrue(entered.await(15, TimeUnit.SECONDS));
+            m.close();
+            gate.countDown();
+            assertTrue(done.await(15, TimeUnit.SECONDS));
+            assertFalse(m.loaded().stream().anyMatch(l -> l.name().equals("Second")));
+            await(() -> System.getProperty(id + ".closed") != null, "Second.close");
+        } finally {
+            gate.countDown();
+            forget(id);
+        }
+    }
+
+    @Test
+    void reloadingAFileThatNowHasAnotherNameReplacesTheOldVersion(@TempDir Path dir) throws Exception {
+        Path src = dir.resolve("Renamed.java");
+        String code = """
+                import com.harpoon.core.ExtensionContext;
+                import com.harpoon.core.HarpoonExtensionV2;
+                public class Renamed implements HarpoonExtensionV2 {
+                    public String name() { return "NAME"; }
+                    public byte[] onRequest(byte[] w, ExtensionContext ctx) {
+                        return (new String(w, java.nio.charset.StandardCharsets.ISO_8859_1) + "NAME;")
+                                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+                    }
+                }
+                """;
+        try (ExtensionManager m = new ExtensionManager()) {
+            Files.writeString(src, code.replace("NAME", "v1"));
+            m.load(src);
+            Files.writeString(src, code.replace("NAME", "v2"));
+            m.load(src);
+            assertEquals(List.of("v2"), m.loaded().stream().map(ExtensionManager.Loaded::name).toList());
+            assertEquals("xv2;", s(m.applyRequest("x".getBytes(StandardCharsets.ISO_8859_1))));
+        }
+    }
+
     @Test
     void aFailingStaticInitialiserDoesNotStopTheOtherExtensionsFromLoading(@TempDir Path dir) throws Exception {
         Path broken = dir.resolve("Broken.java");
@@ -863,30 +985,6 @@ class ExtensionApiV2Test {
             ExtensionManager.Info info = info(m, "Broken");
             assertEquals(ExtensionManager.State.FAILED_TO_LOAD, info.state());
             assertTrue(info.manifestStatus().contains("not a number"), info.manifestStatus());
-        }
-    }
-
-    @Test
-    void reloadingAFileThatNowHasAnotherNameReplacesTheOldVersion(@TempDir Path dir) throws Exception {
-        Path src = dir.resolve("Renamed.java");
-        String code = """
-                import com.harpoon.core.ExtensionContext;
-                import com.harpoon.core.HarpoonExtensionV2;
-                public class Renamed implements HarpoonExtensionV2 {
-                    public String name() { return "NAME"; }
-                    public byte[] onRequest(byte[] w, ExtensionContext ctx) {
-                        return (new String(w, java.nio.charset.StandardCharsets.ISO_8859_1) + "NAME;")
-                                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
-                    }
-                }
-                """;
-        try (ExtensionManager m = new ExtensionManager()) {
-            Files.writeString(src, code.replace("NAME", "v1"));
-            m.load(src);
-            Files.writeString(src, code.replace("NAME", "v2"));
-            m.load(src);
-            assertEquals(List.of("v2"), m.loaded().stream().map(ExtensionManager.Loaded::name).toList());
-            assertEquals("xv2;", s(m.applyRequest("x".getBytes(StandardCharsets.ISO_8859_1))));
         }
     }
 }

@@ -11,6 +11,16 @@ All notable changes to Harpoon are listed here. The format follows
 - Scan jobs and CLI plans can run the enabled custom checks (checkbox in the scan dialog, `"customChecks": true` on a scan step); active ones only when marked safe, on GET/HEAD, within the job's request budget.
 
 ### Fixed
+- Large HTTPS downloads no longer reach the browser with parts swapped, and a slow client no longer makes the response pile up in memory.
+- HTTP/2 targets may send more than 64 KiB ahead; many parallel downloads no longer fail with 502.
+- Slow uploads and paused downloads are no longer cut off after 60 seconds, and quiet event streams stay open.
+- Trailers are passed on, and 304 and HEAD answers no longer get `Content-Length: 0`, when responses are held for rules.
+- WebSocket handshakes are recorded with the target's answer; large refusals no longer close the connection.
+- `Upgrade: h2c` is no longer forwarded.
+- CLI: unknown plan keys and malformed scope rules are errors (exit 2); a crawl whose start page cannot be fetched is an error (exit 3).
+- Slow regular expressions on responses (Fuzzer, Token Analyzer, macros) are stopped after 500 ms.
+- Crawler and Scans keep the selected row while a job runs.
+- Decoder: Clear also empties the input. Scope tester: IPv6 addresses are understood. Error messages no longer say "null".
 - OOB: a connection that never finishes its request no longer blocks other callbacks or the collector API.
 - OOB: DNS lookups with labels in front of the token (`$(whoami).<token>.<domain>`) are recorded and answered.
 - Extensions: an extension whose one hook always fails is quarantined even when its other hooks succeed, and a burst of parallel requests no longer quarantines a working one.

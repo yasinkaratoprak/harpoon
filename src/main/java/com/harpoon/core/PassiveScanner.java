@@ -6,11 +6,14 @@ import io.netty.handler.codec.http.HttpHeaders;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Yanıtları pasif olarak (yalnızca gözlem, hiçbir aktif istek/exploit üretmeden) tarayan
- * güvenlik kontrolü motoru. Eksik güvenlik başlıklarını, güvensiz çerezleri ve bilgi
- * sızıntısı başlıklarını bulgu olarak raporlar.
+ * güvenlik kontrolü motoru. Eksik güvenlik başlıklarını, güvensiz çerezleri, bilgi
+ * sızıntısı başlıklarını, hata ayrıntılarını, dizin listelerini ve şifresiz gönderilen
+ * kimlik bilgilerini bulgu olarak raporlar.
  */
 public final class PassiveScanner {
 
@@ -30,6 +33,8 @@ public final class PassiveScanner {
             checkSecurityHeaders(entry, h, issues);
             checkCookies(entry, h, issues);
             checkInfoLeak(entry, h, issues);
+            checkRequestExposure(entry, issues);
+            checkContent(entry, h, issues);
         } catch (RuntimeException e) {
             return List.of();
         } finally {
@@ -43,8 +48,8 @@ public final class PassiveScanner {
     private static void checkSecurityHeaders(Entry entry, HttpHeaders h, List<Issue> issues) {
         String type = h.get("Content-Type");
         boolean html = type != null && type.toLowerCase(Locale.ROOT).contains("text/html");
-        if (html) {
-            if (!h.contains("Content-Security-Policy")) {
+        if (html && showsPage(entry)) {
+            if (!h.contains("Content-Security-Policy") && !META_CSP.matcher(body(entry)).find()) {
                 issues.add(issue(entry, Severity.MEDIUM, "Missing Content-Security-Policy header",
                         "CSP is not defined on the HTML response; weak defense against content injection."));
             }
@@ -54,16 +59,66 @@ public final class PassiveScanner {
             }
             // CSP frame-ancestors supersedes X-Frame-Options in every current browser, so a page that sets it
             // is protected even without the older header.
-            if (!h.contains("X-Frame-Options") && !hasFrameAncestors(h)) {
+            if (!hasFrameOptions(h) && !hasFrameAncestors(h)) {
                 issues.add(issue(entry, Severity.LOW, "Missing X-Frame-Options header",
-                        "The page can be embedded in a frame (no X-Frame-Options and no CSP frame-ancestors); "
+                        "The page can be embedded in a frame (no valid X-Frame-Options and no CSP frame-ancestors); "
                                 + "clickjacking risk."));
             }
         }
-        if (entry.tls() && !h.contains("Strict-Transport-Security")) {
+        String hsts = h.get("Strict-Transport-Security");
+        if (entry.tls() && !enablesHsts(hsts)) {
             issues.add(issue(entry, Severity.MEDIUM, "Missing Strict-Transport-Security header",
-                    "HSTS is not defined on the HTTPS response; vulnerable to protocol downgrade attacks."));
+                    (hsts == null ? "HSTS is not defined on the HTTPS response" : "The HSTS header has no positive "
+                            + "max-age, so it switches HSTS off (" + hsts + ")")
+                            + "; vulnerable to protocol downgrade attacks."));
         }
+    }
+
+    /** A policy may also be delivered in the page itself (all but frame-ancestors, sandbox and reporting). */
+    private static final Pattern META_CSP = Pattern.compile(
+            "(?i)<meta\\s[^<>]{0,200}?http-equiv\\s*=\\s*[\"']?Content-Security-Policy[\"'\\s>]");
+
+    /** How much of a page the content checks read. */
+    private static final int MAX_BODY_CHARS = 512 * 1024;
+
+    /** Whether the browser renders this response: a redirect or a 304 has no page of its own to protect. */
+    private static boolean showsPage(Entry entry) {
+        int status = RawHttp.responseStatus(entry.response());
+        return status >= 200 && status != 204 && (status < 300 || status >= 400);
+    }
+
+    /** The decoded body text, cut at {@link #MAX_BODY_CHARS}. */
+    private static String body(Entry entry) {
+        String text = RawHttp.toView(entry.response(), true).text();
+        int split = text.indexOf("\n\n");
+        return split < 0 ? "" : text.substring(split + 2, Math.min(text.length(), split + 2 + MAX_BODY_CHARS));
+    }
+
+    /** DENY and SAMEORIGIN are the only values browsers act on; ALLOW-FROM and anything else is ignored. */
+    private static boolean hasFrameOptions(HttpHeaders h) {
+        for (String value : h.getAll("X-Frame-Options")) {
+            for (String v : value.split(",")) {
+                if (v.strip().equalsIgnoreCase("DENY") || v.strip().equalsIgnoreCase("SAMEORIGIN")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Browsers need a max-age above zero; zero tells them to forget the host. */
+    private static boolean enablesHsts(String value) {
+        if (value == null) {
+            return false;
+        }
+        for (String directive : value.split("[;,]")) {
+            int eq = directive.indexOf('=');
+            if (eq > 0 && directive.substring(0, eq).strip().equalsIgnoreCase("max-age")) {
+                String seconds = directive.substring(eq + 1).replace("\"", "").strip();
+                return seconds.matches("[0-9]+") && !seconds.matches("0+");
+            }
+        }
+        return false;
     }
 
     /** Whether an enforced (not report-only) Content-Security-Policy has a frame-ancestors directive. */
@@ -120,6 +175,88 @@ public final class PassiveScanner {
         }
     }
 
+    /** Only the name is captured: a finding must not repeat the credential. */
+    private static final Pattern TOKEN_IN_URL = Pattern.compile(
+            "(?i)[?&;](jsessionid|phpsessid|session_?id|access_token|id_token|auth_token|jwt)=[^&;#]{8}");
+
+    /** Credentials the request itself exposes: in clear text or in the address. */
+    private static void checkRequestExposure(Entry entry, List<Issue> issues) {
+        Matcher m = TOKEN_IN_URL.matcher(entry.path() == null ? "" : entry.path());
+        if (m.find()) {
+            issues.add(issue(entry, Severity.LOW, "Session token in URL", "The address carries \"" + m.group(1)
+                    + "\"; it ends up in browser history, server logs and Referer headers."));
+        }
+        if (!entry.tls() && entry.request() != null) {
+            String head = RawHttp.toView(entry.request(), false).text();
+            int end = head.indexOf("\n\n");
+            if (BASIC_AUTH.matcher(end < 0 ? head : head.substring(0, end)).find()) {
+                issues.add(issue(entry, Severity.MEDIUM, "Basic authentication over HTTP",
+                        "The user name and password are sent unencrypted with every request."));
+            }
+        }
+    }
+
+    private static final Pattern BASIC_AUTH = Pattern.compile("(?im)^authorization:\\s*basic\\s");
+    private static final Pattern PASSWORD_FIELD = Pattern.compile("(?i)<input\\s[^<>]{0,500}?type\\s*=\\s*[\"']?password\\b");
+    private static final Pattern HTTP_FORM = Pattern.compile("(?i)<form\\s[^<>]{0,500}?action\\s*=\\s*[\"']?http://");
+    private static final Pattern HTTP_SCRIPT = Pattern.compile("(?i)<(?:script|iframe)\\s[^<>]{0,500}?src\\s*=\\s*[\"']?http://");
+    private static final Pattern LISTING = Pattern.compile(
+            "(?i)<title>\\s*(?:Index of /|Directory listing for /)|>\\[To Parent Directory]</a>");
+
+    private record ErrorTrace(String name, Pattern pattern) {
+    }
+
+    /** Error output that names code, files or queries. Every repeat is bounded, so no page can stall a scan. */
+    private static final List<ErrorTrace> ERROR_TRACES = List.of(
+            new ErrorTrace("Java stack trace", Pattern.compile(
+                    "\\bat (?:[\\w$]{1,80}\\.){2,12}[\\w$<>]{1,80}\\((?:[\\w$]{1,80}\\.(?:java|kt|scala):\\d{1,6}|Native Method)\\)")),
+            new ErrorTrace("Python traceback", Pattern.compile("Traceback \\(most recent call last\\)")),
+            new ErrorTrace("PHP error", Pattern.compile("(?:Fatal error|Parse error|Warning|Notice|Deprecated)(?:</b>)?: "
+                    + "[^\\n]{1,500}? in (?:<b>)?[^\\s<>]{1,300}\\.php(?:</b>)? on line (?:<b>)?\\d")),
+            new ErrorTrace(".NET error page", Pattern.compile(
+                    "Server Error in '[^'\\n]{0,200}' Application|\\) in [^\\n]{1,300}\\.(?:cs|vb):line \\d")),
+            new ErrorTrace("Node.js stack trace", Pattern.compile(
+                    "\\bat [^()\\n]{1,120} \\([^()\\n]{1,300}\\.[cm]?js:\\d{1,6}:\\d{1,6}\\)")),
+            new ErrorTrace("database error", Pattern.compile("You have an error in your SQL syntax|\\bORA-\\d{5}: |"
+                    + "Unclosed quotation mark after the character string|SQLSTATE\\[\\w{5}]|PG::SyntaxError")));
+
+    /** What the page itself gives away or loads insecurely. */
+    private static void checkContent(Entry entry, HttpHeaders h, List<Issue> issues) {
+        String type = h.get("Content-Type") == null ? "" : h.get("Content-Type").toLowerCase(Locale.ROOT);
+        boolean html = type.contains("html");
+        if (!showsPage(entry) || !html && !type.contains("json") && !type.contains("text/plain") && !type.contains("xml")) {
+            return;
+        }
+        String body = body(entry);
+        int status = RawHttp.responseStatus(entry.response());
+        for (ErrorTrace trace : ERROR_TRACES) {
+            if (trace.pattern().matcher(body).find()) {
+                // Documentation shows stack traces too; only an error status makes it certain enough for MEDIUM.
+                issues.add(issue(entry, status >= 500 ? Severity.MEDIUM : Severity.LOW, "Error details disclosed",
+                        "The response contains a " + trace.name() + " (status " + status
+                                + "); it reveals code, paths or queries."));
+                break;
+            }
+        }
+        if (!html) {
+            return;
+        }
+        if (status < 300 && LISTING.matcher(body).find()) {
+            issues.add(issue(entry, Severity.LOW, "Directory listing",
+                    "The server lists the files of this directory."));
+        }
+        if (PASSWORD_FIELD.matcher(body).find() && (!entry.tls() || HTTP_FORM.matcher(body).find())) {
+            issues.add(issue(entry, Severity.MEDIUM, "Password form over HTTP", (entry.tls()
+                    ? "A page with a password field has a form that is sent to an http:// address"
+                    : "The page with the password field is served unencrypted")
+                    + "; the password can be read or the form changed on the way."));
+        }
+        if (entry.tls() && HTTP_SCRIPT.matcher(body).find()) {
+            issues.add(issue(entry, Severity.LOW, "Mixed active content",
+                    "An HTTPS page loads a script or frame from an http:// address."));
+        }
+    }
+
     private static boolean containsToken(String value, String token) {
         return value != null && value.toLowerCase(Locale.ROOT).contains(token);
     }
@@ -159,14 +296,34 @@ public final class PassiveScanner {
         }
         String expires = cookieAttribute(cookie, "expires");
         if (expires != null) {
-            try {
-                return java.time.ZonedDateTime.parse(expires, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
-                        .toInstant().isBefore(java.time.Instant.now());
-            } catch (java.time.format.DateTimeParseException ignored) {
-                return false;
-            }
+            java.time.Instant date = cookieDate(expires);
+            return date != null && date.isBefore(java.time.Instant.now());
         }
         return false;
+    }
+
+    private static final Pattern COOKIE_DATE = Pattern.compile(
+            "(?i)\\b(\\d{1,2})[ -](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[ -](\\d{2}|\\d{4})\\s+"
+                    + "(\\d{1,2}):(\\d{2}):(\\d{2})");
+    private static final String MONTHS = "janfebmaraprmayjunjulaugsepoctnovdec";
+
+    /** An Expires date in any form browsers accept, including the old {@code 01-Jan-1970}; null when unreadable. */
+    private static java.time.Instant cookieDate(String expires) {
+        Matcher m = COOKIE_DATE.matcher(expires);
+        if (!m.find()) {
+            return null;
+        }
+        int year = Integer.parseInt(m.group(3));
+        if (m.group(3).length() == 2) {
+            year += year >= 70 ? 1900 : 2000;       // RFC 6265, section 5.1.1
+        }
+        try {
+            return java.time.LocalDateTime.of(year, MONTHS.indexOf(m.group(2).toLowerCase(Locale.ROOT)) / 3 + 1,
+                    Integer.parseInt(m.group(1)), Integer.parseInt(m.group(4)), Integer.parseInt(m.group(5)),
+                    Integer.parseInt(m.group(6))).toInstant(java.time.ZoneOffset.UTC);
+        } catch (java.time.DateTimeException e) {
+            return null;    // no such day or time
+        }
     }
 
     private static String cookieName(String cookie) {

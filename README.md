@@ -187,7 +187,7 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
 ### 3. Recon (Green)
 
 - **Site Map**: Hierarchical tree viewer displaying all discovered hosts, directories, and endpoints. Features quick context actions to add to scope, re-scan, fuzz, or export subtrees as HAR.
-- **Crawler**: Scope-aware web crawler that spiders targets within defined scope boundaries and feeds discovered endpoints into the analysis pipeline.
+- **Crawler**: Scope-aware web crawler that spiders targets within defined scope boundaries and feeds discovered endpoints into the analysis pipeline. In-scope redirects are followed; form targets are listed but never submitted.
 - **Notebook**: Central engagement vault for bookmarking interesting transactions with custom titles, markdown notes, and audit references.
 - **Logger**: Complete chronological trace of all proxy and tool activity. Filter by component, highlight with custom colors, and attach analytical notes.
 - **Checklist**: Built-in OWASP Web Security Testing Guide (WSTG v4.2) tracker. Track testing progress per category, link relevant history IDs as evidence, and maintain testing coverage per engagement.
@@ -208,6 +208,9 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
   - *Vulnerability Classification*: Built-in offline calculators for **CVSS v3.1** and **CVSS v4.0** with full vector generation, plus comprehensive **CWE** and **OWASP Top 10** catalog mappings.
   - *Reporting*: Generate standalone, self-contained HTML and Markdown assessment reports.
   - *Standard Formats*: Export findings to **SARIF 2.1.0** (for GitHub Code Scanning) and **DefectDojo Generic Findings**.
+- **Passive checks** (no extra traffic) cover missing or ineffective security headers, cookie flags, version headers,
+  leaked secrets, error details (stack traces, PHP/.NET/SQL errors), directory listings, password forms and Basic
+  authentication over plain HTTP, session tokens in URLs, and scripts or frames loaded over HTTP by an HTTPS page.
 - **Scans (Job Queue)**: Central scheduler for active vulnerability scans. Configure scan profiles, concurrency, request delays, and pause/resume jobs.
 - **Checks (Custom Rules)**: List, enable/disable and validate declarative `.hcheck.json` checks (the three bundled examples plus anything in your `checks/` folders), and run the enabled ones against the selected History rows with results in Issues. See **Custom Checks** below.
 - **GraphQL Workbench**: Specialized GraphQL security testing tool:
@@ -274,8 +277,15 @@ Use **Analysis → Checks** to list them, toggle each on or off (remembered per 
 **Validate / reload** (precise `file: path: reason` errors for anything malformed), and **Run enabled checks on the
 selected History row** (passive checks read the stored response and send no traffic; active checks re-send only for
 in-scope hosts). A run shows its progress and request count and can be ended with **Stop**; anything that did not run
-is listed with the reason. Custom checks run from this tab only — they are not part of the live passive scanner or of
-scan jobs.
+is listed with the reason.
+
+**In scan jobs (opt-in).** Tick **Also run the enabled custom checks** when you queue a scan, or set
+`"customChecks": true` on a plan's `passive-scan` / `active-scan` step. Passive checks then read the stored response of
+each target. Active checks run only in a job that sends traffic, and only if they are marked `"safe": true` and the
+target is `GET`/`HEAD`, whatever the profile allows; their requests count against the job's request budget and pass its
+rate limit, scope check, pause and cancel on top of the check's own `rate`. `{{oob}}` checks need a profile that waits
+for callbacks (OAST, Aggressive) and a running OOB listener; the CLI has none and skips them. Custom checks are not part
+of the live passive scanner.
 
 **State-changing runs are opt-in.** By default an active check runs only if it is marked `"safe": true` *and* the
 selected request is `GET` or `HEAD`: re-sending a `POST`/`PUT`/`DELETE` repeats its effect whatever the check injects.
@@ -389,6 +399,9 @@ plan error (exit `2`), never a silent default.
   request for the scan steps, using the document's examples; required values without an example get a visible
   placeholder. The target is the document's first absolute `http(s)` server URL, or `"server": "https://…"` on the
   step. Nothing is sent by the import itself, and `safe-active` still scans only `GET`/`HEAD`.
+- `passive-scan` and `active-scan` take an optional `"customChecks": true` (a JSON boolean) that also runs the enabled
+  custom checks from the bundled set, `<project>/checks/` and `~/.harpoon/checks/`; see **Custom Checks**. A check file
+  that does not load is reported as a `warning` event.
 - `export` supports `json`, `csv` and `sarif` (SARIF 2.1.0). `active-scan` takes a built-in scan `profile`.
   A **relative** `file` is resolved against the project folder and must stay inside it; `../escape` is a step error.
   An **absolute** `file` is allowed and written as-is (CI often wants a fixed path). With `--temp-project` a relative
@@ -435,7 +448,7 @@ Progress is one JSON object per line on **stdout**; a human-readable log goes to
 | `action` | `action`, `actor`, `status` (`EXECUTED`/`DENIED_…`/`NOT_WIRED`/`FAILED`), `auditId`, `detail` | per `action` step |
 | `step.end` | `index`, `type`, `status` (`ok`/`timeout`/`budget-exhausted`/`cancelled`/`denied`/`error`), `detail` | after each step |
 | `plan.end` | `status` (`ok`/`fail-on`/`error`/`cancelled`), `exit`, `requests`, `budgetExhausted`, `findings` (counts by severity) | once at end |
-| `plan.resolved` | `project`, `failOn`, `requestBudget`, `autoApprove`, `steps` (each with its fully resolved fields: scope `rules`, import `format`/`file`, crawl `url`/`maxPages`/`maxDepth`, active-scan `profile`, export `format`/`file`, wait `ms`, action `action`/`target`/`params`/`autoApproved`) | `--dry-run` only |
+| `plan.resolved` | `project`, `failOn`, `requestBudget`, `autoApprove`, `steps` (each with its fully resolved fields: scope `rules`, import `format`/`file`, crawl `url`/`maxPages`/`maxDepth`, passive-scan `customChecks`, active-scan `profile`/`customChecks`, export `format`/`file`, wait `ms`, action `action`/`target`/`params`/`autoApproved`) | `--dry-run` only |
 
 ---
 

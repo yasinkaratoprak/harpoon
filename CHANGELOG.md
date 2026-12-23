@@ -23,6 +23,7 @@ All notable changes to Harpoon are listed here. The format follows
 - A CONNECT or SOCKS5 tunnel whose client sends nothing is closed after 30 seconds.
 - "Password form over HTTP" is no longer reported because of another form on the page.
 - Environment files that are only temporarily unreadable are left in place; changes are not saved until the project is opened again.
+- Requester collections: opening a new or old project file from two places at once no longer loses the saved collections of one of them.
 - HAR: header bytes survive export and import when the URL contains non-ASCII text.
 - Passive scans still queued are finished when the application closes, and clearing findings also drops queued ones.
 - The diagnostics log file is closed when the last engine using it closes, so a closed project folder can be moved or deleted on Windows.

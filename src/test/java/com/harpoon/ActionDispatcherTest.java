@@ -108,6 +108,35 @@ class ActionDispatcherTest {
         }
     }
 
+    @Test
+    void auditIdsGoOnWhereTheProjectsLogEnded(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("actions.db");
+        ActionDispatcher first = new ActionDispatcher(capsOff(), approveAll(), ActionLog.open(file), new Scope(), null);
+        ActionDispatcher other = new ActionDispatcher(capsOff(), approveAll(), ActionLog.open(file), new Scope(), null);
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        try {   // the desktop app and a CLI run on the same project
+            for (ActionDispatcher d : List.of(first, other, first)) {
+                assertTrue(ids.add(submit(d, Actor.UI, ActionType.ADD_NOTE, null).id()), ids.toString());
+            }
+        } finally {
+            first.close();
+            other.close();
+        }
+        ActionLog log = ActionLog.open(file);
+        ActionDispatcher later = new ActionDispatcher(capsOff(), approveAll(), log, new Scope(), null);
+        try {
+            long id = submit(later, Actor.UI, ActionType.ADD_NOTE, null).id();
+            assertTrue(ids.add(id), id + " was already used: " + ids);
+            List<ActionLog.Row> rows = log.query(50).get(10, TimeUnit.SECONDS);
+            for (long each : ids) {
+                assertEquals(1, rows.stream().filter(r -> r.requestId() == each
+                        && r.phase() == ActionLog.Phase.REQUEST).count(), rows.toString());
+            }
+        } finally {
+            later.close();
+        }
+    }
+
     // ---- close ----
 
     @Test

@@ -67,7 +67,8 @@ public final class ActionDispatcher {
         t.setDaemon(true);
         return t;
     });
-    private long nextId = 1;
+    /** The last id handed out; only the log numbers actions, unless it cannot be written. */
+    private long lastId;
     /** How long {@link #close} lets an action that already runs finish before it is interrupted. */
     private static final long CLOSE_GRACE_MS = 2_000;
     private volatile boolean closing;
@@ -180,13 +181,14 @@ public final class ActionDispatcher {
     // ---- the pipeline (worker thread only) ----
 
     private ActionResult process(ActionRequest request) {
-        long id = nextId++;
         Actor actor = request.actor();
         ActionType type = request.type();
         ActionPolicy policy = policyFor(actor);
         // The audit row holds what the request really carries (rendered from its fields) and, separately, what the
         // caller said about it. Parameter values stay out of the log: a note's text can hold anything.
-        log.append(id, actor, type, ActionLog.Phase.REQUEST, "SUBMITTED", auditDetail(request));
+        long logged = log.appendRequest(actor, type, "SUBMITTED", auditDetail(request));
+        long id = logged > 0 ? logged : lastId + 1;
+        lastId = id;
 
         if (closing) {
             return deny(id, actor, type, ActionResult.Status.DENIED_APPROVAL, CLOSED);

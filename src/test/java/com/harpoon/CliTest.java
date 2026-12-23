@@ -292,6 +292,28 @@ class CliTest {
         }
     }
 
+    // ---- a crawl can start at a host name with an underscore (Docker Compose services) ----
+
+    @Test
+    void crawlStartsAtAHostWithAnUnderscore(@TempDir Path dir) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", ex -> respond(ex, "<html><body>ok</body></html>"));
+        server.start();
+        try {
+            Path project = Files.createDirectories(dir.resolve("proj"));
+            Files.writeString(project.resolve("hosts.txt"), "127.0.0.1 juice_shop\n");
+            Path plan = writePlan(dir, """
+                    { "steps": [
+                        { "type":"scope", "rules":["juice_shop"] },
+                        { "type":"crawl", "url":"http://juice_shop:%d/", "maxPages":1, "maxDepth":1 } ] }
+                    """.formatted(server.getAddress().getPort()));
+            assertEquals(0, run("run", "--plan", plan.toString(), "--project", project.toString()), stdout());
+            assertTrue(stdout().contains("crawled 1 page(s) from juice_shop"), stdout());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     // ---- a per-step timeout is scoped to that step (item 2) ----
 
     @Test

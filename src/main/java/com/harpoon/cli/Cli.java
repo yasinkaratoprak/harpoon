@@ -1,5 +1,6 @@
 package com.harpoon.cli;
 
+import com.harpoon.browser.CrawlUrls;
 import com.harpoon.core.CrawlerEngine;
 import com.harpoon.core.Engine;
 import com.harpoon.core.Entry;
@@ -542,11 +543,11 @@ public final class Cli {
         private String runCrawl(Engine engine, Plan.Crawl s) {
             URI uri = URI.create(s.url());
             boolean tls = "https".equalsIgnoreCase(uri.getScheme());
-            String host = uri.getHost();
+            String host = CrawlUrls.host(uri);
             if (host == null) {
                 throw new RuntimeException("crawl url has no host: " + s.url());
             }
-            int port = uri.getPort() > 0 ? uri.getPort() : (tls ? 443 : 80);
+            int port = CrawlUrls.port(uri);
             String path = uri.getRawPath() == null || uri.getRawPath().isBlank() ? "/" : uri.getRawPath();
             if (uri.getRawQuery() != null) {
                 path += "?" + uri.getRawQuery();

@@ -108,6 +108,45 @@ class ActionDispatcherTest {
         }
     }
 
+    // ---- close ----
+
+    @Test
+    void closingDeniesAndAuditsWhatWaitsForApprovalOrIsQueued(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("actions.db");
+        java.util.concurrent.CountDownLatch asked = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch answer = new java.util.concurrent.CountDownLatch(1);
+        ApprovalGate dialog = r -> {
+            asked.countDown();
+            try {
+                answer.await();
+            } catch (InterruptedException e) {
+                return ApprovalGate.Outcome.DENY;   // what the dialog gate does
+            }
+            return ApprovalGate.Outcome.APPROVE;
+        };
+        AtomicInteger ran = new AtomicInteger();
+        ActionDispatcher d = new ActionDispatcher(capsOff(), dialog, ActionLog.open(file), new Scope(), null);
+        d.register(ActionType.ADD_NOTE, r -> "noted " + ran.incrementAndGet());
+        var waiting = d.submit(ActionRequest.of(Actor.UI, ActionType.ADD_NOTE, "one", null, Map.of()));
+        var queued = d.submit(ActionRequest.of(Actor.UI, ActionType.ADD_NOTE, "two", null, Map.of()));
+        assertTrue(asked.await(10, TimeUnit.SECONDS));
+
+        d.close();
+        answer.countDown();   // the user clicks Approve after the project was closed
+        assertEquals(ActionResult.Status.DENIED_APPROVAL, waiting.get(10, TimeUnit.SECONDS).status());
+        assertEquals(ActionResult.Status.DENIED_APPROVAL, queued.get(10, TimeUnit.SECONDS).status());
+        assertEquals(0, ran.get(), "nothing runs once the audit log is closed");
+
+        ActionLog log = ActionLog.open(file);
+        try {
+            List<ActionLog.Row> rows = log.query(50).get(10, TimeUnit.SECONDS);
+            assertEquals(2, rows.stream().filter(r -> r.phase() == ActionLog.Phase.REQUEST).count(), rows.toString());
+            assertEquals(2, rows.stream().filter(r -> r.phase() == ActionLog.Phase.OUTCOME).count(), rows.toString());
+        } finally {
+            log.close();
+        }
+    }
+
     // ---- caps ----
 
     @Test

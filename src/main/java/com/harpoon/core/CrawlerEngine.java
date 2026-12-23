@@ -46,9 +46,16 @@ public final class CrawlerEngine {
     private static final int MAX_LINKS_PER_PAGE = 500;
 
     /** Gezilebilir linkler: href/src değerleri (yalnızca GET ile takip edilir). */
-    private static final Pattern LINK = Pattern.compile("(?i)(?:href|src)\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern LINK = Pattern.compile("(?i)(?:href|src)\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')");
     /** Form hedefleri: action değerleri (keşfedilir, listelenir ama otomatik gönderilmez). */
-    private static final Pattern FORM = Pattern.compile("(?i)action\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern FORM = Pattern.compile("(?i)action\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')");
+    /** A link-carrying tag; unquoted attributes are only trusted inside one, not in script text ({@code a.href=x}). */
+    private static final Pattern LINK_TAG = Pattern.compile("(?i)<(?:a|area|iframe|frame|link|img|script)\\s[^<>]{1,4000}>");
+    private static final Pattern UNQUOTED_LINK = Pattern.compile("(?i)\\s(?:href|src)\\s*=\\s*([^\\s\"'<>]+)");
+    /** {@code <base href>}: what the page's relative links resolve against. */
+    private static final Pattern BASE_TAG = Pattern.compile(
+            "(?i)<base\\s[^<>]{0,1000}?href\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s\"'<>]+))");
+    private static final Pattern ENTITY = Pattern.compile("(?i)&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|(amp|quot|apos|lt|gt));?");
 
     /** Tarama ayarları; tavanlar compact constructor'da güvenli aralığa kırpılır. */
     public record Options(int maxPages, int maxDepth) {
@@ -176,6 +183,100 @@ public final class CrawlerEngine {
         return value.contains("html");
     }
 
+    /** First group of a match that took part in it (the quoted, single-quoted or unquoted form of an attribute). */
+    private static String attributeValue(Matcher m) {
+        for (int g = 1; g <= m.groupCount(); g++) {
+            if (m.group(g) != null) {
+                return m.group(g);
+            }
+        }
+        return "";
+    }
+
+    /** An attribute value as the browser reads it: {@code ?a=1&amp;b=2} means {@code ?a=1&b=2}. */
+    static String decodeEntities(String value) {
+        if (value.indexOf('&') < 0) {
+            return value;
+        }
+        return ENTITY.matcher(value).replaceAll(m -> {
+            String name = m.group(3);
+            if (name == null) {
+                int cp = m.group(1) != null ? Integer.parseInt(m.group(1), 16) : Integer.parseInt(m.group(2));
+                return Matcher.quoteReplacement(cp > 0 && Character.isValidCodePoint(cp) ? Character.toString(cp) : m.group());
+            }
+            // Inside an attribute "&lt=1" (no semicolon, then '=' or a letter) is a parameter, not an entity.
+            boolean bareParameter = !m.group().endsWith(";") && m.end() < value.length()
+                    && (value.charAt(m.end()) == '=' || Character.isLetterOrDigit(value.charAt(m.end())));
+            return Matcher.quoteReplacement(bareParameter ? m.group() : switch (name.toLowerCase(Locale.ROOT)) {
+                case "amp" -> "&";
+                case "quot" -> "\"";
+                case "apos" -> "'";
+                case "lt" -> "<";
+                default -> ">";
+            });
+        });
+    }
+
+    /**
+     * Resolves a link the way a browser does, where {@link URI#resolve} does not: a query-only link ({@code ?page=2})
+     * keeps the file name of the page, characters a URI may not contain (spaces, letters such as {@code ş}) are
+     * percent-encoded instead of losing the link, and {@code ..} never climbs above the root.
+     *
+     * @return the absolute URI without its fragment, or null when there is nothing to request
+     */
+    static URI resolve(String base, String link) {
+        String l = link.strip().replaceAll("[\\t\\r\\n]", "");
+        int hash = l.indexOf('#');
+        if (hash >= 0) {
+            l = l.substring(0, hash);
+        }
+        if (l.isEmpty() || l.contains("{{") || l.contains("${")) {
+            return null;    // nothing to request, or a client-side template placeholder
+        }
+        l = encodeIllegal(l);
+        try {
+            URI b = new URI(base);
+            URI u;
+            if (l.startsWith("?")) {
+                String b0 = base.indexOf('#') < 0 ? base : base.substring(0, base.indexOf('#'));
+                u = new URI((b0.indexOf('?') < 0 ? b0 : b0.substring(0, b0.indexOf('?'))) + l);
+            } else {
+                u = b.resolve(l);
+            }
+            String path = u.getRawPath();
+            if (u.getRawAuthority() != null && path != null && path.startsWith("/..")) {
+                String fixed = path.replaceFirst("^(?:/\\.\\.)+(?=/|$)", "");
+                u = new URI(u.getScheme() + "://" + u.getRawAuthority() + (fixed.isEmpty() ? "/" : fixed)
+                        + (u.getRawQuery() == null ? "" : "?" + u.getRawQuery()));
+            }
+            return u;
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            return null;    // not a URL (for example a template placeholder in the host part)
+        }
+    }
+
+    /** Percent-encodes (UTF-8) what a URI may not contain; existing {@code %XX} and delimiters stay as they are. */
+    private static String encodeIllegal(String link) {
+        StringBuilder sb = new StringBuilder(link.length() + 16);
+        for (int i = 0; i < link.length(); ) {
+            int cp = link.codePointAt(i);
+            boolean escape = cp == '%' && i + 2 < link.length() && Character.digit(link.charAt(i + 1), 16) >= 0
+                    && Character.digit(link.charAt(i + 2), 16) >= 0;
+            if (escape || cp > ' ' && cp < 0x7f && "\"<>\\^`{|}%".indexOf(cp) < 0) {
+                sb.append((char) cp);
+            } else {
+                for (byte b : Character.toString(cp).getBytes(StandardCharsets.UTF_8)) {
+                    sb.append('%').append(String.format("%02X", b & 0xff));
+                }
+            }
+            i += Character.charCount(cp);
+        }
+        return sb.toString();
+    }
+
+    /** "host" or "host:port" of a name {@link URI} refuses to parse as a host, such as {@code my_app} in Docker. */
+    private static final Pattern AUTHORITY = Pattern.compile("(?:[^@]*@)?([A-Za-z0-9._-]+)(?::([0-9]{1,5}))?");
+
     /** BFS kuyruğundaki tek bir hedef: şema, host, port, yol ve o yolun keşfedildiği derinlik. */
     private record Target(boolean tls, String host, int port, String path, int depth) {
     }
@@ -270,17 +371,33 @@ public final class CrawlerEngine {
             int childDepth = t.depth() + 1;
             int counter = 0;
 
+            Matcher baseTag = BASE_TAG.matcher(body);
+            if (baseTag.find()) {
+                URI declared = resolve(base, decodeEntities(attributeValue(baseTag)));
+                if (declared != null && declared.getRawAuthority() != null) {
+                    base = declared.toString();
+                }
+            }
+
             // Gezilebilir linkler (href/src) — kapsamdaysa GET ile takip edilir.
             Matcher m = LINK.matcher(body);
             while (m.find() && counter < MAX_LINKS_PER_PAGE) {
                 counter++;
-                processCandidate(m.group(1), base, childDepth, false);
+                processCandidate(decodeEntities(attributeValue(m)), base, childDepth, false);
+            }
+            Matcher tag = LINK_TAG.matcher(body);
+            while (tag.find() && counter < MAX_LINKS_PER_PAGE) {
+                Matcher u = UNQUOTED_LINK.matcher(tag.group());
+                if (u.find()) {
+                    counter++;
+                    processCandidate(decodeEntities(u.group(1)), base, childDepth, false);
+                }
             }
             // Form action'ları — keşfedilir ve listelenir ama OTOMATİK GÖNDERİLMEZ.
             Matcher f = FORM.matcher(body);
             while (f.find() && counter < MAX_LINKS_PER_PAGE) {
                 counter++;
-                processCandidate(f.group(1), base, childDepth, true);
+                processCandidate(decodeEntities(attributeValue(f)), base, childDepth, true);
             }
         }
 
@@ -294,10 +411,8 @@ public final class CrawlerEngine {
             if (candidate.isEmpty() || candidate.startsWith("#")) {
                 return; // boş ya da yalnızca sayfa-içi çapa
             }
-            URI resolved;
-            try {
-                resolved = new URI(base).resolve(candidate);
-            } catch (URISyntaxException | RuntimeException e) {
+            URI resolved = resolve(base, candidate);
+            if (resolved == null) {
                 return; // ayrıştırılamayan/bozuk URL atlanır
             }
             String scheme = resolved.getScheme();
@@ -309,11 +424,18 @@ public final class CrawlerEngine {
                 return; // yalnızca http/https; javascript:, mailto:, tel:, data: ... atlanır
             }
             String host = resolved.getHost();
+            int explicitPort = resolved.getPort();
             if (host == null) {
-                return;
+                Matcher a = AUTHORITY.matcher(resolved.getRawAuthority() == null ? "" : resolved.getRawAuthority());
+                if (!a.matches()) {
+                    return;
+                }
+                host = a.group(1);
+                explicitPort = a.group(2) == null ? -1 : Integer.parseInt(a.group(2));
             }
+            host = host.toLowerCase(Locale.ROOT);
             boolean tls = scheme.equals("https");
-            int port = resolved.getPort() == -1 ? (tls ? 443 : 80) : resolved.getPort();
+            int port = explicitPort == -1 ? (tls ? 443 : 80) : explicitPort;
             String pathPart = resolved.getRawPath();
             if (pathPart == null || pathPart.isEmpty()) {
                 pathPart = "/";

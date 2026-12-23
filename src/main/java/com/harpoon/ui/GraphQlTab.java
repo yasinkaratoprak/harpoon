@@ -143,7 +143,7 @@ final class GraphQlTab extends Tab {
         if (!engine.scope.contains(endpoint.host())) { status.setText("Endpoint is outside scope. Add its host in Scope first."); return; }
         if (System.nanoTime()<nextRun) { status.setText("Wait briefly before another operation."); return; }
         GraphQlEndpoint target=endpoint; Entry template=source; int copies=count.getValue();
-        Alert confirm=new Alert(Alert.AlertType.CONFIRMATION,
+        Alert confirm=Ui.alert(Alert.AlertType.CONFIRMATION,
                 (alias ? "Send a __typename baseline and "+copies+" aliases" : "Send one schema introspection request")
                         +" to "+target.display()+"? Authentication headers from the selected request are used.",ButtonType.OK,ButtonType.CANCEL);
         confirm.setHeaderText(alias ? "Run informational alias probe" : "Run introspection");

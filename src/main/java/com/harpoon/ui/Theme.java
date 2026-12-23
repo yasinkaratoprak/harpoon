@@ -149,10 +149,31 @@ enum Theme {
         scene.getStylesheets().add(typographyStylesheetDataUri());
     }
 
+    /** The focused window, else the most recently opened one; {@code null} before the first window is shown. */
+    private static javafx.stage.Window activeWindow() {
+        javafx.stage.Window last = null;
+        for (javafx.stage.Window w : javafx.stage.Window.getWindows()) {
+            if (w instanceof javafx.stage.Stage && w.isShowing()) {     // not a menu or tooltip, which closes again
+                if (w.isFocused()) {
+                    return w;
+                }
+                last = w;
+            }
+        }
+        return last;
+    }
+
     /** Bir diyalog penceresine (Alert, TextInputDialog vb.) bu temanın stil sayfasını uygular. */
     void applyTo(Dialog<?> dialog) {
         if (dialog == null || dialog.getDialogPane() == null) {
             return;
+        }
+        // Without an owner a modal dialog can open behind the window it blocks. A caller may still set another one.
+        if (dialog.getOwner() == null && !dialog.isShowing()) {
+            javafx.stage.Window owner = activeWindow();
+            if (owner != null) {
+                dialog.initOwner(owner);
+            }
         }
         ensureFontsLoaded();
         dialog.getDialogPane().getStylesheets().clear();

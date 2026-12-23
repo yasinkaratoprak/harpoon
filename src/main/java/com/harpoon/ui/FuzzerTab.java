@@ -265,7 +265,7 @@ final class FuzzerTab extends Tab {
     }
 
     private void saveCurrentAttack() {
-        TextInputDialog dialog = new TextInputDialog("fuzzer-attack");
+        TextInputDialog dialog = Ui.styleDialog(new TextInputDialog("fuzzer-attack"));
         dialog.setTitle("Save Fuzzer attack");
         dialog.setHeaderText("Save this attack definition in the current project");
         dialog.setContentText("Attack name:");
@@ -321,8 +321,7 @@ final class FuzzerTab extends Tab {
     }
 
     private boolean confirmOverwrite(String name) {
-        javafx.scene.control.Alert confirm = new javafx.scene.control.Alert(
-                javafx.scene.control.Alert.AlertType.CONFIRMATION,
+        javafx.scene.control.Alert confirm = Ui.alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
                 "A saved attack named '" + name + "' already exists. Overwrite it?",
                 javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
         confirm.setTitle("Overwrite saved attack");
@@ -358,8 +357,7 @@ final class FuzzerTab extends Tab {
         if (name == null || name.isBlank()) {
             return;
         }
-        javafx.scene.control.Alert confirm = new javafx.scene.control.Alert(
-                javafx.scene.control.Alert.AlertType.CONFIRMATION,
+        javafx.scene.control.Alert confirm = Ui.alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
                 "Delete saved attack '" + name + "'?",
                 javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
         confirm.setTitle("Delete saved attack");

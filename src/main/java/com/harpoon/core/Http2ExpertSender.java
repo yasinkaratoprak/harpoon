@@ -468,7 +468,10 @@ public final class Http2ExpertSender {
                                 + "), last stream " + gf.lastStreamId() + (debug.isEmpty() ? "" : ": " + clip(debug)));
                     }
                 } else if (msg instanceof Http2SettingsFrame sf) {
-                    st.remoteSettings = settingsMap(sf.settings());
+                    // A SETTINGS frame changes only the values it names; the others stay in force.
+                    Map<String, Long> all = new LinkedHashMap<>(st.remoteSettings);
+                    all.putAll(settingsMap(sf.settings()));
+                    st.remoteSettings = all;
                 }
             } finally {
                 ReferenceCountUtil.release(msg);

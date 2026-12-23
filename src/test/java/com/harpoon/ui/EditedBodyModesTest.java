@@ -56,4 +56,22 @@ class EditedBodyModesTest {
             return p.rawText();
         }));
     }
+
+    /** Text without a message head has the same modes: only Raw takes edits, in the others they would be lost. */
+    @Test
+    void plainTextIsEditedInRawModeOnly() throws Exception {
+        fx(() -> {
+            BodyPane p = new BodyPane(true);
+            p.showPlain("{\"id\": 1}");
+            assertTrue(p.area().isEditable());
+            ToggleButton json = field(p, "jsonButton");
+            for (var toggle : json.getToggleGroup().getToggles()) {
+                ToggleButton b = (ToggleButton) toggle;
+                if (b.isDisabled() || !b.isVisible()) continue;
+                b.setSelected(true);
+                assertEquals("Raw".equals(b.getText()), p.area().isEditable(), b.getText());
+            }
+            return null;
+        });
+    }
 }

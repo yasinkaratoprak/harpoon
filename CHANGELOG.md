@@ -74,6 +74,7 @@ All notable changes to Harpoon are listed here. The format follows
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
 - The command palette opens more than once per session.
+- The body of the HTTP/2 editor can be changed in Raw only; what was typed in Pretty or Hex was lost.
 - AI prompts and the diagnostics log mask passwords and tokens in nested JSON to their end, also when they contain quotes or backslashes.
 - Notes proposed by the AI assistant keep `*` and backticks.
 - Checks with out-of-band callbacks no longer stop waiting for them when the requests themselves take long.

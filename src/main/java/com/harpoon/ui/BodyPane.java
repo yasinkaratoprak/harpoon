@@ -496,7 +496,7 @@ final class BodyPane {
 
         boolean rawMode = mode == Mode.RAW || !structured;
         if (editable) {
-            area.setEditable(rawMode);
+            area.setEditable(mode == Mode.RAW);     // plain text too: the listener takes edits in Raw only
         }
         String text;
         if (!structured) {

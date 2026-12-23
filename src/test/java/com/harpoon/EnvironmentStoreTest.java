@@ -313,6 +313,37 @@ class EnvironmentStoreTest {
         assertTrue(EnvironmentStore.open(dir).names().isEmpty());
     }
 
+    @Test
+    void aDamagedFileIsKeptAsideBeforeTheNextSaveReplacesIt() throws Exception {
+        Files.writeString(dir.resolve(EnvironmentStore.JSON_FILE), "{ \"environments\": [ {\"name\":\"prod\" oops");
+        EnvironmentStore store = EnvironmentStore.open(dir);
+        store.put(env("dev", new Variable("a", "1", false)));
+        store.flush();
+        assertEquals(List.of("dev"), EnvironmentStore.open(dir).names());
+        assertTrue(damagedCopy(EnvironmentStore.JSON_FILE).contains("prod"));
+    }
+
+    @Test
+    void aDamagedSecretsFileDoesNotTakeTheEnvironmentsWithIt() throws Exception {
+        EnvironmentStore store = EnvironmentStore.open(dir);
+        store.put(env("dev", new Variable("host", "app.test", false), new Variable("token", "S3CR3T", true)));
+        store.flush();
+        Files.writeString(dir.resolve(EnvironmentStore.SECRETS_FILE), "{\"dev\":{\"token\":\"S3CR");
+
+        EnvironmentStore reopened = EnvironmentStore.open(dir);
+        assertEquals(List.of("dev"), reopened.names());
+        assertEquals("app.test", reopened.get("dev").variables().get(0).value());
+        assertEquals("", reopened.get("dev").variables().get(1).value());
+        assertTrue(damagedCopy(EnvironmentStore.SECRETS_FILE).contains("S3CR"));
+    }
+
+    private String damagedCopy(String name) throws Exception {
+        try (var files = Files.list(dir)) {
+            return Files.readString(files.filter(f -> f.getFileName().toString().startsWith(name + ".corrupt-"))
+                    .findFirst().orElseThrow());
+        }
+    }
+
     // ---- validation ----
 
     @Test

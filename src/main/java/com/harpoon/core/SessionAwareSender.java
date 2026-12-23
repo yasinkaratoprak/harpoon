@@ -175,6 +175,10 @@ public final class SessionAwareSender implements RequestSender, AutoCloseable {
                 return originalResponse;
             }
             String extracted = freshValue(rule, macro, host, port, tls, triggeredAtNanos);
+            if (extracted.isEmpty() && rule.extractedVariableName() != null && !rule.extractedVariableName().isEmpty()) {
+                // The login did not work. Sending "session=" would only overwrite the credential the request has.
+                return originalResponse;
+            }
             byte[] newRequest = rule.inject(requestWire, extracted);
             // İKİNCİ ve SON deneme: bu yanıtı olduğu gibi döndür; sonsuz döngüyü önlemek için tekrar denenmez.
             return carried.run(source, () -> upstream.send(host, port, tls, newRequest)).join();

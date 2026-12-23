@@ -218,6 +218,24 @@ class SessionRulesQaTest {
         }
     }
 
+    /** A login that yields nothing (maintenance page, changed form) must not replace the credential with an empty one. */
+    @Test
+    void aFailedLoginDoesNotSendTheRequestAgainWithoutItsCredential() throws Exception {
+        try (MiniServer server = new MiniServer(req -> "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")) {
+            SessionRules rules = new SessionRules();
+            rules.add(new Macro("login", List.of(new Macro.Step(
+                    "POST /login HTTP/1.1\nHost: 127.0.0.1\n\nuser=admin", "session=([a-z0-9]+)", "s"))));
+            rules.add(new SessionRule(true, TriggerType.STATUS_CODE, "401", "127.0.0.1",
+                    "login", "s", InjectTarget.COOKIE, "session"));
+            try (SessionAwareSender sender = new SessionAwareSender(upstream, rules)) {
+                byte[] response = sender.send("127.0.0.1", server.port(), false,
+                        wire("GET /secret HTTP/1.1\nHost: 127.0.0.1\nCookie: session=mine\n\n")).get(20, TimeUnit.SECONDS);
+                assertTrue(text(response).startsWith("HTTP/1.1 401"));
+                assertEquals(2, server.requests().size(), "the request and the login, no retry: " + server.requests());
+            }
+        }
+    }
+
     /** SOLID: many concurrent requests that all trigger macro+retry do not deadlock the blocking
      *  .join()-based macro/retry path (runs on a cached worker pool, never on the Netty I/O thread). */
     @Test

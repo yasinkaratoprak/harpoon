@@ -89,7 +89,12 @@ public enum AttackType {
                     out.add(row);
                 }
             }
-            case CARTESIAN -> cartesian(positionCount, payloadSets, baseValues, 0, new ArrayList<>(), out);
+            case CARTESIAN -> {
+                // One empty set means no combination at all; the limit below would never be reached to say so.
+                if (payloadSets.stream().limit(positionCount).noneMatch(List::isEmpty)) {
+                    cartesian(positionCount, payloadSets, baseValues, 0, new ArrayList<>(), out);
+                }
+            }
         }
         return out;
     }

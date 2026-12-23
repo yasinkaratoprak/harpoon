@@ -37,21 +37,18 @@ public final class PayloadGenerators {
         if (step == 0) {
             throw new IllegalArgumentException("Step cannot be 0");
         }
-        long count = step > 0 ? (to - from) / step + 1 : (from - to) / -step + 1;
-        if (count > MAX_RANGE_COUNT) {
-            throw new IllegalArgumentException(
-                    "Number range is too large (about " + count + " values); at most " + MAX_RANGE_COUNT
-                            + " values are allowed, shrink the range/step.");
+        if (step > 0 ? from > to : from < to) {
+            return List.of();
+        }
+        // Unsigned: the distance between two longs can be larger than Long.MAX_VALUE.
+        long steps = step > 0 ? Long.divideUnsigned(to - from, step) : Long.divideUnsigned(from - to, -step);
+        if (Long.compareUnsigned(steps, MAX_RANGE_COUNT) >= 0) {
+            throw new IllegalArgumentException("Number range is too large; at most " + MAX_RANGE_COUNT
+                    + " values are allowed, shrink the range/step.");
         }
         List<String> out = new ArrayList<>();
-        if (step > 0) {
-            for (long v = from; v <= to; v += step) {
-                out.add(Long.toString(v));
-            }
-        } else {
-            for (long v = from; v >= to; v += step) {
-                out.add(Long.toString(v));
-            }
+        for (long i = 0; i <= steps; i++) {
+            out.add(Long.toString(from + i * step));
         }
         return out;
     }

@@ -143,6 +143,45 @@ class SessionRulesQaTest {
         }
     }
 
+    /** A Base64 token holds '+' and '='; in a form body or a query they mean something else unless they are encoded. */
+    @Test
+    void anExtractedTokenSurvivesTheFormItIsSentIn() throws Exception {
+        try (MiniServer server = new MiniServer(req -> {
+            String body = req.startsWith("GET /form") ? "<input name=csrf value=\"ab&#43;/c&amp;d==\">" : "ok";
+            return "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + body.length() + "\r\n\r\n" + body;
+        })) {
+            Map<String, String> vars = new Macro("login", List.of(
+                    new Macro.Step("GET /form HTTP/1.1\nHost: 127.0.0.1\n\n", "value=\"([^\"]+)\"", "csrf"),
+                    new Macro.Step("POST /in?t={{csrf}} HTTP/1.1\nHost: 127.0.0.1\nX-Token: {{csrf}}\n"
+                            + "Content-Type: application/x-www-form-urlencoded\n\ncsrf={{csrf}}&u=a", null, null),
+                    new Macro.Step("POST /json HTTP/1.1\nHost: 127.0.0.1\nContent-Type: application/json\n\n"
+                            + "{\"q\":\"a={{csrf}}\"}", null, null)
+            )).run(upstream, "127.0.0.1", server.port(), false);
+            assertEquals("ab+/c&d==", vars.get("csrf"), "the browser would submit the decoded attribute value");
+            String form = server.requests().get(1);
+            assertTrue(form.startsWith("POST /in?t=ab%2B/c%26d== HTTP/1.1"), form);
+            assertTrue(form.contains("X-Token: ab+/c&d==\r\n"), "a header takes the value as it is: " + form);
+            assertTrue(form.endsWith("\r\n\r\ncsrf=ab%2B/c%26d==&u=a"), form);
+            assertTrue(server.requests().get(2).endsWith("{\"q\":\"a=ab+/c&d==\"}"), server.requests().get(2));
+        }
+    }
+
+    /** What is already percent-encoded, and a placeholder that stands for whole parameters, stay as they are. */
+    @Test
+    void encodedValuesAndWholeParameterListsAreNotEncodedAgain() throws Exception {
+        try (MiniServer server = new MiniServer(req -> {
+            String body = "next=ab%2Bcd all=[a=1&b=2]";
+            return "HTTP/1.1 200 OK\r\nContent-Length: " + body.length() + "\r\n\r\n" + body;
+        })) {
+            new Macro("m", List.of(
+                    new Macro.Step("GET /a HTTP/1.1\nHost: 127.0.0.1\n\n", "next=(\\S+)", "next"),
+                    new Macro.Step("GET /b HTTP/1.1\nHost: 127.0.0.1\n\n", "all=\\[([^]]+)", "all"),
+                    new Macro.Step("GET /c?{{all}}&n={{next}} HTTP/1.1\nHost: 127.0.0.1\n\n", null, null)
+            )).run(upstream, "127.0.0.1", server.port(), false);
+            assertTrue(server.requests().get(2).startsWith("GET /c?a=1&b=2&n=ab%2Bcd HTTP/1.1"), server.requests().get(2));
+        }
+    }
+
     // =====================================================================================
     // SessionAwareSender retry / recursion / blocking behavior
     // =====================================================================================
@@ -160,7 +199,7 @@ class SessionRulesQaTest {
         AtomicInteger counter = new AtomicInteger();
         try (MiniServer server = new MiniServer(req -> {
             counter.incrementAndGet();
-            String body = "still unauthorized";
+            String body = req.startsWith("POST /login") ? "token=abc123" : "still unauthorized";
             return "HTTP/1.1 401 Unauthorized\r\nContent-Length: " + body.length() + "\r\n\r\n" + body;
         })) {
             SessionRules rules = new SessionRules();

@@ -725,12 +725,12 @@ public final class ExtensionManager implements AutoCloseable {
             }
             case TIMEOUT -> {
                 failure(s, hook, new TimeoutException(hook.label() + " did not finish within " + deadline
-                        + " ms; the original bytes were passed through"), o.millis(), flow);
+                        + " ms; the original bytes were passed through"), o.millis(), flow, o.crowded());
                 yield current;
             }
             case REJECTED -> {
                 failure(s, hook, new RejectedExecutionException("hook queue is full (" + HookExecutor.QUEUE_CAPACITY
-                        + " waiting); the original bytes were passed through"), o.millis(), flow);
+                        + " waiting); the original bytes were passed through"), o.millis(), flow, o.crowded());
                 yield current;
             }
             case FAILED -> {
@@ -741,11 +741,21 @@ public final class ExtensionManager implements AutoCloseable {
     }
 
     private void failure(Slot s, ExtensionHealth.Hook hook, Throwable t, long millis, ExtensionContext.Flow flow) {
+        failure(s, hook, t, millis, flow, false);
+    }
+
+    /** @param crowded skipped only because the extension's workers were busy: never a reason to quarantine */
+    private void failure(Slot s, ExtensionHealth.Hook hook, Throwable t, long millis, ExtensionContext.Flow flow,
+                         boolean crowded) {
         long flowId = flow == null ? 0 : flow.correlationId();
         long n = s.loggedFailures.incrementAndGet();
         if (n <= LOGGED_FAILURES || n % 100 == 0) {
             LOGGER.warn("Extension \"" + s.name + "\" " + hook.label() + " failed after " + millis + " ms (flow "
                     + flowId + "): " + t, t);
+        }
+        if (crowded) {
+            s.health.recordSkipped(hook, t, millis, flowId);
+            return;
         }
         String quarantineReason = null;
         // One lock over both calls, so a reset between them cannot clear the reason being logged.

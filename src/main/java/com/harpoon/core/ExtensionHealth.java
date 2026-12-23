@@ -82,11 +82,7 @@ public final class ExtensionHealth {
 
     /** Süre ve akış kimliğiyle birlikte kaydeder; dönüş değeri {@link #recordFailure(Hook, Throwable, int)} gibidir. */
     synchronized boolean recordFailure(Hook hook, Throwable t, int threshold, long durationMillis, long flowId) {
-        ring.addLast(new Error(Instant.now(), hook, summarize(t), stackOf(t), durationMillis, flowId));
-        while (ring.size() > RING_SIZE) {
-            ring.pollFirst();
-        }
-        totalErrors++;
+        add(hook, t, durationMillis, flowId);
         consecutiveFailures++;
         int inARow = Math.max(consecutiveFailures, hookFailures.merge(hook, 1, Integer::sum));
         if (autoDisableReason == null && inARow >= threshold) {
@@ -95,6 +91,19 @@ public final class ExtensionHealth {
             return true;
         }
         return false;
+    }
+
+    /** A call skipped only because the workers were busy: listed like a failure, but it never leads to quarantine. */
+    synchronized void recordSkipped(Hook hook, Throwable t, long durationMillis, long flowId) {
+        add(hook, t, durationMillis, flowId);
+    }
+
+    private void add(Hook hook, Throwable t, long durationMillis, long flowId) {
+        ring.addLast(new Error(Instant.now(), hook, summarize(t), stackOf(t), durationMillis, flowId));
+        while (ring.size() > RING_SIZE) {
+            ring.pollFirst();
+        }
+        totalErrors++;
     }
 
     /** Yeniden etkinleştirme: ardışık sayaç ve otomatik devre dışı durumu sıfırlanır; hata geçmişi kalır. */

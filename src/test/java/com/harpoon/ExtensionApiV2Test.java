@@ -285,6 +285,32 @@ class ExtensionApiV2Test {
         }
     }
 
+    /** A page with many parallel requests: a 30 ms hook works, but the last calls wait longer than the deadline. */
+    @Test
+    void aBurstThatOnlyWaitsInTheQueueDoesNotQuarantineAWorkingExtension() {
+        try (ExtensionManager m = new ExtensionManager()) {
+            m.register(new HarpoonExtensionV2() {
+                @Override
+                public String name() {
+                    return "steady";
+                }
+
+                @Override
+                public byte[] onRequest(byte[] wire, ExtensionContext ctx) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(30));
+                    return wire;
+                }
+            });
+            List<CompletableFuture<byte[]>> page = new ArrayList<>();
+            for (int i = 0; i < 80; i++) {
+                page.add(m.applyRequestAsync(ExtensionContext.Flow.unknown(ExtensionContext.Direction.REQUEST), REQ));
+            }
+            CompletableFuture.allOf(page.toArray(CompletableFuture[]::new)).join();
+            assertTrue(m.health("steady").totalErrors() > 0, "the skipped calls are still listed");
+            assertEquals(ExtensionManager.State.RUNNING, info(m, "steady").state());
+        }
+    }
+
     @Test
     void failuresRecordHookDurationAndFlowId() {
         try (ExtensionManager m = new ExtensionManager()) {

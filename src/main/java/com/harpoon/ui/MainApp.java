@@ -5,15 +5,12 @@ import com.harpoon.core.Annotations;
 import com.harpoon.core.CurlCommandParser;
 import com.harpoon.core.Engine;
 import com.harpoon.core.Entry;
-import com.harpoon.core.Issue;
 import com.harpoon.core.OobBackend;
 import com.harpoon.core.OobServer;
 import com.harpoon.core.Notebook;
-import com.harpoon.core.PassiveScanner;
 import com.harpoon.core.RawHttp;
 import com.harpoon.core.SampleData;
 import com.harpoon.core.SavedFilters;
-import com.harpoon.core.SecretScanner;
 import com.harpoon.core.WstgChecklist;
 import javafx.application.Application;
 import javafx.application.Platform;
@@ -95,6 +92,7 @@ public final class MainApp extends Application {
     private WstgChecklist checklist;
     private Path tempProjectDirToDelete;
     private WorkspaceLayout workspaceLayout;
+    private LivePassiveScan passiveScan;
     private Stage mainStage;
     private TabPane mainTabs;
 
@@ -152,6 +150,7 @@ public final class MainApp extends Application {
         // Gerçek (kalıcı) bir Entry'nin düşmesi gereken HER yere (History, Site map, Logger,
         // pasif/secret tarayıcı) aynı şekilde dağıtır. Proxy VE Crawler aynı yoldan besler (ikisi de
         // önce HistoryStore'dan gerçek bir id alır), böylece Logger ve geçmiş hep tutarlı kalır.
+        passiveScan = new LivePassiveScan((issues, source) -> issuesRef[0].add(issues, source));
         java.util.function.Consumer<Entry> recordEntry = (Entry e) -> {
             historyRef[0].add(e);
             if (siteMapRef[0] != null) {
@@ -161,11 +160,7 @@ public final class MainApp extends Application {
                 loggerRef[0].add(e);
             }
             if (issuesRef[0] != null) {
-                java.util.List<Issue> issues = new java.util.ArrayList<>(PassiveScanner.scan(e));
-                issues.addAll(SecretScanner.scan(e));
-                if (!issues.isEmpty()) {
-                    issuesRef[0].add(issues, e);
-                }
+                passiveScan.submit(e);
             }
         };
 
@@ -761,6 +756,9 @@ public final class MainApp extends Application {
         }
         if (actionDispatcher != null) {
             actionDispatcher.close();      // writes the queued audit rows and closes actions.db
+        }
+        if (passiveScan != null) {
+            passiveScan.close();
         }
         if (aiAssistantTab != null) aiAssistantTab.shutdown();
         if (crawlerTab != null) crawlerTab.shutdown();

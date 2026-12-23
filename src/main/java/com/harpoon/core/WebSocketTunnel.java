@@ -155,14 +155,17 @@ public final class WebSocketTunnel {
         String refused = tls && upstream != null ? upstream.tlsContexts().refusal(host, "http/1.1") : null;
         if (refused != null) {
             releaseReq.run();
-            byte[] text = (refused + "\n").getBytes(StandardCharsets.UTF_8);
-            FullHttpResponse res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.BAD_GATEWAY,
-                    Unpooled.wrappedBuffer(text));
-            res.headers().set(HttpHeaderNames.CONTENT_TYPE, "text/plain; charset=utf-8")
-                    .setInt(HttpHeaderNames.CONTENT_LENGTH, text.length).set(HttpHeaderNames.CONNECTION, "close");
-            ctx.channel().writeAndFlush(res).addListener(ChannelFutureListener.CLOSE);
+            badGateway(ctx.channel(), refused);
             return 0L;
         }
+        // Until the client has its answer (the target's refusal, a 101 or this 502), a failure is told to it, once.
+        AtomicBoolean clientAnswered = new AtomicBoolean();
+        Consumer<String> fail = reason -> {
+            releaseReq.run();
+            if (clientAnswered.compareAndSet(false, true)) {
+                badGateway(ctx.channel(), "Harpoon proxy error: " + reason);
+            }
+        };
 
         try {
             String path = clientReq.uri();
@@ -232,6 +235,7 @@ public final class WebSocketTunnel {
                                     if (res.status().code() != 101) {
                                         // Hedef yükseltmeyi reddetti (ör. 401/403/404): HTTP yanıtını istemciye ilet.
                                         releaseReq.run();
+                                        clientAnswered.set(true);
                                         if (clientChannel.isActive()) {
                                             FullHttpResponse relay = res.retainedDuplicate();
                                             relay.headers().set(HttpHeaderNames.CONNECTION, "close");
@@ -247,11 +251,11 @@ public final class WebSocketTunnel {
                                             if (ext != null) WsDeflate.install(targetCtx.pipeline(), ext.newExtensionEncoder(), ext.newExtensionDecoder());
                                         }
                                     } catch (RuntimeException e) {
-                                        releaseReq.run();
+                                        fail.accept("the target's WebSocket handshake is not valid: " + e.getMessage());
                                         targetCtx.close();
-                                        ctx.close();
                                         return;
                                     }
+                                    clientAnswered.set(true);
                                     // Geçici el sıkışma-yanıtı dinleyicisi işini bitirdi, kendini çıkar.
                                     targetCtx.pipeline().remove(targetCtx.name());
                                     armBridge(ctx, targetCtx.channel(), clientHandshaker, clientReq,
@@ -261,17 +265,15 @@ public final class WebSocketTunnel {
                                 @Override
                                 public void channelInactive(ChannelHandlerContext targetCtx) throws Exception {
                                     cancelHandshakeTimeout.run();
-                                    releaseReq.run();
-                                    ctx.close();
+                                    fail.accept("the target closed the connection before it answered the WebSocket handshake");
                                     super.channelInactive(targetCtx);
                                 }
 
                                 @Override
                                 public void exceptionCaught(ChannelHandlerContext targetCtx, Throwable cause) {
                                     cancelHandshakeTimeout.run();
-                                    releaseReq.run();
+                                    fail.accept(describe(cause));
                                     targetCtx.close();
-                                    ctx.close();
                                 }
                             });
                         }
@@ -279,33 +281,29 @@ public final class WebSocketTunnel {
             ChannelFuture connectFuture = network.connect(bootstrap, host, port, proxyHandler != null);
             connectFuture.addListener(f -> {
                 if (!f.isSuccess()) {
-                    releaseReq.run();
-                    ctx.close();
+                    fail.accept(describe(f.cause()));
                     return;
                 }
                 Channel targetChannel = ((ChannelFuture) f).channel();
                 handshakeTimeout.set(targetChannel.eventLoop().schedule(() -> {
-                    releaseReq.run();
+                    fail.accept("the target did not answer the WebSocket handshake within " + HANDSHAKE_TIMEOUT_SECONDS + " s");
                     targetChannel.close();
-                    ctx.close();
                 }, HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS));
                 Runnable startHandshake = () -> {
                     try {
                         clientHandshaker.handshake(targetChannel);
                     } catch (RuntimeException e) {
                         cancelHandshakeTimeout.run();
-                        releaseReq.run();
+                        fail.accept(describe(e));
                         targetChannel.close();
-                        ctx.close();
                     }
                 };
                 if (proxyHandler != null) {
                     proxyHandler.connectFuture().addListener(pf -> {
                         if (!pf.isSuccess()) {
                             cancelHandshakeTimeout.run();
-                            releaseReq.run();
+                            fail.accept(describe(pf.cause()));
                             targetChannel.close();
-                            ctx.close();
                             return;
                         }
                         startHandshake.run();
@@ -317,10 +315,23 @@ public final class WebSocketTunnel {
 
             return connectionId;
         } catch (RuntimeException e) {
-            releaseReq.run();
-            ctx.close();
+            fail.accept(describe(e));
             return 0L;
         }
+    }
+
+    private static String describe(Throwable cause) {
+        return cause.getClass().getSimpleName() + ": " + cause.getMessage();
+    }
+
+    /** Answers a client whose upgrade request got nowhere; the connection ends with the answer. */
+    private static void badGateway(Channel client, String reason) {
+        byte[] text = (reason + "\n").getBytes(StandardCharsets.UTF_8);
+        FullHttpResponse res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.BAD_GATEWAY,
+                Unpooled.wrappedBuffer(text));
+        res.headers().set(HttpHeaderNames.CONTENT_TYPE, "text/plain; charset=utf-8")
+                .setInt(HttpHeaderNames.CONTENT_LENGTH, text.length).set(HttpHeaderNames.CONNECTION, "close");
+        client.writeAndFlush(res).addListener(ChannelFutureListener.CLOSE);
     }
 
     /**

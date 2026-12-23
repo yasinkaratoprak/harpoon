@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HistoryStoreTest {
@@ -304,6 +305,31 @@ class HistoryStoreTest {
             var count = store.count(null);
             queued.countDown();
             assertEquals(1, count.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void closingWaitsForAWriterThatIsBusyForLongerThanAMoment(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("history.db");
+        var mayGoOn = new java.util.concurrent.CountDownLatch(1);
+        HistoryStore store = new HistoryStore(file);
+        store.setBeforeClear(() -> assertTrue(mayGoOn.await(60, java.util.concurrent.TimeUnit.SECONDS)));
+        store.clear();
+        store.add(new Entry(0, 1, false, "h", 80, "GET", "/kept", 200, new byte[]{1}, null, 1), null);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var closing = pool.submit(() -> {
+                store.close();
+                return null;
+            });
+            // Longer than the grace period of a normal close.
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> closing.get(7, java.util.concurrent.TimeUnit.SECONDS));
+            mayGoOn.countDown();
+            closing.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            mayGoOn.countDown();
+        }
+        try (HistoryStore again = new HistoryStore(file)) {
+            assertEquals("/kept", again.pageNewest(Long.MAX_VALUE, 1, null, false).join().getFirst().path());
         }
     }
 }

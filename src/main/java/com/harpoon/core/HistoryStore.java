@@ -71,6 +71,9 @@ public final class HistoryStore implements AutoCloseable {
     private static final String INSERT_SQL =
             "INSERT INTO messages(ts,tls,host,port,method,path,status,request,response,duration,request_ref,response_ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
 
+    /** How long {@link #close} waits for a writer that is still busy after the first few seconds. */
+    private static final long CLOSE_WAIT_SECONDS = 120;
+
     private record PendingAdd(Entry entry, Consumer<Entry> done) {
     }
 
@@ -669,7 +672,13 @@ public final class HistoryStore implements AutoCloseable {
     public void close() throws Exception {
         scheduleDrain();
         writer.shutdown();
-        writer.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+        if (!writer.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
+            // A large backlog, or the backup before a clear: closing the database now would drop what is queued.
+            LOGGER.info("HistoryStore: still writing, {} operation(s) queued", ops.size());
+            if (!writer.awaitTermination(CLOSE_WAIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) {
+                LOGGER.error("HistoryStore: closed before the writer was done, {} operation(s) lost", ops.size());
+            }
+        }
         db.close();
     }
 }

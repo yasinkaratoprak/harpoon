@@ -73,6 +73,7 @@ final class RawH1Pane extends BorderPane {
     private final TextField maxResponseKib = new TextField(Integer.toString(RawH1Sender.DEFAULT_MAX_RESPONSE / 1024));
     private final PauseTransition recount = new PauseTransition(Duration.millis(150));
     private final TabPane requestTabs;
+    private final Tab hexTab = tab("Hex", Ui.titled("Bytes that will be sent", requestHex));
     private final TabPane responseTabs;
     private boolean loading;
     private String lastLoaded;
@@ -146,11 +147,10 @@ final class RawH1Pane extends BorderPane {
         requestInfo.getStyleClass().add("hint-label");
         responseInfo.getStyleClass().add("hint-label");
         responseInfo.setWrapText(true);
-        Tab hexTab = tab("Hex", Ui.titled("Bytes that will be sent", requestHex));
         requestTabs = new TabPane(tab("Request bytes", Ui.titled("Request", request)), hexTab);
         requestTabs.getSelectionModel().selectedItemProperty().addListener((o, a, now) -> {
             if (now == hexTab) {
-                requestHex.showPlain(hexPreview(decoded().bytes()));
+                refreshHex();
             }
         });
         VBox left = new VBox(4, requestTabs, requestInfo);
@@ -184,6 +184,9 @@ final class RawH1Pane extends BorderPane {
             loading = false;
         }
         refreshRequestInfo();
+        if (hexTab.isSelected()) {
+            refreshHex();
+        }
     }
 
     /**
@@ -193,6 +196,18 @@ final class RawH1Pane extends BorderPane {
     void loadIfChanged(String sourceText, byte[] wire) {
         if (lastLoaded != null && lastLoaded.equals(sourceText)) {
             return;
+        }
+        lastLoaded = sourceText;
+        load(wire);
+    }
+
+    /**
+     * Loads the request of another exchange and drops the raw edits. A connection kept open to another target is closed,
+     * as when the view is left: "Send again" would write this request to that host.
+     */
+    void follow(String sourceText, byte[] wire) {
+        if (connection != null && !connection.target().equals(target.get())) {
+            closeConnection();
         }
         lastLoaded = sourceText;
         load(wire);
@@ -236,6 +251,10 @@ final class RawH1Pane extends BorderPane {
             }
         }
         return change;
+    }
+
+    private void refreshHex() {
+        requestHex.showPlain(hexPreview(decoded().bytes()));
     }
 
     private void refreshRequestInfo() {

@@ -34,6 +34,14 @@ class PlainTunnelTest {
         return s.getInputStream();
     }
 
+    /** The Sec-WebSocket-Accept value for an upgrade request. */
+    static String accept(String head) throws Exception {
+        Matcher key = Pattern.compile("(?i)sec-websocket-key:\\s*(\\S+)").matcher(head);
+        assertTrue(key.find(), head);
+        return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1")
+                .digest(latin1(key.group(1) + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+    }
+
     @Test
     void plainHttpInsideAConnectTunnelIsProxiedAndRecorded() throws Exception {
         try (ProxyFixture f = new ProxyFixture(dir, ProxyFixture.answer("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"));
@@ -52,10 +60,7 @@ class PlainTunnelTest {
     void aPlainWebSocketInsideAConnectTunnelIsBridged() throws Exception {
         BlockingQueue<WsFrame> frames = new LinkedBlockingQueue<>();
         StreamingKeepAliveTest.Script webSocket = (head, out) -> {
-            Matcher key = Pattern.compile("(?i)sec-websocket-key:\\s*(\\S+)").matcher(head);
-            assertTrue(key.find(), head);
-            String accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1")
-                    .digest(latin1(key.group(1) + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+            String accept = accept(head);
             out.write(latin1("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                     + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n"));
             out.write(new byte[] {(byte) 0x81, 5, 'h', 'e', 'l', 'l', 'o'});

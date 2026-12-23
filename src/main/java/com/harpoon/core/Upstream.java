@@ -573,9 +573,9 @@ public final class Upstream implements RequestSender {
         }
     }
 
-    /** Whether a final response with this status never has a body (RFC 9112, 6.3). */
+    /** Whether a response with this status never has a body (RFC 9112, 6.3). */
     static boolean bodiless(boolean head, int status) {
-        return head || status == 204 || status == 304;
+        return head || status < 200 || status == 204 || status == 304;
     }
 
     private static final class Collector extends SimpleChannelInboundHandler<FullHttpResponse> {

@@ -505,11 +505,9 @@ public final class ProxyServer implements AutoCloseable {
                 String[] parts = line.split(" ", 3);
                 String method = parts[0];
                 String path = parts.length > 1 ? parts[1] : "";
-                WebSocketTunnel.bridge(ctx, finalWire, h, p, t, onWsFrame, wsIntercept, rewriteRules, extensions, wsSessionRules, sender.upstream());
-                // El sıkışma yanıtı (101 Switching Protocols) ve sonraki çerçeveler WebSocketTunnel'e
-                // özel/Netty-dahili akıştan geçer, buraya hiç ulaşmaz; en azından (düzenlenmiş) isteğin
-                // kendisi yanıtsız olarak geçmişe yazılsın ki el sıkışma History sekmesinde görünsün.
-                record(h, p, t, method, path, finalWire, null, start, 0);
+                // The frames never come through here, but the handshake belongs in History with the target's answer.
+                WebSocketTunnel.bridge(ctx, finalWire, h, p, t, onWsFrame, wsIntercept, rewriteRules, extensions, wsSessionRules,
+                        sender.upstream(), answer -> record(h, p, t, method, path, finalWire, answer, start, 0));
             });
         }
 

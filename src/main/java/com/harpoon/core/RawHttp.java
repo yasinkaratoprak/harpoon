@@ -127,7 +127,8 @@ public final class RawHttp {
      * Rewrite Rules / eklentiler yalnızca gövdeyi değiştirdiğinde başlıktaki {@code Content-Length}
      * bayatlar; hedefe ya da tarayıcıya yanlış çerçeveli (desync'e açık) bir mesaj giderdi. Bu metot,
      * gövde boyutu değişmiş ama {@code Content-Length} başlığına kurallar DOKUNMAMIŞSA (ve orijinalde
-     * tutarlıysa) değeri yeni gövdeye göre günceller.
+     * tutarlıysa) değeri yeni gövdeye göre günceller. Gövdesiz ve uzunluksuz bir mesaja (ör. GET) kural gövde
+     * eklediyse {@code Content-Length} eklenir.
      *
      * <p>Bilerek yalnızca proxy hattında (kuralların çalıştığı noktada) kullanılır. Requester/Fuzzer gibi
      * manuel araçlar yazılanı aynen göndermeli (ör. Content-Length fuzzing, desync probe'ları), bu yüzden
@@ -159,6 +160,11 @@ public final class RawHttp {
         }
         String originalLength = declaredContentLength(originalHead);
         String modifiedLength = declaredContentLength(modifiedHead);
+        if (originalLength == null && modifiedLength == null && originalBody == 0) {
+            // A message without a body (a GET) was given one: without a length the receiver would not read it.
+            return join(new StringBuilder(modifiedHead).append("\r\nContent-Length: ").append(modifiedBody).append("\r\n\r\n"),
+                    Arrays.copyOfRange(modified, modifiedSplit + 4, modified.length));
+        }
         if (originalLength == null || !originalLength.equals(modifiedLength)
                 || !originalLength.equals(Integer.toString(originalBody))) {
             return modified;

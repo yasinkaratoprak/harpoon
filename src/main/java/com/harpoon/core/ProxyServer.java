@@ -15,11 +15,13 @@ import io.netty.handler.codec.http2.Http2StreamFrameToHttpObjectCodec;
 import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
+import io.netty.handler.codec.http.FullHttpMessage;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.handler.codec.http.HttpUtil;
@@ -137,7 +139,7 @@ public final class ProxyServer implements AutoCloseable {
                         }
                         var p = ch.pipeline();
                         p.addLast("codec", new HttpServerCodec(16384, 32768, 8192));
-                        p.addLast("agg", new HttpObjectAggregator(Upstream.MAX_BODY));
+                        p.addLast("agg", new RequestAggregator());
                         p.addLast("proxy", new ClientHandler(null, 0, false));
                     }
                 })
@@ -259,6 +261,27 @@ public final class ProxyServer implements AutoCloseable {
         if (serverChannel != null) {
             serverChannel.close();
         }
+    }
+
+    /** Aggregates a client request without Netty's "content-length: 0" on a GET (say) that never declared a body. */
+    private static final class RequestAggregator extends HttpObjectAggregator {
+        RequestAggregator() {
+            super(Upstream.MAX_BODY);
+        }
+
+        @Override
+        protected void finishAggregation(FullHttpMessage aggregated) throws Exception {
+            boolean declared = HttpUtil.isContentLengthSet(aggregated);
+            super.finishAggregation(aggregated);
+            if (!declared && !aggregated.content().isReadable() && aggregated instanceof HttpRequest request
+                    && !BODY_METHODS.contains(request.method())) {
+                aggregated.headers().remove(HttpHeaderNames.CONTENT_LENGTH);
+            }
+        }
+
+        /** Methods whose empty body is still announced (RFC 9110, 8.6). */
+        private static final java.util.Set<HttpMethod> BODY_METHODS =
+                java.util.Set.of(HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH);
     }
 
     /**
@@ -444,7 +467,7 @@ public final class ProxyServer implements AutoCloseable {
         /** Plain HTTP inside a tunnel (a browser's ws://, a SOCKS5 client connecting to port 80): the same request handling, without TLS. */
         void interceptPlain(io.netty.channel.ChannelPipeline pipe, String hostName, int portNumber) {
             pipe.addLast("codec2", new HttpServerCodec(16384, 32768, 8192));
-            pipe.addLast("agg2", new HttpObjectAggregator(Upstream.MAX_BODY));
+            pipe.addLast("agg2", new RequestAggregator());
             pipe.addLast("tunnel", new ClientHandler(hostName, portNumber, false));
         }
 
@@ -456,7 +479,7 @@ public final class ProxyServer implements AutoCloseable {
                 @Override protected void initChannel(Channel stream) {
                     var streamPipe = stream.pipeline();
                     streamPipe.addLast(new Http2StreamFrameToHttpObjectCodec(true));
-                    streamPipe.addLast(new HttpObjectAggregator(Upstream.MAX_BODY));
+                    streamPipe.addLast(new RequestAggregator());
                     streamPipe.addLast(new ClientHandler(hostName, portNumber, true));
                 }
             }));
@@ -465,7 +488,7 @@ public final class ProxyServer implements AutoCloseable {
         private void configureHttp1(ChannelHandlerContext ctx, String hostName, int portNumber) {
             var pipe = ctx.pipeline();
             pipe.addLast("codec2", new HttpServerCodec(16384, 32768, 8192));
-            pipe.addLast("agg2", new HttpObjectAggregator(Upstream.MAX_BODY));
+            pipe.addLast("agg2", new RequestAggregator());
             pipe.addLast("tunnel", new ClientHandler(hostName, portNumber, true));
         }
 

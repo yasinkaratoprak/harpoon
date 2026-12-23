@@ -31,10 +31,12 @@ final class StreamingResponse {
             /** Parts of the last socket read that the client has not taken yet; TLS makes several of one read. */
             int parts;
             boolean terminal, interim;
+            /** A close that waits until the parts already read are handled; closing drops them with the pipeline. */
+            Runnable close;
             void fail(ChannelHandlerContext ctx, Throwable error) { if (!terminal) { terminal = true; result.completeExceptionally(error); } ctx.close(); }
         }
         State state = new State();
-        Bootstrap bootstrap = new Bootstrap().group(group).channel(NioSocketChannel.class)
+        Bootstrap bootstrap = new Bootstrap().group(group).channelFactory(TargetSocket::new)
             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 15000).option(ChannelOption.AUTO_READ, false)
             .option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(64 * 1024).maxMessagesPerRead(1))
             .handler(new ChannelInitializer<SocketChannel>() {
@@ -43,6 +45,14 @@ final class StreamingResponse {
                     network.shape(pipe);
                     if (proxy != null) pipe.addLast(proxy);
                     if (tls) {
+                        // When the upload has failed, SslHandler cannot answer the target's close_notify either and closes
+                        // at once, although the answer came in the same read and is still being stored.
+                        pipe.addLast(new ChannelOutboundHandlerAdapter() {
+                            @Override public void close(ChannelHandlerContext ctx, ChannelPromise promise) {
+                                if (state.parts == 0 || result.isDone()) ctx.close(promise);
+                                else state.close = () -> ctx.close(promise);
+                            }
+                        });
                         var handler = tlsHandler.apply(ch);
                         var parameters = handler.engine().getSSLParameters();
                         parameters.setApplicationProtocols(new String[]{"http/1.1"}); handler.engine().setSSLParameters(parameters);
@@ -65,7 +75,9 @@ final class StreamingResponse {
                                 ctx.fireChannelRead(buffer);
                                 state.writes.whenComplete((sent, failure) -> ctx.executor().execute(() -> {
                                     if (failure != null) state.fail(ctx, failure);
-                                    else if (--state.parts == 0 && !state.terminal && !result.isDone()) ctx.read();
+                                    else if (--state.parts > 0) return;
+                                    else if (state.close != null) state.close.run();
+                                    else if (!state.terminal && !result.isDone()) ctx.read();
                                 }));
                                 return null;
                             }, ctx.executor());
@@ -113,7 +125,11 @@ final class StreamingResponse {
                 // aggregate path sends it (no injected "Connection: close", which servers echo and which would then
                 // close the browser's keep-alive connection too); this connection is closed when the stream ends.
                 connected.channel().writeAndFlush(request).addListener(sent -> {
-                    if (!sent.isSuccess() && !state.terminal) result.completeExceptionally(sent.cause());
+                    if (sent.isSuccess() || state.terminal) return;
+                    // The target closed without reading the upload. Its answer (413, 401) can still be waiting to be
+                    // read; without one, the end of the connection is reported as for any other response.
+                    if (connected.channel().isActive() && ((SocketChannel) connected.channel()).isOutputShutdown()) return;
+                    result.completeExceptionally(sent.cause());
                 });
                 // Read while the request is still going out: a server may answer (413, 401) without reading the body,
                 // and then the write never completes.
@@ -128,5 +144,20 @@ final class StreamingResponse {
             });
         });
         return result;
+    }
+
+    /** A failed write only ends the sending direction, so that what the target sent before it closed is still read. */
+    private static final class TargetSocket extends NioSocketChannel {
+        TargetSocket() { config().setAutoClose(false); }
+
+        @Override protected void doWrite(ChannelOutboundBuffer out) throws Exception {
+            try {
+                super.doWrite(out);
+            } catch (IOException failed) {
+                // Netty leaves the write interest set; the event loop would spin on it while a slow client takes the answer.
+                clearOpWrite();
+                throw failed;
+            }
+        }
     }
 }

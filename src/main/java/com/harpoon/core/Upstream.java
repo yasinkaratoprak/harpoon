@@ -487,6 +487,9 @@ public final class Upstream implements RequestSender {
 
     private void configureHttp1Client(io.netty.channel.ChannelPipeline p, FullHttpRequest request,
                                       CompletableFuture<byte[]> result) {
+        // A target may answer (413, 401) and close without reading the upload: the failed write must not close the
+        // channel before that answer is read. Then the end of the connection does.
+        p.channel().config().setAutoClose(false);
         p.addLast(new RawRequestTarget());
         p.addLast(new HttpClientCodec(RawHttp.responseDecoderConfig(8192), false, false));
         p.addLast(new AnswerTimeout(readTimeoutSeconds));

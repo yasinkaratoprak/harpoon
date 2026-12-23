@@ -96,18 +96,18 @@ final class Socks5Listener {
                             .addListener(ChannelFutureListener.CLOSE);
                     return;
                 }
-                p.remove("socks-decoder");
                 ctx.writeAndFlush(new DefaultSocks5CommandResponse(Socks5CommandStatus.SUCCESS, Socks5AddressType.IPv4, "0.0.0.0", 0))
-                        .addListener(f -> {
-                            if (!f.isSuccess()) { ctx.close(); return; }
-                            try {
-                                p.remove("socks-encoder");
-                                p.remove(this);
-                                tunnel.accept(p, host, port);
-                            } catch (RuntimeException e) {
-                                ctx.close();
-                            }
-                        });
+                        .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
+                // Now, not when the reply is out: a client may send the tunnel's first bytes together with its request, and
+                // the decoder passes them on as soon as this returns. The tunnel has to be there by then.
+                try {
+                    tunnel.accept(p, host, port);
+                    p.remove("socks-encoder");
+                    p.remove(this);
+                    p.remove("socks-decoder");
+                } catch (RuntimeException e) {
+                    ctx.close();
+                }
             } else {
                 ctx.close();
             }

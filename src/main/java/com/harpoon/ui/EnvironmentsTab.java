@@ -115,12 +115,14 @@ final class EnvironmentsTab extends Tab {
             Ui.copyToClipboard(store.exportJson());
             status.setText("Copied a JSON export without secret values.");
         });
+        Label notSaved = Ui.notSavedNotice("Changes to environments", "a project file with environments");
+        Ui.showNotSaved(notSaved, store.savingSuspended());     // decided while the project was opened
         FlowPane varButtons = new FlowPane(6, 6, addVar, removeVar, save, exportJson);
         varButtons.setAlignment(Pos.CENTER_LEFT);
         status.setWrapText(true);
         Label hint = Ui.hint("Use {{key}} in Requester or Fuzzer, then pick the environment in that tab to substitute. "
                 + "Secret values are masked here and kept out of the plain project file and exports.");
-        VBox right = new VBox(6, hint, table, varButtons, status);
+        VBox right = new VBox(6, notSaved, hint, table, varButtons, status);
         VBox.setVgrow(table, Priority.ALWAYS);
         right.setPadding(new Insets(6));
 

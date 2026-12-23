@@ -527,6 +527,21 @@ final class Ui {
         return l;
     }
 
+    /** The line above a stored list that says its changes are lost on close; hidden until {@link #showNotSaved}. */
+    static Label notSavedNotice(String what, String file) {
+        Label l = new Label("⚠ " + what + " are not being saved: " + file + " could not be read. The file was left as it is; "
+                + "open the project again once it is readable.");
+        l.setWrapText(true);
+        l.getStyleClass().add("status-warn");
+        showNotSaved(l, false);
+        return l;
+    }
+
+    static void showNotSaved(Label notice, boolean show) {
+        notice.setVisible(show);
+        notice.setManaged(show);
+    }
+
     /**
      * Tablo/liste boş-durum metni: uzun mesajlar dar bir kapta "…" ile kesilmesin diye sarılır ve ortalanır.
      */

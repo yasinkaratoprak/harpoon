@@ -59,11 +59,12 @@ final class CollectionsTab extends Tab {
     private final Button run = new Button("Run collection");
     private final Button cancel = new Button("Cancel");
     private final Label status = new Label();
+    private final Label notSaved = Ui.notSavedNotice("Changes to collections", "requester.db");
     private final ObservableList<String[]> results = FXCollections.observableArrayList();
     private final TableView<String[]> resultTable = new TableView<>();
-    private CollectionRunner.Handle running;
     /** The collections in the tree, in its order. */
     private List<String> shownNames = List.of();
+    private CollectionRunner.Handle running;
 
     CollectionsTab(Engine engine, Consumer<Entry> openInRequester) {
         this(engine, (Entry e, RequesterCollections.Tab saved) -> openInRequester.accept(e));
@@ -156,7 +157,7 @@ final class CollectionsTab extends Tab {
 
         Label hint = Ui.hint("Save a request here from a Requester tab (Collection menu). Double-click a request to open it. "
                 + "Runs only send to hosts in scope; saved requests are sent exactly as stored.");
-        VBox left = new VBox(6, hint, tree, manage);
+        VBox left = new VBox(6, notSaved, hint, tree, manage);
         VBox.setVgrow(tree, Priority.ALWAYS);
         left.setPadding(new Insets(6));
         VBox right = new VBox(6, runBar, resultTable);
@@ -184,15 +185,16 @@ final class CollectionsTab extends Tab {
     }
 
     private void refresh() {
+        Ui.showNotSaved(notSaved, store.savingSuspended());
         Ref keep = selected();
-        TreeItem<Ref> root = new TreeItem<>(new Ref(-1, -1, ""));
-        List<RequesterCollections.Collection> all = store.collections();
         java.util.Set<String> collapsed = new java.util.HashSet<>();
         for (int i = 0; i < shownNames.size(); i++) {
             if (!tree.getRoot().getChildren().get(i).isExpanded()) {
                 collapsed.add(shownNames.get(i));
             }
         }
+        TreeItem<Ref> root = new TreeItem<>(new Ref(-1, -1, ""));
+        List<RequesterCollections.Collection> all = store.collections();
         for (int c = 0; c < all.size(); c++) {
             RequesterCollections.Collection col = all.get(c);
             TreeItem<Ref> item = new TreeItem<>(new Ref(c, -1, col.name() + "  (" + col.tabs().size() + ")"));
@@ -205,9 +207,9 @@ final class CollectionsTab extends Tab {
             root.getChildren().add(item);
         }
         tree.setRoot(root);
+        shownNames = all.stream().map(RequesterCollections.Collection::name).toList();
         if (keep != null) {
             select(keep.collection(), keep.tab());
-        shownNames = all.stream().map(RequesterCollections.Collection::name).toList();
         }
     }
 

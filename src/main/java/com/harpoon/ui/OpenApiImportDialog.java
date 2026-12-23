@@ -24,6 +24,7 @@ final class OpenApiImportDialog extends Dialog<OpenApiImportDialog.Imported> {
         VBox box=new VBox(10,new FlowPane(8,6,kind,browse),location,status);box.setPadding(new javafx.geometry.Insets(10));
         getDialogPane().setContent(box);getDialogPane().getButtonTypes().addAll(ButtonType.OK,ButtonType.CANCEL);
         ((Button)getDialogPane().lookupButton(ButtonType.OK)).setText("Import");
+        setResultConverter(button->null); // Without one JavaFX returns the Cancel button itself as the "document"; Import sets its own result.
         getDialogPane().lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION,e->{
             e.consume();if(pending!=null&&!pending.isDone())return;
             String input=location.getText().strip();boolean url=kind.getValue().equals("URL");URI source;

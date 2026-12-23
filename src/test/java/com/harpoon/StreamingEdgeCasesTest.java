@@ -2,12 +2,16 @@ package com.harpoon;
 
 import com.harpoon.core.Entry;
 import com.harpoon.core.RewriteRule;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.BufferedInputStream;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static com.harpoon.ProxyFixture.latin1;
@@ -46,6 +50,29 @@ class StreamingEdgeCasesTest {
                 Thread.sleep(10);
             }
             assertEquals(1, f.engine.cookies.all().size(), "the cookie jar saw the final response");
+        }
+    }
+
+    @Test
+    void anAnswerSentBeforeTheUploadIsReadReachesTheClient() throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        StreamingKeepAliveTest.Script rejectsEarly = (head, out) -> {
+            out.write(latin1("HTTP/1.1 413 Content Too Large\r\nContent-Length: 7\r\n\r\ntoo big"));
+            out.flush();
+            done.await(20, TimeUnit.SECONDS); // the body is never read
+            return false;
+        };
+        try (ProxyFixture f = new ProxyFixture(dir, rejectsEarly); Socket s = f.client()) {
+            byte[] body = new byte[20 * 1024 * 1024]; // more than the socket buffers hold
+            s.getOutputStream().write(latin1("POST http://127.0.0.1:" + f.originPort() + "/upload HTTP/1.1\r\n"
+                    + "Host: 127.0.0.1\r\nContent-Length: " + body.length + "\r\n\r\n"));
+            s.getOutputStream().write(body);
+            var response = StreamingKeepAliveTest.read(new BufferedInputStream(s.getInputStream()));
+            assertTrue(response.head().startsWith("HTTP/1.1 413"), response.head());
+            assertEquals("too big", response.text());
+            assertEquals(413, f.awaitEntry().status());
+        } finally {
+            done.countDown();
         }
     }
 

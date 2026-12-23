@@ -98,9 +98,11 @@ final class StreamingResponse {
                 // aggregate path sends it (no injected "Connection: close", which servers echo and which would then
                 // close the browser's keep-alive connection too); this connection is closed when the stream ends.
                 connected.channel().writeAndFlush(request).addListener(sent -> {
-                    if (!sent.isSuccess()) result.completeExceptionally(sent.cause());
-                    else connected.channel().read();
+                    if (!sent.isSuccess() && !state.terminal) result.completeExceptionally(sent.cause());
                 });
+                // Read while the request is still going out: a server may answer (413, 401) without reading the body,
+                // and then the write never completes.
+                connected.channel().read();
             }
         });
         result.whenComplete((value, error) -> {

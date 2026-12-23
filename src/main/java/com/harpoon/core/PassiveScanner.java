@@ -198,6 +198,7 @@ public final class PassiveScanner {
 
     private static final Pattern BASIC_AUTH = Pattern.compile("(?im)^authorization:\\s*basic\\s");
     private static final Pattern PASSWORD_FIELD = Pattern.compile("(?i)<input\\s[^<>]{0,500}?type\\s*=\\s*[\"']?password\\b");
+    private static final Pattern FORM_BOUNDARY = Pattern.compile("(?i)</?form\\b");
     private static final Pattern HTTP_FORM = Pattern.compile("(?i)<form\\s[^<>]{0,500}?action\\s*=\\s*[\"']?http://");
     private static final Pattern HTTP_SCRIPT = Pattern.compile("(?i)<(?:script|iframe)\\s[^<>]{0,500}?src\\s*=\\s*[\"']?http://");
     private static final Pattern LISTING = Pattern.compile(
@@ -245,9 +246,9 @@ public final class PassiveScanner {
             issues.add(issue(entry, Severity.LOW, "Directory listing",
                     "The server lists the files of this directory."));
         }
-        if (PASSWORD_FIELD.matcher(body).find() && (!entry.tls() || HTTP_FORM.matcher(body).find())) {
+        if (entry.tls() ? hasPasswordFormOverHttp(body) : PASSWORD_FIELD.matcher(body).find()) {
             issues.add(issue(entry, Severity.MEDIUM, "Password form over HTTP", (entry.tls()
-                    ? "A page with a password field has a form that is sent to an http:// address"
+                    ? "A form with a password field is sent to an http:// address"
                     : "The page with the password field is served unencrypted")
                     + "; the password can be read or the form changed on the way."));
         }
@@ -334,5 +335,19 @@ public final class PassiveScanner {
 
     private static Issue issue(Entry entry, Severity severity, String title, String detail) {
         return new Issue(severity, title, detail, entry.host(), entry.path());
+    }
+
+    /** Whether one form both has a password field and is sent to an http:// address. */
+    private static boolean hasPasswordFormOverHttp(String body) {
+        var form = HTTP_FORM.matcher(body);
+        var boundary = FORM_BOUNDARY.matcher(body);
+        var password = PASSWORD_FIELD.matcher(body);
+        while (form.find()) {
+            int end = boundary.find(form.end()) ? boundary.start() : body.length();
+            if (password.region(form.end(), end).find()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

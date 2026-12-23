@@ -138,7 +138,7 @@ final class ScansTab extends Tab {
     private void onJob(ScanJob job) {
         for (int i = 0; i < rows.size(); i++) {
             if (rows.get(i).id() == job.id()) {
-                rows.set(i, job);
+                Ui.replaceRow(table, rows, i, job);
                 return;
             }
         }

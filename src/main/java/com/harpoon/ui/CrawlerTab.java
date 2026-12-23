@@ -277,7 +277,7 @@ final class CrawlerTab extends Tab {
     private void upsert(CrawlerEngine.Discovered d) {
         Integer idx = rowIndex.get(d.url());
         if (idx != null) {
-            rows.set(idx, d);
+            Ui.replaceRow(table, rows, idx, d);
         } else {
             rowIndex.put(d.url(), rows.size());
             rows.add(d);

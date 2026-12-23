@@ -633,6 +633,25 @@ final class Ui {
         table.setItems(sorted);
     }
 
+    /**
+     * Replaces one row of a table that shows {@code rows} (directly or {@link #sortable sorted}) and keeps the selected
+     * row selected: for JavaFX the new object is another row, so it would drop the selection on every update.
+     */
+    static <T> void replaceRow(TableView<T> table, ObservableList<T> rows, int index, T row) {
+        T selected = table.getSelectionModel().getSelectedItem();
+        T keep = selected == rows.get(index) ? row : selected;
+        rows.set(index, row);
+        if (selected == null || table.getSelectionModel().getSelectedItem() == keep) {
+            return;
+        }
+        for (int i = 0; i < table.getItems().size(); i++) {
+            if (table.getItems().get(i) == keep) {
+                table.getSelectionModel().clearAndSelect(i);
+                return;
+            }
+        }
+    }
+
     /** Çok büyük gövdeler arayüzü dondurmasın diye gösterimi keser. */
     static String clip(String text) {
         return text.length() <= MAX_CHARS ? text

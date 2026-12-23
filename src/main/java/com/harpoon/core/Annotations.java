@@ -14,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.LoggerFactory;
 
 /**
  * Entry id'sine bağlı kalıcı not ve vurgu rengi. Entry kaydına dokunmaz, ayrı bir yan tabloda tutar.
@@ -140,7 +141,7 @@ public final class Annotations {
         return a;
     }
 
-    /** Kayıtları dosyaya yazar (en-iyi-çaba; hata sessizce yutulur). */
+    /** Kayıtları dosyaya yazar (en-iyi-çaba; hata yalnızca loglanır). */
     public synchronized void save(Path file) {
         try {
             if (file.getParent() != null) {
@@ -152,7 +153,8 @@ public final class Annotations {
                     .toList();
             TextLines.write(file, lines);
         } catch (IOException e) {
-            // kalıcılık kritik değil
+            // the in-memory state stays authoritative
+            LoggerFactory.getLogger(Annotations.class).warn("Could not save {}", file, e);
         }
     }
 

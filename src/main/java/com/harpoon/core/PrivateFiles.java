@@ -34,6 +34,12 @@ final class PrivateFiles {
         if (parent != null) {
             createPrivateDir(parent);
         }
+        replace(file, data);
+    }
+
+    /** The write of {@link #writePrivate} without touching the folder, which must exist. */
+    static void replace(Path file, byte[] data) throws IOException {
+        Path parent = file.toAbsolutePath().getParent();
         Path tmp = createTempPrivateFile(parent != null ? parent : Path.of("."), file.getFileName().toString());
         boolean moved = false;
         try {

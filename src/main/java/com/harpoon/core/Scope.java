@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.slf4j.LoggerFactory;
 
 /**
  * Hedef kapsamı: "kapsam içi" sayılan host kuralları. Boşken her host kapsam dışıdır
@@ -88,7 +89,7 @@ public final class Scope {
         return s;
     }
 
-    /** Kalıcı kuralları proje klasöründeki dosyaya yazar (geçici kurallar atlanır; hata sessizce yutulur). */
+    /** Kalıcı kuralları proje klasöründeki dosyaya yazar (geçici kurallar atlanır; hata yalnızca loglanır). */
     public void save(Path file) {
         try {
             List<String> persistent = rules.stream()
@@ -102,7 +103,8 @@ public final class Scope {
             }
             TextLines.write(file, persistent);
         } catch (IOException e) {
-            // kalıcılık kritik değil
+            // the in-memory state stays authoritative
+            LoggerFactory.getLogger(Scope.class).warn("Could not save {}", file, e);
         }
     }
 

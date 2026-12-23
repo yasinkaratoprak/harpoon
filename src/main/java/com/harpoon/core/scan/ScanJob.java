@@ -32,7 +32,7 @@ public record ScanJob(long id, Kind kind, String name, ScanProfile profile, Stat
     }
 
     /**
-     * One request of an active scan job. The request (and, for the Passive profile, the response) is kept with the
+     * One request of an active scan job. The request (and, for the Passive profile or custom checks, the response) is kept with the
      * job so it can be resumed after a restart even when History was cleared; findings and their evidence live in
      * the findings workbench, not here.
      */

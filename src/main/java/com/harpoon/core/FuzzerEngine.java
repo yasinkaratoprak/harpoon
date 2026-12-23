@@ -51,6 +51,7 @@ public final class FuzzerEngine {
             for (List<String> values : combinations) {
                 id++;
                 final int rid = id;
+                gate.acquireUninterruptibly();     // before the check: Stop may come while waiting for a free slot
                 if (cancelled.get()) {
                     // Kalan (henüz gönderilmemiş) tüm kombinasyonlar tek seferde düşülür; boş döngü yok.
                     int unprocessed = combinations.size() - (rid - 1);
@@ -59,7 +60,6 @@ public final class FuzzerEngine {
                     }
                     break;
                 }
-                gate.acquireUninterruptibly();
                 long start = System.currentTimeMillis();
                 byte[] wire;
                 try {
@@ -79,18 +79,24 @@ public final class FuzzerEngine {
                         if (err == null) {
                             Boolean grepMatch = null;
                             String grepExtract = null;
+                            String grepError = null;
                             if (grep != null) {
-                                String text = RawHttp.toView(res, true).text();
-                                Matcher m = grep.pattern().matcher(text);
-                                boolean found = m.find();
-                                if (grep.mode() == GrepConfig.Mode.MATCH) {
-                                    grepMatch = found;
-                                } else {
-                                    grepExtract = found ? (m.groupCount() >= 1 ? m.group(1) : m.group(0)) : null;
+                                try {
+                                    String text = RawHttp.toView(res, true).text();
+                                    Matcher m = grep.pattern().matcher(text);
+                                    boolean found = m.find();
+                                    if (grep.mode() == GrepConfig.Mode.MATCH) {
+                                        grepMatch = found;
+                                    } else {
+                                        grepExtract = found ? (m.groupCount() >= 1 ? m.group(1) : m.group(0)) : null;
+                                    }
+                                } catch (RuntimeException | StackOverflowError e) {
+                                    // Escaping from here would lose the result and leave the run unfinished for ever.
+                                    grepError = "response regex failed: " + e.getClass().getSimpleName();
                                 }
                             }
                             onResult.accept(new Result(rid, values, RawHttp.responseStatus(res), res.length,
-                                    System.currentTimeMillis() - start, sentWire, res, null, grepMatch, grepExtract));
+                                    System.currentTimeMillis() - start, sentWire, res, grepError, grepMatch, grepExtract));
                         } else {
                             onResult.accept(new Result(rid, values, 0, 0,
                                     System.currentTimeMillis() - start, sentWire, null, err.getMessage()));

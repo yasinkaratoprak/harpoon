@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PassiveScannerTest {
@@ -109,6 +111,108 @@ class PassiveScannerTest {
                 + "\r\n{}";
         List<Issue> issues = PassiveScanner.scan(entry(true, wire));
         assertFalse(issues.stream().anyMatch(i -> i.title().toLowerCase().contains("cookie")), issues.toString());
+    }
+
+    private static List<Issue> html(boolean tls, String statusLine, String headers, String body) {
+        return PassiveScanner.scan(entry(tls, "HTTP/1.1 " + statusLine + "\r\nContent-Type: text/html\r\n" + headers
+                + "\r\n" + body));
+    }
+
+    @Test
+    void aHeaderThatSwitchesTheProtectionOffIsReported() {
+        assertTrue(has(html(true, "200 OK", "Strict-Transport-Security: max-age=0\r\n", "<p>x"), "Strict-Transport"));
+        assertTrue(has(html(true, "200 OK", "Strict-Transport-Security: includeSubDomains\r\n", "<p>x"),
+                "Strict-Transport"), "max-age is mandatory");
+        assertFalse(has(html(true, "200 OK", "Strict-Transport-Security: includeSubDomains; Max-Age=\"600\"\r\n", "<p>x"),
+                "Strict-Transport"));
+        assertTrue(has(html(true, "200 OK", "X-Frame-Options: ALLOW-FROM https://a.example\r\n", "<p>x"),
+                "X-Frame-Options"), "browsers ignore ALLOW-FROM");
+        assertFalse(has(html(true, "200 OK", "X-Frame-Options: sameorigin\r\n", "<p>x"), "X-Frame-Options"));
+    }
+
+    @Test
+    void pageHeadersAreNotExpectedOnResponsesThatShowNoPage() {
+        for (String status : List.of("302 Found", "304 Not Modified")) {
+            List<Issue> issues = html(false, status, "Location: /home\r\n", "");
+            assertTrue(issues.isEmpty(), status + ": " + issues);
+        }
+        assertTrue(has(html(false, "404 Not Found", "", "<p>x"), "Content-Security-Policy"), "an error page is a page");
+    }
+
+    @Test
+    void aPolicyInAMetaElementCounts() {
+        String meta = "<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; frame-ancestors 'none'\">";
+        List<Issue> issues = html(false, "200 OK", "", meta);
+        assertFalse(has(issues, "Content-Security-Policy"), issues.toString());
+        assertTrue(has(issues, "X-Frame-Options"), "frame-ancestors is ignored in a meta element");
+    }
+
+    @Test
+    void aCookieDeletedWithTheOldDateFormatIsNotReported() {
+        for (String expires : List.of("Thu, 01-Jan-1970 00:00:01 GMT", "Thursday, 01-Jan-70 00:00:01 GMT")) {
+            List<Issue> issues = PassiveScanner.scan(entry(true, "HTTP/1.1 200 OK\r\nStrict-Transport-Security: max-age=9\r\n"
+                    + "Set-Cookie: sid=deleted; expires=" + expires + "\r\n\r\n"));
+            assertTrue(issues.isEmpty(), issues.toString());
+        }
+    }
+
+    private static Severity severity(List<Issue> issues, String title) {
+        return issues.stream().filter(i -> i.title().equals(title)).map(Issue::severity).findFirst().orElse(null);
+    }
+
+    @Test
+    void errorOutputIsReported() {
+        for (String body : List.of(
+                "<pre>java.lang.NullPointerException\n\tat com.shop.web.CartServlet.doGet(CartServlet.java:42)</pre>",
+                "Traceback (most recent call last):\n  File \"/srv/app.py\", line 3",
+                "<b>Fatal error</b>: Uncaught Error in <b>/var/www/html/index.php</b> on line <b>12</b>",
+                "<h1>Server Error in '/shop' Application.</h1>",
+                "TypeError: x is undefined\n    at Object.<anonymous> (/srv/app/server.js:10:5)",
+                "You have an error in your SQL syntax; check the manual")) {
+            assertEquals(Severity.MEDIUM, severity(html(false, "500 Internal Server Error", "", body),
+                    "Error details disclosed"), body);
+        }
+        assertEquals(Severity.LOW, severity(html(false, "200 OK", "", "at com.a.b.C.run(C.java:1)"),
+                "Error details disclosed"), "a page about stack traces is not certain");
+        assertNull(severity(html(false, "500 Internal Server Error", "",
+                "<p>Something went wrong at the office (see news). Warning: be careful on line 3</p>"), "Error details disclosed"));
+    }
+
+    @Test
+    void directoryListingsAreReported() {
+        assertEquals(Severity.LOW, severity(html(false, "200 OK", "", "<title>Index of /backup</title>"), "Directory listing"));
+        assertNull(severity(html(false, "200 OK", "", "<title>Index of articles</title>"), "Directory listing"));
+    }
+
+    @Test
+    void credentialsSentInClearTextAreReported() {
+        String form = "<form action=\"/login\"><input name=p type=\"password\"></form>";
+        assertEquals(Severity.MEDIUM, severity(html(false, "200 OK", "", form), "Password form over HTTP"));
+        assertNull(severity(html(true, "200 OK", "", form), "Password form over HTTP"));
+        assertEquals(Severity.MEDIUM, severity(html(true, "200 OK", "", form.replace("/login", "http://a.example/login")),
+                "Password form over HTTP"));
+        assertEquals(Severity.LOW, severity(html(true, "200 OK", "", "<script src=\"http://cdn.example/a.js\"></script>"),
+                "Mixed active content"));
+        assertNull(severity(html(true, "200 OK", "", "<a href=\"http://a.example/\">a</a>"), "Mixed active content"));
+
+        byte[] ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        byte[] req = "GET /a?access_token=s3cr3t-value-1 HTTP/1.1\r\nHost: a.example\r\nAuthorization: Basic dTpw\r\n\r\n"
+                .getBytes(StandardCharsets.ISO_8859_1);
+        List<Issue> issues = PassiveScanner.scan(new Entry(1, 0, false, "a.example", 80, "GET",
+                "/a?access_token=s3cr3t-value-1", 200, req, ok, 0));
+        assertEquals(Severity.MEDIUM, severity(issues, "Basic authentication over HTTP"), issues.toString());
+        assertEquals(Severity.LOW, severity(issues, "Session token in URL"), issues.toString());
+        assertTrue(issues.stream().noneMatch(i -> i.detail().contains("s3cr3t")), "the token itself is not repeated");
+    }
+
+    /** The live scanner runs these on every response, so a hostile page must not be able to stall it. */
+    @Test
+    void contentChecksStayFastOnHostilePages() {
+        for (String piece : List.of("<input ", "<form ", "at a.", "at a (", "Warning: ", ") in ", "<meta ")) {
+            String body = piece.repeat(4 * 1024 * 1024 / piece.length());
+            org.junit.jupiter.api.Assertions.assertTimeout(java.time.Duration.ofSeconds(5),
+                    () -> html(false, "200 OK", "", body), piece);
+        }
     }
 
     @Test

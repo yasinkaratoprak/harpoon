@@ -8,14 +8,9 @@ import com.harpoon.core.scan.ScanControl;
 import com.harpoon.core.scan.ScanSafety;
 
 import java.net.URI;
-import java.net.URLEncoder;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -24,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
  * Yalnızca kullanıcının AÇIKÇA Kapsam'a (Scope) eklediği hedeflere karşı, salt okunur /
@@ -51,7 +47,7 @@ import java.util.function.Supplier;
  * <p><b>İstek bütçesi (belgelenmiş).</b> Taban çizgisi bir kez gönderilir ve tüm kontrollerce paylaşılır.
  * Her farksal kontrol en fazla {@value DifferentialProbe#DEFAULT_ROUNDS} karışık sıralı kontrol/mutasyon turu
  * çalıştırır, ama ilk turda sinyal yoksa orada durur: sinyalsiz (olağan) durumda kontrol başına 2 istek, sinyal
- * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–6, hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 2–6
+ * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 6–11
  * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 2–6 (yalnız URL benzeri parametreler), OOB 1 istek;
  * kayıt başına ayrıca CORS 2–6 ve Host 2–6 istek. Toplam, {@link ScanSafety} tarafından kayıt başına
  * {@value #MAX_REQUESTS_PER_ENTRY} istekte sabitlenir; tavana ulaşılırsa o kayıt için tarama durur.
@@ -106,6 +102,9 @@ public final class ActiveScanner {
     /** Dizin gezinmede sızan sistem dosyalarına işaret eden klasik içerik izleri. */
     private static final List<String> TRAVERSAL_CONTENT_MARKERS = List.of(
             "root:x:0:0:", "daemon:x:", "[extensions]", "[fonts]", "[boot loader]");
+
+    /** World-readable files whose content {@link #TRAVERSAL_CONTENT_MARKERS} recognises. */
+    private static final List<String> SYSTEM_FILES = List.of("etc/passwd", "windows/win.ini");
 
     /** Parametrenin bir URL/hedef taşıdığına işaret eden, OOB kontrolünü tetikleyen ipuçları. */
     private static final String[] OOB_HINTS = {
@@ -171,6 +170,8 @@ public final class ActiveScanner {
      * Tarama kuyruğunun (ScanScheduler) giriş noktası: aynı kapılar ve aynı kontroller, ama çağıranın iş
      * parçacığında bloklayıcı çalışır ve profilin {@link ScanControl}'ünü kullanır. OOB beklemesi artık geri-çekilmeli
      * (backoff) toplam üst sınırdır (0 = OOB kontrolü yapılmaz).
+     *
+     * @throws IllegalStateException the target is out of scope or did not answer, so nothing was tested
      */
     public List<Issue> scanBlocking(Entry entry, ScanControl control, List<String> methods, long oobWaitMs) {
         if (scope.isEmpty() || !scope.contains(entry.host())) {
@@ -220,7 +221,10 @@ public final class ActiveScanner {
         } catch (CancellationException stop) {
             return issues;             // bütçe/iptal: hiçbir şey gönderemeden dur
         } catch (RuntimeException e) {
-            return issues;             // taban alınamadı: karşılaştırma anlamsız
+            // Nothing was tested, so this must not look like a clean result.
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            throw new IllegalStateException("The baseline request got no answer (" + (cause.getMessage() == null
+                    ? cause.getClass().getSimpleName() : cause.getMessage()) + ")", e);
         }
         DifferentialProbe.Sample baseSample = DifferentialProbe.baselineSample(entry.request(), base.response(), base.millis());
         Issue.Evidence baseEv = new Issue.Evidence("baseline", entry.request(), base.response(), base.millis());
@@ -239,30 +243,18 @@ public final class ActiveScanner {
             parameters = parameters.subList(0, MAX_PARAMETERS);
         }
 
-        RawHttp.View view = RawHttp.toView(entry.request(), false);
-        String originalText = view.text();
-        Charset cs = view.bodyCharset();
-
         // 3. Her parametre için, sırayla, farksal kontrolleri uygula.
-        Map<String, Integer> seenMatches = new HashMap<>();
         try {
             byte[] rawRequest = entry.request();
             for (InsertionPoint p : parameters) {
                 if (safety.isCancelled()) {
                     return issues;
                 }
-                String paramName = p.name();
-                String original = p.originalValue();
-                int matchIndex = seenMatches.merge(paramName + "\u0000" + original, 1, Integer::sum) - 1;
-                // Metin tabanlı yerleştirme, değerin istekte tarayıcının göndermediği bir kodlamayla durduğu
-                // durumda (ör. ?page=http://host/ — ':' ve '/' kodlanmamış) parametreyi bulamaz. O zaman parametre
-                // sessizce atlanmaz: insertion point'in ham bayt aralığı kullanılır.
-                Probe probe = replacement -> {
-                    byte[] req = probeRequest(originalText, cs, paramName, original, replacement, matchIndex);
-                    return req != null ? req
-                            : RawHttp.refreshStaleContentLength(rawRequest, InsertionPoints.withValue(rawRequest, p, replacement));
-                };
-                applyChecks(c, issues, paramName, original, probe);
+                // Always the parameter's own byte range: looking for "name=value" as text finds another parameter
+                // whose name merely ends the same (xid=1 for id=%31).
+                Probe probe = replacement -> RawHttp.refreshStaleContentLength(rawRequest,
+                        InsertionPoints.withValue(rawRequest, p, replacement));
+                applyChecks(c, issues, p.name(), p.originalValue(), probe);
             }
 
             // 3b. Genişletilmiş profil (varsayılan KAPALI): JSON, XML, multipart, çerez, başlık ve yol noktaları.
@@ -308,11 +300,108 @@ public final class ActiveScanner {
         String controlValue = "mzk" + Long.toHexString(ThreadLocalRandom.current().nextLong() & 0xffffffffL);
         ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
                 () -> probe.with(controlValue), () -> probe.with(marker), DifferentialProbe.reflection(marker));
-        if (r.confirmed()) {
-            issues.add(newIssue(Severity.MEDIUM, "Reflected parameter: " + paramName,
-                    "The parameter value was reflected unchanged in the response (possible XSS indicator): "
-                            + c.entry().path(), c, r.evidence()));
+        if (!r.confirmed()) {
+            return;
         }
+        String title = "Reflected parameter: " + paramName;
+        byte[] reflected = evidenceResponse(r, "mutation");
+        String type = responseHeader(reflected, "Content-Type");
+        if (!responseBody(reflected).toLowerCase(Locale.ROOT).contains(marker)) {
+            issues.add(newIssue(Severity.LOW, title, "The parameter value was reflected in a response header, not in "
+                    + "the body: " + c.entry().path(), c, r.evidence()));
+            return;
+        }
+        if (type != null && !type.isBlank() && !rendersMarkup(type)) {
+            issues.add(newIssue(Severity.LOW, title, "The parameter value was reflected in a response of type "
+                    + singleLine(type, 80) + ", which a browser does not render as a page: " + c.entry().path(),
+                    c, r.evidence()));
+            return;
+        }
+        // One more request tells an exploitable reflection from an encoded one.
+        byte[] req = probe.with(marker + MARKUP_PROBE);
+        Severity severity = Severity.MEDIUM;
+        String what = "The parameter value was reflected unchanged in the response (possible XSS indicator); "
+                + "how the page treats markup characters could not be determined: ";
+        List<Issue.Evidence> evidence = new ArrayList<>(r.evidence());
+        CancellationException stopped = null;
+        try {
+            ScanSafety.Timed o = req == null ? null : sendOnce(c.safety(), c.entry(), req);
+            String body = o == null ? "" : responseBody(o.response());
+            if (body.contains(marker)) {
+                boolean breaksOut = markupSurvives(body, marker);
+                severity = breaksOut ? Severity.MEDIUM : Severity.LOW;
+                what = breaksOut
+                        ? "The parameter value was reflected with markup characters that work at that place in the page "
+                        + "(possible XSS indicator): "
+                        : "The parameter value was reflected, but the markup characters that matter at that place in the "
+                        + "page came back encoded or removed: ";
+                evidence.add(new Issue.Evidence("markup probe", req, o.response(), o.millis()));
+            }
+        } catch (CancellationException stop) {
+            stopped = stop;     // the reflection itself is proven: report it, then stop
+        } catch (RuntimeException e) {
+            // this one request failed; the reflection itself is proven, only its context stays unknown
+        }
+        issues.add(newIssue(severity, title, what + c.entry().path(), c, evidence));
+        if (stopped != null) {
+            throw stopped;
+        }
+    }
+
+    /** Inert markup characters appended to a reflected marker: both quotes and an unknown element. */
+    private static final String MARKUP_PROBE = "'\"<hpn>";
+    private static final Pattern URL_ATTRIBUTE = Pattern.compile("(?i)\\b(?:href|src|action|formaction|data)\\s*=\\s*[\"']?$");
+
+    private static boolean rendersMarkup(String contentType) {
+        String t = contentType.toLowerCase(Locale.ROOT);
+        return t.contains("html") || t.contains("xml") || t.contains("svg");
+    }
+
+    /**
+     * Whether, at any place the marker came back, a character that ends the surrounding context came back with it:
+     * {@code <} anywhere; inside a tag or a script the quote that delimits the value; at the start of a URL attribute
+     * nothing is needed ({@code javascript:}).
+     */
+    static boolean markupSurvives(String body, String marker) {
+        String lower = body.toLowerCase(Locale.ROOT);
+        for (int i = body.indexOf(marker); i >= 0; i = body.indexOf(marker, i + 1)) {
+            int after = i + marker.length();
+            String tail = body.substring(after, Math.min(body.length(), after + 60));
+            int element = tail.indexOf("<hpn");
+            if (element >= 0 && element <= 20) {
+                return true;
+            }
+            boolean inScript = lower.lastIndexOf("<script", i) > lower.lastIndexOf("</script", i);
+            boolean inTag = body.lastIndexOf('<', i) > body.lastIndexOf('>', i);
+            if (!inTag && !inScript) {
+                continue;
+            }
+            if (inTag && URL_ATTRIBUTE.matcher(body.substring(Math.max(0, i - 40), i)).find()) {
+                return true;
+            }
+            int start = i - 1;
+            while (start >= 0 && "\"'`=<>\n".indexOf(body.charAt(start)) < 0) {
+                start--;
+            }
+            char delimiter = start < 0 ? '\n' : body.charAt(start);
+            if (inTag && delimiter == '=') {
+                return true;                    // an unquoted attribute ends at a space
+            }
+            // MARKUP_PROBE is '"<hpn>: only what stands before the element name belongs to the value
+            int name = tail.indexOf("hpn");
+            String value = name < 0 ? tail.substring(0, Math.min(tail.length(), 2)) : tail.substring(0, name);
+            int quote = delimiter == '"' || delimiter == '\'' ? value.indexOf(delimiter) : -1;
+            if (quote >= 0 && !(inScript && quote > 0 && value.charAt(quote - 1) == '\\')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String responseBody(byte[] response) {
+        String text = safeResponseText(response);
+        int split = text.indexOf("\n\n");
+        return split < 0 ? "" : text.substring(split + 2);
     }
 
     // ---- (b) Error signature: does a database error trace appear after a quote (compared with the baseline) ----
@@ -380,8 +469,21 @@ public final class ActiveScanner {
         }
         String[] trace = new String[1];     // analizörün bulduğu sistem dosyası izi (yoksa null)
         ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
-                () -> probe.with(original), () -> probe.with("../../../../" + original), traversalAnalyzer(trace));
-        if (!r.worthReporting()) {
+                () -> probe.with(original), () -> probe.with("../../../../" + original), traversalAnalyzer(trace, true));
+        // The value's own file name does not exist up there, so ask for a file that does (read only, one per OS).
+        for (String file : SYSTEM_FILES) {
+            if (r.worthReporting() && trace[0] != null) {
+                break;
+            }
+            String[] fileTrace = new String[1];
+            ProbeResult f = c.diff().run(c.entry().host(), c.baseSample(), null, () -> probe.with(original),
+                    () -> probe.with("../../../../../../../../" + file), traversalAnalyzer(fileTrace, false));
+            if (f.worthReporting()) {
+                r = f;
+                trace[0] = fileTrace[0];
+            }
+        }
+        if (!r.worthReporting() || trace[0] == null && anyUnknownValueDoesTheSame(c, original, probe, r)) {
             return;
         }
         if (trace[0] != null && r.confirmed()) {
@@ -400,11 +502,32 @@ public final class ActiveScanner {
     }
 
     /**
+     * A changed 2xx page proves nothing when a value that is merely wrong changes it the same way (a soft 404, an
+     * empty result list). The comparison value has the length of the traversal one, so an echo does not matter.
+     */
+    private boolean anyUnknownValueDoesTheSame(Ctx c, String original, Probe probe, ProbeResult traversal) {
+        byte[] req = probe.with("xq/xq/xq/xq/" + original);
+        if (req == null) {
+            return false;
+        }
+        try {
+            ScanSafety.Timed o = sendOnce(c.safety(), c.entry(), req);
+            return !DifferentialProbe.differs(
+                    DifferentialProbe.baselineSample(req, evidenceResponse(traversal, "mutation"), 0),
+                    DifferentialProbe.baselineSample(req, o.response(), o.millis()), 0.2);
+        } catch (CancellationException stop) {
+            throw stop;
+        } catch (RuntimeException e) {
+            return true;    // not comparable, so the change is not evidence
+        }
+    }
+
+    /**
      * Dizin gezinme karar kuralı. Önce sistem dosyası içerik izi (mutasyonda var; taban ve kontrolde yok), yoksa
      * yanıt biçimi farkı: mutasyon 2xx dönmeli ve tabandan belirgin biçimde ayrılmalı (durum ya da gövde boyutu
      * %50'den fazla), kontrol ise tabanla aynı kalmalı — kendiliğinden değişen dinamik sayfa bulgu üretmez.
      */
-    private static DifferentialProbe.Analyzer traversalAnalyzer(String[] traceResult) {
+    private static DifferentialProbe.Analyzer traversalAnalyzer(String[] traceResult, boolean judgeShape) {
         return ctx -> {
             traceResult[0] = null;
             String baseLower = ctx.baseline().body().toLowerCase(Locale.ROOT);
@@ -421,6 +544,9 @@ public final class ActiveScanner {
                         allHit ? ProbeResult.Verdict.CONFIRMED : ProbeResult.Verdict.CANDIDATE,
                         "a system file content marker ('" + trace + "') appeared only under the traversal sequence")
                         .withProof(null, hits.get(0));
+            }
+            if (!judgeShape) {
+                return DifferentialProbe.Decision.of(ProbeResult.Verdict.INCONCLUSIVE, "no system file content");
             }
             DifferentialProbe.Sample base = ctx.baseline();
             List<DifferentialProbe.Sample> changed = ctx.treatments().stream()
@@ -762,53 +888,6 @@ public final class ActiveScanner {
     private static boolean looksLikeUrlOrPath(String value) {
         String d = value.toLowerCase(Locale.ROOT);
         return d.startsWith("http://") || d.startsWith("https://") || d.startsWith("//") || d.startsWith("/");
-    }
-
-    private static byte[] probeRequest(String originalText, Charset cs, String paramName, String original, String replacement,
-                                     int matchIndex) {
-        String needle = paramName + "=" + encodeValue(original);
-        int i = findParameterPosition(originalText, needle, matchIndex);
-        if (i < 0 && matchIndex == 0) {
-            i = originalText.indexOf(needle);
-        }
-        if (i < 0) {
-            return null;
-        }
-        String newText = originalText.substring(0, i) + paramName + "=" + encodeValue(replacement)
-                + originalText.substring(i + needle.length());
-        try {
-            return RawHttp.fromView(newText, cs);
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static int findParameterPosition(String textValue, String needle, int targetIndex) {
-        int found = 0;
-        int searchStart = 0;
-        while (searchStart <= textValue.length() - needle.length()) {
-            int i = textValue.indexOf(needle, searchStart);
-            if (i < 0) {
-                return -1;
-            }
-            boolean leftBound = i == 0 || textValue.charAt(i - 1) == '?' || textValue.charAt(i - 1) == '&'
-                    || textValue.charAt(i - 1) == '\n';
-            int sag = i + needle.length();
-            boolean rightBound = sag == textValue.length() || textValue.charAt(sag) == '&' || textValue.charAt(sag) == ' '
-                    || textValue.charAt(sag) == '\r' || textValue.charAt(sag) == '\n';
-            if (leftBound && rightBound) {
-                if (found == targetIndex) {
-                    return i;
-                }
-                found++;
-            }
-            searchStart = i + 1;
-        }
-        return -1;
-    }
-
-    private static String encodeValue(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     private static String safeResponseText(byte[] responseWire) {

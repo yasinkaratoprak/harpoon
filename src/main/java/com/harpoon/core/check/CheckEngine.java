@@ -116,6 +116,15 @@ public final class CheckEngine {
      * {@code cancelled} turns true or the check's request budget is spent.
      */
     public ActiveRun run(HCheck check, Entry entry, Sender sender, boolean allowUnsafe, BooleanSupplier cancelled) {
+        BooleanSupplier stop = () -> cancelled.getAsBoolean() || Thread.currentThread().isInterrupted();
+        return run(check, entry, sender, allowUnsafe, ScanControl.politeDelay(0, stop));
+    }
+
+    /**
+     * As above inside a scan job: every request also passes {@code control}, so the job's rate, request budget, scope
+     * re-check, pause and cancel hold in addition to the check's own rate and request limit.
+     */
+    public ActiveRun run(HCheck check, Entry entry, Sender sender, boolean allowUnsafe, ScanControl control) {
         List<Issue> issues = new ArrayList<>();
         if (check == null || check.type() != HCheck.Type.ACTIVE || entry.request() == null) {
             return new ActiveRun(issues, 0, "not an active check or no request");
@@ -134,7 +143,7 @@ public final class CheckEngine {
         if (wantsOob && listener == null) {
             return new ActiveRun(issues, 0, "no out-of-band listener is running");
         }
-        ScanSafety safety = safetyFor(check, cancelled);
+        ScanSafety safety = safetyFor(check, control);
         Run run = new Run(spec, entry, sender, safety, listener, System.nanoTime() + oobTotalMs * 1_000_000L);
         String stopped = null;
         try {
@@ -288,15 +297,30 @@ public final class CheckEngine {
                 }));
     }
 
-    private static ScanSafety safetyFor(HCheck check, BooleanSupplier cancelled) {
+    private static ScanSafety safetyFor(HCheck check, ScanControl control) {
         // The loader already refuses out-of-range values; the clamp keeps a hand-built HCheck inside them too.
         double rps = check.rate().requestsPerSecond() > 0 ? check.rate().requestsPerSecond() : DEFAULT_RPS;
         rps = Math.max(CheckLoader.MIN_RPS, Math.min(CheckLoader.MAX_RPS, rps));
         int max = check.rate().maxRequests() > 0 ? check.rate().maxRequests() : DEFAULT_MAX_REQUESTS;
         max = Math.min(max, CheckLoader.MAX_REQUESTS);
         long intervalMs = (long) Math.ceil(1000.0 / rps);
-        BooleanSupplier stop = () -> cancelled.getAsBoolean() || Thread.currentThread().isInterrupted();
-        return new ScanSafety(ScanControl.politeDelay(intervalMs, stop), max, 0);
+        return new ScanSafety(new ScanControl() {
+            @Override
+            public <T> CompletableFuture<T> send(String host, Supplier<CompletableFuture<T>> request) {
+                control.sleep(intervalMs);
+                return control.send(host, request);
+            }
+
+            @Override
+            public void sleep(long millis) {
+                control.sleep(millis);
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return control.isCancelled();
+            }
+        }, max, 0);
     }
 
     private static Issue finding(HCheck check, Entry entry, List<Issue.Evidence> evidence) {

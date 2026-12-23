@@ -41,6 +41,34 @@ class SecretScannerTest {
         assertTrue(issues.stream().anyMatch(i -> i.title().contains("high-entropy")));
     }
 
+    /** JSON, the usual place for a leaked key, puts a quote between the key name and the colon. */
+    @Test
+    void detectsASecretInJsonAndInAnHtmlAttribute() {
+        List<Issue> issues = SecretScanner.scan(entry("{\"client_secret\": \"Qx7zP2mK9rT4vL8nW1sJ6yB3h\"}"));
+        assertTrue(issues.stream().anyMatch(i -> i.title().contains("high-entropy")
+                && i.detail().contains("client_secret")), "JSON: " + issues);
+        issues = SecretScanner.scan(entry("var c = {'apiKey' : 'Qx7zP2mK9rT4vL8nW1sJ6yB3h'};"));
+        assertTrue(issues.stream().anyMatch(i -> i.title().contains("high-entropy")), "script: " + issues);
+        issues = SecretScanner.scan(entry("{\\\"access_token\\\":\\\"Qx7zP2mK9rT4vL8nW1sJ6yB3h\\\"}"));
+        assertTrue(issues.stream().anyMatch(i -> i.title().contains("high-entropy")), "JSON inside a string: " + issues);
+    }
+
+    @Test
+    void detectsTemporaryAwsKeysAndFineGrainedGitHubTokens() {
+        List<Issue> issues = SecretScanner.scan(entry("id=ASIAABCDEFGHIJKLMNOP tok=github_pat_" + "a1B2".repeat(5) + "xy_"
+                + "Z9y8".repeat(14) + "Z9x"));
+        assertTrue(issues.stream().anyMatch(i -> i.title().contains("AWS")), "temporary key: " + issues);
+        assertTrue(SecretScanner.scan(entry("?X-Amz-Credential=ASIAABCDEFGHIJKLMNOP/20261223/eu-west-1/s3/aws4_request"))
+                .stream().anyMatch(i -> i.title().contains("AWS")), "a presigned URL");
+        assertTrue(issues.stream().anyMatch(i -> i.title().contains("GitHub")), "fine-grained token: " + issues);
+    }
+
+    @Test
+    void aKeyLikeRunInsideALongerTokenIsNotAnAwsKey() {
+        List<Issue> issues = SecretScanner.scan(entry("data:image/png;base64,iVBOR0KGgoAKIAABCDEFGHIJKLMNOPQRSTUVW9k="));
+        assertTrue(issues.stream().noneMatch(i -> i.title().contains("AWS")), issues.toString());
+    }
+
     @Test
     void doesNotFlagOrdinaryText() {
         List<Issue> issues = SecretScanner.scan(entry("<html><body>Merhaba dunya, hic bir sir yok</body></html>"));

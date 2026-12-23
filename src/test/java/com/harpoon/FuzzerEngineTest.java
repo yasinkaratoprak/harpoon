@@ -62,6 +62,32 @@ class FuzzerEngineTest {
         group.shutdownGracefully();
     }
 
+    /** The regex runs out of stack on this answer; the run used to stay "running" for ever, without the result. */
+    @Test
+    void aGrepThatFailsOnAResponseStillEndsTheRun() throws Exception {
+        server.createContext("/long", ex -> {
+            byte[] body = "ab".repeat(200_000).getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, body.length);
+            try (var os = ex.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        FuzzerTemplate t = FuzzerTemplate.parse("GET /long?q=§x§ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        ConcurrentLinkedQueue<FuzzerEngine.Result> results = new ConcurrentLinkedQueue<>();
+        CountDownLatch done = new CountDownLatch(1);
+        FuzzerEngine.run(upstream, "127.0.0.1", server.getAddress().getPort(), false, t, StandardCharsets.UTF_8,
+                List.of(List.of("1"), List.of("2")), 1,
+                new FuzzerEngine.GrepConfig(Pattern.compile("(a|b)*!"), FuzzerEngine.GrepConfig.Mode.MATCH),
+                results::add, done::countDown);
+        assertTrue(done.await(15, TimeUnit.SECONDS), "the run must end");
+        assertEquals(2, results.size());
+        for (FuzzerEngine.Result r : results) {
+            assertEquals(200, r.status(), "the answer itself is kept");
+            assertNull(r.grepMatch());
+            assertTrue(r.error().contains("regex"), r.error());
+        }
+    }
+
     @Test
     void singleSendsOneRequestPerPayload() throws Exception {
         int port = server.getAddress().getPort();
@@ -229,5 +255,33 @@ class FuzzerEngineTest {
                     latch.countDown();
                 }, () -> { });
         assertTrue(latch.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void stopSendsNothingMoreWhileAnAnswerIsStillOutstanding() throws Exception {
+        FuzzerTemplate t = FuzzerTemplate.parse("GET /?q=§x§ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        List<List<String>> combos = AttackType.SINGLE.combinations(1, List.of(List.of("a", "b", "c")),
+                List.of(t.baseValue(0)));
+        var sent = new java.util.concurrent.atomic.AtomicInteger();
+        var worker = new java.util.concurrent.CompletableFuture<Thread>();
+        var answer = new java.util.concurrent.CompletableFuture<byte[]>();
+        CountDownLatch done = new CountDownLatch(1);
+        FuzzerEngine.Handle handle = FuzzerEngine.run((host, port, tls, wire) -> {
+            sent.incrementAndGet();
+            worker.complete(Thread.currentThread());
+            return answer;
+        }, "127.0.0.1", 1, false, t, StandardCharsets.UTF_8, combos, 1, r -> { }, done::countDown);
+
+        // The worker now waits for the only free slot, past the point where it looked at the stop flag.
+        Thread w = worker.get(10, TimeUnit.SECONDS);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (w.getState() != Thread.State.WAITING && System.nanoTime() < until) {
+            Thread.onSpinWait();
+        }
+        handle.cancel();
+        answer.complete("HTTP/1.1 200 OK\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+
+        assertTrue(done.await(10, TimeUnit.SECONDS), "a stopped run still ends");
+        assertEquals(1, sent.get(), "nothing is sent after Stop");
     }
 }

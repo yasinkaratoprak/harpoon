@@ -258,7 +258,7 @@ public final class AccessControlChecker {
 
     /**
      * {@code headerBlock}'taki her "Ad: Değer" satırını sırayla uygular: istek metninde AYNI
-     * isimli bir header varsa değerini değiştirir, yoksa istek satırından hemen sonraki ilk satıra
+     * isimli header varsa değerini değiştirir (yinelenenleri atar), yoksa istek satırından hemen sonraki ilk satıra
      * ekler. {@code headerBlock} boşsa metin değiştirilmeden döner.
      */
     static String applyHeaders(String originalText, String headerBlock) {
@@ -291,8 +291,16 @@ public final class AccessControlChecker {
         for (int i = 1; i < lines.length; i++) {
             int colon = lines[i].indexOf(':');
             if (colon > 0 && lines[i].substring(0, colon).strip().equalsIgnoreCase(paramName)) {
-                lines[i] = paramName + ": " + value;
-                return String.join("\n", lines) + afterBody;
+                // Later lines of the same name go: a second Cookie line would still carry the first user's session.
+                StringBuilder replaced = new StringBuilder(String.join("\n", java.util.Arrays.copyOf(lines, i)))
+                        .append('\n').append(paramName).append(": ").append(value);
+                for (int k = i + 1; k < lines.length; k++) {
+                    int c = lines[k].indexOf(':');
+                    if (c <= 0 || !lines[k].substring(0, c).strip().equalsIgnoreCase(paramName)) {
+                        replaced.append('\n').append(lines[k]);
+                    }
+                }
+                return replaced + afterBody;
             }
         }
         // Bulunamadı: istek satırından (lines[0]) hemen sonraki ilk satıra ekle.

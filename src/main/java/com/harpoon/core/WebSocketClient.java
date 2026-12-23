@@ -58,7 +58,7 @@ public final class WebSocketClient implements AutoCloseable {
             var headers = new DefaultHttpHeaders();
             for (var header : request.headers()) if (!WebSocketHandshake.isHandshakeManagedHeader(header.getKey()) && !HttpHeaderNames.CONTENT_LENGTH.contentEqualsIgnoreCase(header.getKey())) headers.add(header.getKey(),header.getValue());
             handshaker = WebSocketClientHandshakerFactory.newHandshaker(WebSocketHandshake.buildTargetUri(session.tls(),session.host(),session.port(),request.uri()),
-                    WebSocketVersion.V13,request.headers().get(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL),false,headers,WsSession.MAX_PAYLOAD,
+                    WebSocketVersion.V13,WebSocketHandshake.joined(request.headers(),HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL),false,headers,WsSession.MAX_PAYLOAD,
                     true,false,-1,false,false); // Netty's defaults, except no generated Origin: a handshake without one goes out without one
         } catch (RuntimeException ex) { request.release(); ready.completeExceptionally(new IllegalArgumentException("Invalid WebSocket handshake")); return ready; }
         request.release();

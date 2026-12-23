@@ -180,6 +180,13 @@ public final class WebSocketTunnel {
                     upstreamHeaders.add(h.getKey(), h.getValue());
                 }
             }
+            // Netty reads only the first line of a header on both legs: repeated lines become one list.
+            for (var name : new CharSequence[] {HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS}) {
+                String all = WebSocketHandshake.joined(clientReq.headers(), name);
+                if (all != null) {
+                    clientReq.headers().set(name, all);
+                }
+            }
             String subprotocols = clientReq.headers().get(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL);
             // Tarayıcı permessage-deflate önerdiyse (normal tarayıcı davranışı) hedefe de biz öneririz; iki bacak ayrı anlaşılır.
             boolean deflate = upstream != null && upstream.webSocketDeflate()
@@ -244,7 +251,8 @@ public final class WebSocketTunnel {
                                     try {
                                         clientHandshaker.finishHandshake(targetCtx.channel(), res);
                                         if (deflateOffer != null) {
-                                            var ext = WsDeflate.acceptClient(deflateOffer, res.headers().get(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS));
+                                            var ext = WsDeflate.acceptClient(deflateOffer,
+                                                    WebSocketHandshake.joined(res.headers(), HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS));
                                             if (ext != null) WsDeflate.install(targetCtx.pipeline(), ext.newExtensionEncoder(), ext.newExtensionDecoder());
                                         }
                                     } catch (RuntimeException e) {

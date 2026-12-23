@@ -121,4 +121,15 @@ class WebSocketHandshakeFidelityTest {
                 "Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover\r\n");
         assertTrue(r[0].startsWith("http/1.1 101"), "the tunnel is set up: " + r[0]);
     }
+
+    @Test
+    void repeatedProtocolAndExtensionHeadersAreAllUsed() throws Exception {
+        String[] r = throughProxy("Sec-WebSocket-Protocol: v1\r\nSec-WebSocket-Protocol: v2\r\n"
+                        + "Sec-WebSocket-Extensions: x-other\r\nSec-WebSocket-Extensions: permessage-deflate\r\n",
+                "Sec-WebSocket-Protocol: v2\r\nSec-WebSocket-Extensions: permessage-deflate\r\n");
+        assertTrue(r[1].replace(" ", "").contains("sec-websocket-protocol:v1,v2\r\n"), r[1]);
+        assertTrue(r[0].startsWith("http/1.1 101"), r[0]);
+        assertTrue(r[0].contains("sec-websocket-protocol: v2\r\n"), r[0]);
+        assertTrue(r[0].contains("sec-websocket-extensions: permessage-deflate"), r[0]);
+    }
 }

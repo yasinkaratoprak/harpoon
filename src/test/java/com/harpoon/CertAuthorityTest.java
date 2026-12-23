@@ -536,4 +536,12 @@ class CertAuthorityTest {
         ca.exportPem(tmp);
         return Files.readString(tmp);
     }
+
+    @Test
+    void anIpv6HostWithAZoneGetsACertificateForTheAddress(@TempDir Path dir) throws Exception {
+        CertAuthority ca = CertAuthority.loadOrCreate(dir);
+        for (String host : List.of("fe80::1%eth0", "[fe80::1]")) {
+            assertNotNull(ca.serverContext(host), host);
+        }
+    }
 }

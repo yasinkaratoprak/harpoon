@@ -109,6 +109,10 @@ final class FuzzerTab extends Tab {
     private final EnvironmentPicker environment;
     /** Environment of the attack that produced the table; used to mask its secrets in the detail panes. */
     private String attackEnvironment;
+    /** Target of that attack: the fields can already name the next one when a result is sent to Requester. */
+    private String attackHost;
+    private int attackPort;
+    private boolean attackTls;
     /** The History entry this tab was opened from (0 = none), for the scope guard audit. */
     private final long sourceEntryId;
 
@@ -620,6 +624,9 @@ final class FuzzerTab extends Tab {
 
         results.clear();
         attackEnvironment = envName;
+        attackHost = host.getText().trim();
+        attackPort = p;
+        attackTls = tls.isSelected();
         attacking = true;
         updateStart();
         stop.setDisable(false);
@@ -639,7 +646,7 @@ final class FuzzerTab extends Tab {
                 : options.applySession() ? engine.senderFor(com.harpoon.core.ScopeGuard.Source.FUZZER)
                 : engine.upstreamFor(com.harpoon.core.ScopeGuard.Source.FUZZER));
         pipelineInfo.setText(pipelineSummary(options));
-        running = FuzzerEngine.run(sender, host.getText().trim(), p, tls.isSelected(),
+        running = FuzzerEngine.run(sender, attackHost, attackPort, attackTls,
                 t, charset, combos, conc, grep,
                 r -> Platform.runLater(() -> {
                     results.add(r);
@@ -675,13 +682,7 @@ final class FuzzerTab extends Tab {
         String[] firstLine = RawHttp.firstLine(r.request()).split(" ", 3);
         String method = firstLine.length > 0 ? firstLine[0] : "";
         String path = firstLine.length > 1 ? firstLine[1] : "";
-        int p;
-        try {
-            p = Integer.parseInt(port.getText().trim());
-        } catch (NumberFormatException e) {
-            p = tls.isSelected() ? 443 : 80;
-        }
-        return new Entry(0, System.currentTimeMillis(), tls.isSelected(), host.getText().trim(), p,
+        return new Entry(0, System.currentTimeMillis(), attackTls, attackHost, attackPort,
                 method, path, r.status(), r.request(), r.response(), r.durationMillis());
     }
 
@@ -824,8 +825,10 @@ final class FuzzerTab extends Tab {
                 }
                 try {
                     return PayloadGenerators.fromFile(selectedFile);
+                } catch (java.nio.charset.CharacterCodingException e) {
+                    throw new IllegalArgumentException("The wordlist file is not UTF-8 text; convert it first.");
                 } catch (IOException e) {
-                    throw new IllegalArgumentException("Failed to read wordlist file: " + e.getMessage());
+                    throw new IllegalArgumentException("Failed to read wordlist file: " + Ui.message(e));
                 }
             }
             return PayloadGenerators.fromLines(list.getText());

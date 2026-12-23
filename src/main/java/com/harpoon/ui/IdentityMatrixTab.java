@@ -218,7 +218,7 @@ final class IdentityMatrixTab extends Tab {
     private void runMatrix() {
         int p;
         try {
-            p = Integer.parseInt(port.getText().trim());
+            p = Ui.port(port.getText());
         } catch (NumberFormatException e) {
             status.setText("Invalid port");
             return;

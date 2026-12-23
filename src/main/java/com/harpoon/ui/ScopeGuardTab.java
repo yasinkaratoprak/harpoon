@@ -121,6 +121,7 @@ final class ScopeGuardTab extends Tab {
                 historyLookup == null || openInHistory == null || is == null || is.historyEntryId() == null));
 
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
+        Ui.sortable(table, rows);
         table.setPlaceholder(Ui.placeholder("No audit rows yet. Rows are written when the guard is Warn or Block and "
                 + "traffic goes to a host that is not in Scope."));
         table.getColumns().add(col("Time", 150, r -> TIME.format(Instant.ofEpochMilli(r.ts()))));

@@ -39,6 +39,7 @@ final class OpenApiTab extends Tab {
         server.setEditable(true);server.setPromptText("Choose or enter an absolute server/base URL");server.setMaxWidth(Double.MAX_VALUE);
         content.setConverter(new javafx.util.StringConverter<>(){public String toString(OpenApiImporter.RequestBody value){return value==null?"":value.mediaType()+(value.required()?" (required)":"");}public OpenApiImporter.RequestBody fromString(String text){return null;}});
         content.valueProperty().addListener((o,old,value)->showBody(value));
+        parameters.setPlaceholder(Ui.placeholder("Select an operation to edit its parameters."));
         parameters.setEditable(true);parameters.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         for(String label:List.of("Location","Name","Required","Value / example / default")) {
             TableColumn<ParameterRow,String> column=new TableColumn<>(label);
@@ -52,7 +53,8 @@ final class OpenApiTab extends Tab {
         Button open=new Button("Open selected in Requester"),attack=new Button("Open selected in Fuzzer"),map=new Button("Send selected to Site Map");
         open.setOnAction(e->send(requester));attack.setOnAction(e->send(fuzzer));map.setOnAction(e->send(siteMap));
         FlowPane bar=new FlowPane(8,6,load,build,open,attack,map);bar.setPadding(new javafx.geometry.Insets(6));
-        VBox left=new VBox(6,search,tree);VBox.setVgrow(tree,Priority.ALWAYS);
+        StackPane listed=Ui.withPlaceholder(tree,"No operations to show. Click Import OpenAPI… to load a document.");
+        VBox left=new VBox(6,search,listed);VBox.setVgrow(listed,Priority.ALWAYS);
         BorderPane requestBody=new BorderPane(Ui.titled("Body example (editable; blank uses the declared example)",body));requestBody.setTop(content);
         TabPane detail=new TabPane(new Tab("Parameters",parameters),new Tab("Request body",requestBody),new Tab("Schema",Ui.titled("Declared body schema",schema)),new Tab("Request preview",Ui.titled("Editable request (not sent)",preview)));
         detail.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
@@ -100,7 +102,7 @@ final class OpenApiTab extends Tab {
         var operation=current;String base=server.getEditor().getText();var values=values();var media=content.getValue();String text=body.rawText();long version=selectionVersion, inputs=inputVersion;
         Thread.ofVirtual().name("openapi-request-build").start(()->{
             try{var request=OpenApiResolver.resolve(operation,base,values,media,text.isEmpty()?null:text);var view=RawHttp.toView(request.wire(),false);Platform.runLater(()->{if(version!=selectionVersion||inputs!=inputVersion)return;generated=request;preview.showHeadAndBody(view.text(),view.bodyCharset());status.setText(request.warnings().isEmpty()?"Request prepared; not sent.":String.join(" · ",request.warnings()));});}
-            catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not build request: "+ex.getMessage()));}
+            catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not build request: "+Ui.message(ex)));}
         });
     }
     private void send(Consumer<Entry> destination) {
@@ -117,7 +119,7 @@ final class OpenApiTab extends Tab {
                     entries.add(entry);
                 }
                 Platform.runLater(()->{entries.forEach(destination);status.setText("Prepared "+entries.size()+" imported requests; no traffic sent and scope unchanged.");});
-            }catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not prepare templates: "+ex.getMessage()));}
+            }catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not prepare templates: "+Ui.message(ex)));}
         });
     }
 }

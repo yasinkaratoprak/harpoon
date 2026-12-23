@@ -9,9 +9,12 @@ import com.harpoon.core.FuzzerEngine;
 import com.sun.net.httpserver.HttpServer;
 import javafx.collections.ObservableList;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +37,7 @@ import static com.harpoon.ui.UiTestSupport.await;
 import static com.harpoon.ui.UiTestSupport.field;
 import static com.harpoon.ui.UiTestSupport.fx;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A running Fuzzer attack against a local server that holds every answer until the test releases it. */
@@ -48,6 +52,7 @@ class FuzzerRunTest {
     private ExecutorService workers;
     private final CountDownLatch release = new CountDownLatch(1);
     private final List<String> received = new CopyOnWriteArrayList<>();
+    private final List<Entry> toRequester = new CopyOnWriteArrayList<>();
 
     @BeforeAll
     static void toolkit() throws Exception {
@@ -131,6 +136,29 @@ class FuzzerRunTest {
         assertTrue(announced.contains("user"), "says what will be replaced as soon as it is chosen: " + announced);
     }
 
+    @Test
+    void aResultGoesToRequesterWithTheTargetItWasSentTo() throws Exception {
+        release.countDown();
+        FuzzerTab tab = newTab("/{x}");
+        ObservableList<FuzzerEngine.Result> results = field(tab, "results");
+        TableView<FuzzerEngine.Result> table = field(tab, "table");
+        startAndWaitForTheFirstRequest(tab);
+        await("all results", () -> results.size() == 3);
+        fx(() -> {
+            ((TextField) field(tab, "host")).setText("next-target.test");
+            ((TextField) field(tab, "port")).setText("8443");
+            ((CheckBox) field(tab, "tls")).setSelected(true);
+            table.getSelectionModel().select(0);
+            table.getContextMenu().getItems().stream().filter(i -> "Send to Requester".equals(i.getText())).findFirst()
+                    .orElseThrow().fire();
+            return null;
+        });
+        await("the request in Requester", () -> !toRequester.isEmpty());
+        Entry sent = toRequester.getFirst();
+        assertEquals(server.getAddress().getHostString() + ":" + server.getAddress().getPort(), sent.host() + ":" + sent.port());
+        assertFalse(sent.tls());
+    }
+
     private FuzzerTab newTab(String path) throws Exception {
         String host = server.getAddress().getHostString();
         int port = server.getAddress().getPort();
@@ -138,7 +166,7 @@ class FuzzerRunTest {
                 .getBytes(StandardCharsets.ISO_8859_1);
         Entry source = new Entry(0, 0, false, host, port, "GET", "/", 0, request, null, 0);
         return fx(() -> {
-            FuzzerTab tab = new FuzzerTab(engine, "1", source, s -> { }, e -> { });
+            FuzzerTab tab = new FuzzerTab(engine, "1", source, s -> { }, toRequester::add);
             tab.restoreDefinition(new FuzzerAttackDefinition(request, StandardCharsets.ISO_8859_1, host, port, false,
                     AttackType.SINGLE, List.of(new FuzzerAttackDefinition.PayloadSource("List", "p1\np2\np3", "0", "9", "1", "")),
                     List.of(), 1, false, "", "Match"));

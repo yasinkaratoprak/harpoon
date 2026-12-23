@@ -84,7 +84,7 @@ final class LoggerTab extends Tab {
         table.getColumns().add(noteColumn());
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
-        table.setPlaceholder(Ui.placeholder("No traffic logged yet."));
+        table.setPlaceholder(Ui.filteredPlaceholder(all, "No traffic logged yet. Requests sent through the proxy appear here."));
 
         // Sıralama için filtrelenmiş listeyi SortedList ile sarmalıyoruz (JavaFX'in önerdiği yol).
         SortedList<Entry> sorted = new SortedList<>(shown);

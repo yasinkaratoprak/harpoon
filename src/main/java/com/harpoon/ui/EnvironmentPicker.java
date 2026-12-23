@@ -74,7 +74,10 @@ final class EnvironmentPicker {
         indicator.setText(text);
         indicator.setVisible(!text.isEmpty());
         indicator.setManaged(!text.isEmpty());
-        indicator.setStyle(applied != null && !applied.unresolved().isEmpty() ? "-fx-text-fill: #d6a622;" : "");
+        indicator.getStyleClass().remove("status-warn");
+        if (applied != null && !applied.unresolved().isEmpty()) {
+            indicator.getStyleClass().add("status-warn");
+        }
     }
 
     void refresh() {

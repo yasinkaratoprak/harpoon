@@ -42,6 +42,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -102,7 +103,7 @@ final class OobTab extends Tab {
     private final CheckBox remoteAllowPlainHttp = new CheckBox("Allow plain HTTP (sends the key in clear text)");
 
     private final ObservableList<OobEvent> rows = FXCollections.observableArrayList();
-    private final TableView<OobEvent> table = new TableView<>(rows);
+    private final TableView<OobEvent> table = new TableView<>();
 
     OobTab(AtomicReference<OobBackend> activeOob, String bindHost) {
         this(activeOob, () -> bindHost, new Scope(), null, OobAcceptFrom.ANYONE);
@@ -257,7 +258,9 @@ final class OobTab extends Tab {
         table.getColumns().add(column("Detail", 420, OobEvent::detail));
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
-        table.setPlaceholder(Ui.placeholder("No out-of-band (DNS / HTTP) interactions received yet."));
+        table.setPlaceholder(Ui.placeholder("No out-of-band (DNS / HTTP) interactions received yet. Start the listener, "
+                + "generate a token and send its DNS host or HTTP URL to the target."));
+        Ui.sortable(table, rows);
 
         Button clearEvents = new Button("Clear events");
         clearEvents.setOnAction(a -> {
@@ -279,11 +282,25 @@ final class OobTab extends Tab {
         setContent(root);
 
         Timeline poll = new Timeline(new KeyFrame(Duration.seconds(2), e -> {
-            rows.setAll(activeOob.get().allEvents());
+            showEvents(activeOob.get().allEvents());
             refreshAccept();
         }));
         poll.setCycleCount(Timeline.INDEFINITE);
         poll.play();
+    }
+
+    /** Adds only what is new: refilling the table on every poll dropped the selected row. */
+    private void showEvents(List<OobEvent> events) {
+        int known = rows.size();
+        if (events.size() >= known && events.subList(0, known).equals(rows)) {
+            rows.addAll(events.subList(known, events.size()));
+        } else {
+            OobEvent selected = table.getSelectionModel().getSelectedItem();
+            rows.setAll(events);
+            if (selected != null) {
+                table.getSelectionModel().select(selected);
+            }
+        }
     }
 
     /** Durdur/Başlat gibi hızlı, ağ gerektirmeyen çağrılar; FX iş parçacığında doğrudan çalıştırılır. */
@@ -306,7 +323,7 @@ final class OobTab extends Tab {
             Platform.runLater(() -> {
                 refreshStatus();
                 if (finalFailure != null) {
-                    Ui.showAlert(Alert.AlertType.ERROR, "Failed to start: " + finalFailure.getMessage());
+                    Ui.showAlert(Alert.AlertType.ERROR, "Failed to start: " + Ui.message(finalFailure));
                 }
             });
         });
@@ -322,10 +339,10 @@ final class OobTab extends Tab {
         int dnsPort;
         int httpPort;
         try {
-            dnsPort = Integer.parseInt(localDnsPortField.getText().trim());
-            httpPort = Integer.parseInt(localHttpPortField.getText().trim());
+            dnsPort = Ui.port(localDnsPortField.getText());
+            httpPort = Ui.port(localHttpPortField.getText());
         } catch (NumberFormatException e) {
-            warn("DNS port and HTTP port must be numbers.");
+            warn("DNS port and HTTP port must be numbers from 1 to 65535.");
             return;
         }
         String host = bindHost.get();
@@ -366,7 +383,7 @@ final class OobTab extends Tab {
             client = new RemoteOobClient(domain, apiUrl, apiKey, remoteFingerprintField.getText().trim(),
                     remoteAllowPlainHttp.isSelected());
         } catch (RuntimeException e) {
-            warn("Invalid configuration: " + e.getMessage());
+            warn("Invalid configuration: " + Ui.message(e));
             return;
         }
 
@@ -382,7 +399,7 @@ final class OobTab extends Tab {
             Platform.runLater(() -> {
                 connectRemoteButton.setDisable(false);
                 if (finalFailure != null) {
-                    Ui.showAlert(Alert.AlertType.ERROR, "Could not connect: " + finalFailure.getMessage());
+                    Ui.showAlert(Alert.AlertType.ERROR, "Could not connect: " + Ui.message(finalFailure));
                     return;
                 }
                 activeOob.get().stop();
@@ -452,7 +469,7 @@ final class OobTab extends Tab {
         try {
             parsed = OobAcceptFrom.parse(acceptFromField.getText());
         } catch (IllegalArgumentException e) {
-            warn(e.getMessage());
+            warn(Ui.message(e));
             return;
         }
         accept = parsed;
@@ -467,7 +484,7 @@ final class OobTab extends Tab {
                 try {
                     parsed.save(dir);
                 } catch (IOException e) {
-                    Platform.runLater(() -> warn("The accept-from list is in use but could not be saved: " + e.getMessage()));
+                    Platform.runLater(() -> warn("The accept-from list is in use but could not be saved: " + Ui.message(e)));
                 }
             });
         }

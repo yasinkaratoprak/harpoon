@@ -83,6 +83,7 @@ final class JwtTab extends Tab {
     /** Sends the one-off JWKS request ({@code null}: fetching is unavailable). */
     private final RequestSender fetcher;
     private final Predicate<String> inScope;
+    private boolean decoding;
 
     JwtTab(Consumer<String> sendToDecoder) {
         this(sendToDecoder, null, h -> false);
@@ -128,7 +129,7 @@ final class JwtTab extends Tab {
         algCombo.valueProperty().addListener((obs, old, v) -> {
             secretField.setDisable(v == null || !v.startsWith("HS"));
             verifyStatusLabel.setText("");
-            if (v != null && !headerArea.getText().isEmpty()) {
+            if (v != null && !decoding && !headerArea.getText().isEmpty()) {
                 headerArea.setText(Jwt.rewriteHeaderAlg(headerArea.getText(), v));
             }
             if (v != null && !v.startsWith("HS") && !"none".equals(v)) {
@@ -295,6 +296,10 @@ final class JwtTab extends Tab {
             Ui.showAlert(Alert.AlertType.WARNING, "Add " + u.getHost() + " to Scope before fetching its JWKS.");
             return;
         }
+        if (u.getPort() == 0 || u.getPort() > 65535) {
+            Ui.showAlert(Alert.AlertType.WARNING, "The port in the URL must be between 1 and 65535.");
+            return;
+        }
         boolean tls = scheme.equals("https");
         int port = u.getPort() == -1 ? (tls ? 443 : 80) : u.getPort();
         String target = (u.getRawPath() == null || u.getRawPath().isEmpty() ? "/" : u.getRawPath())
@@ -325,6 +330,7 @@ final class JwtTab extends Tab {
             Jwt.Parts parts = Jwt.split(tokenField.getText().trim());
             String headerText = Jwt.decodeSegment(parts.headerB64());
             String payloadText = Jwt.decodeSegment(parts.payloadB64());
+            decoding = true;        // selecting the algorithm below must not write it into the header that was just decoded
             headerArea.setText(headerText);
             payloadArea.setText(payloadText);
 
@@ -345,6 +351,8 @@ final class JwtTab extends Tab {
             refreshNotes();
         } catch (IllegalArgumentException e) {
             Ui.showAlert(Alert.AlertType.ERROR, e.getMessage());
+        } finally {
+            decoding = false;
         }
     }
 
@@ -428,7 +436,7 @@ final class JwtTab extends Tab {
             crackButton.setDisable(false);
             crackResultLabel.setText("");
             Throwable ex = task.getException();
-            Ui.showAlert(Alert.AlertType.ERROR, ex != null ? ex.getMessage() : "Unexpected error");
+            Ui.showAlert(Alert.AlertType.ERROR, ex != null ? Ui.message(ex) : "Unexpected error");
         });
 
         Thread worker = new Thread(task, "jwt-crack");

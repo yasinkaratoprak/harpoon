@@ -2,6 +2,11 @@ package com.harpoon.ui;
 
 import com.harpoon.core.CrawlerEngine.Discovered;
 import com.harpoon.core.Engine;
+import com.harpoon.core.ExtensionApprovals;
+import com.harpoon.core.ExtensionManager;
+import com.harpoon.core.ExtensionManifest;
+import com.harpoon.core.OobBackend;
+import com.harpoon.core.OobEvent;
 import com.harpoon.core.scan.ScanJob;
 import com.harpoon.core.scan.ScanProfile;
 import javafx.collections.ObservableList;
@@ -13,9 +18,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.Method;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static com.harpoon.ui.UiTestSupport.await;
 import static com.harpoon.ui.UiTestSupport.field;
 import static com.harpoon.ui.UiTestSupport.fx;
 import static com.harpoon.ui.UiTestSupport.sortBy;
@@ -98,6 +110,123 @@ class ProgressSelectionTest {
                 assertEquals(job(2, 2), table.getSelectionModel().getSelectedItem());
                 return null;
             });
+        }
+    }
+
+    private static OobEvent event(String token) {
+        return new OobEvent(token, "HTTP", "192.0.2.1", 1, "GET /" + token);
+    }
+
+    @Test
+    void theOobPollKeepsTheSelectedInteractionAndTheSortOrder() throws Exception {
+        FakeCollector collector = new FakeCollector();
+        collector.events = List.of(event("b"), event("c"));
+        OobTab tab = fx(() -> new OobTab(new AtomicReference<>(collector), "127.0.0.1"));
+        TableView<OobEvent> table = field(tab, "table");
+        await("the first poll", () -> table.getItems().size() == 2);
+        fx(() -> {
+            sortBy(table, "Token", SortType.DESCENDING);
+            table.getSelectionModel().select(event("b"));
+            return null;
+        });
+        int polls = collector.polls.get();
+        await("two more polls", () -> collector.polls.get() >= polls + 2);
+        assertEquals(event("b"), fx(() -> table.getSelectionModel().getSelectedItem()));
+
+        collector.events = List.of(event("b"), event("c"), event("d"));
+        await("the new event", () -> table.getItems().size() == 3);
+        assertEquals(event("b"), fx(() -> table.getSelectionModel().getSelectedItem()));
+        assertEquals(List.of("d", "c", "b"), fx(() -> table.getItems().stream().map(OobEvent::token).toList()));
+
+        collector.events = List.of(event("c"), event("b"));     // the collector dropped some
+        await("the shorter list", () -> table.getItems().size() == 2);
+        assertEquals(event("b"), fx(() -> table.getSelectionModel().getSelectedItem()));
+    }
+
+    @Test
+    void theExtensionPollKeepsTheSortOrder() throws Exception {
+        Path manifest = tmp.resolve(ExtensionManifest.FILE_NAME);
+        List<ExtensionManifest.Entry> entries = new ArrayList<>();
+        for (String name : List.of("Alpha", "Beta")) {
+            Path source = Files.writeString(tmp.resolve(name + ".java"), "class " + name + " { }");
+            entries.add(new ExtensionManifest.Entry(name, source.toAbsolutePath().toString(), ExtensionManifest.sha256(source),
+                    false, Set.of(), 2, Map.of()));
+        }
+        ExtensionManifest.write(manifest, entries);
+        try (ExtensionManager manager = new ExtensionManager(manifest, 5, ExtensionApprovals.inMemory())) {
+            manager.restore();
+            fx(() -> {
+                ExtensionsTab tab = new ExtensionsTab(manager);
+                TableView<ExtensionManager.Info> table = field(tab, "table");
+                sortBy(table, "Name", SortType.DESCENDING);
+                tab.reload();
+                assertEquals(List.of("Beta", "Alpha"), table.getItems().stream().map(ExtensionManager.Info::name).toList());
+                return null;
+            });
+        }
+    }
+
+    /** A collector whose events the test sets. */
+    private static final class FakeCollector implements OobBackend {
+        final AtomicInteger polls = new AtomicInteger();
+        volatile List<OobEvent> events = List.of();
+
+        @Override
+        public void start() {
+        }
+
+        @Override
+        public void stop() {
+        }
+
+        @Override
+        public boolean isRunning() {
+            return true;
+        }
+
+        @Override
+        public String baseDomain() {
+            return "oob.test";
+        }
+
+        @Override
+        public int dnsPort() {
+            return 5353;
+        }
+
+        @Override
+        public int httpPort() {
+            return 8081;
+        }
+
+        @Override
+        public String newToken() {
+            return "token";
+        }
+
+        @Override
+        public String dnsHost(String token) {
+            return token + ".oob.test";
+        }
+
+        @Override
+        public String httpUrl(String bindHost, String token) {
+            return "http://oob.test/" + token;
+        }
+
+        @Override
+        public List<OobEvent> events(String token) {
+            return events;
+        }
+
+        @Override
+        public List<OobEvent> allEvents() {
+            polls.incrementAndGet();
+            return events;
+        }
+
+        @Override
+        public void clear() {
         }
     }
 }

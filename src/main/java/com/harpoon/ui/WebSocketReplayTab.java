@@ -51,6 +51,8 @@ final class WebSocketReplayTab extends Tab {
         add.setOnAction(e -> { try { List<WsSession.Message> next = new ArrayList<>(sequence.getItems()); next.add(message()); new WsSession("validation",host.getText().strip(),Integer.parseInt(port.getText()),tls.isSelected(),template,next); sequence.getItems().setAll(next); } catch(RuntimeException ex) {status.setText("Invalid frame or sequence limit reached (1000 frames / 4 MiB).");} });
         remove.setOnAction(e -> {int index=sequence.getSelectionModel().getSelectedIndex();if(index>=0)sequence.getItems().remove(index);});
         up.setOnAction(e -> move(-1));down.setOnAction(e -> move(1));
+        sequence.setPlaceholder(Ui.placeholder("No frames in the sequence. Compose one and click Add to sequence."));
+        log.setPlaceholder(Ui.placeholder("Nothing received yet. Connect, then send a frame."));
         sequence.getSelectionModel().selectedItemProperty().addListener((o,old,value)-> {if(value!=null)compose(value.opcode(),value.payload(),value.delayMillis());});
         play.setOnAction(e -> client.sequence(List.copyOf(sequence.getItems())).whenComplete((v,error)->Platform.runLater(()->status.setText(error == null ? "Sequence complete" : safeError(error)))));
         stop.setOnAction(e -> {client.cancelSequence();status.setText("Sequence cancelled");});

@@ -147,7 +147,7 @@ final class AccessControlTab extends Tab {
     private void runTest() {
         int p;
         try {
-            p = Integer.parseInt(port.getText().trim());
+            p = Ui.port(port.getText());
         } catch (NumberFormatException ex) {
             status.setText("Invalid port");
             return;

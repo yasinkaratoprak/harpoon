@@ -20,7 +20,7 @@ final class ProjectArchiveUi {
             try { work.run(); }
             catch (Exception ex) {
                 String message = ex instanceof java.io.IOException || ex instanceof IllegalArgumentException
-                        ? ex.getMessage() : "Could not complete the project operation.";
+                        ? Ui.message(ex) : "Could not complete the project operation.";
                 Platform.runLater(() -> HarDialogs.message(owner, "Project archive failed", message));
             }
         });

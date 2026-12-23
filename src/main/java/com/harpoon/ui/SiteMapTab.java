@@ -133,7 +133,7 @@ final class SiteMapTab extends Tab {
         bar.setAlignment(Pos.CENTER_LEFT);
 
         SplitPane detail = new SplitPane(Ui.titled("Request", request), Ui.titled("Response", response));
-        SplitPane main = new SplitPane(tree, detail);
+        SplitPane main = new SplitPane(Ui.withPlaceholder(tree, "No hosts yet. Recorded and crawled requests appear here by host and path."), detail);
         main.setDividerPositions(0.3);
 
         BorderPane layout = new BorderPane(main);

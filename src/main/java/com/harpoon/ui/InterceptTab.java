@@ -88,7 +88,7 @@ final class InterceptTab extends Tab {
             intercept.setEnabled(on);
             toggle.setText(on ? "Intercept on" : "Intercept off");
             if (!on) {
-                intercept.releaseAll();
+                forwardAll();
             }
             updateInfo();
         });
@@ -108,10 +108,7 @@ final class InterceptTab extends Tab {
                 removeRow(h);
             }
         });
-        forwardAll.setOnAction(a -> {
-            intercept.releaseAll();
-            new ArrayList<>(rows).forEach(this::removeRow);
-        });
+        forwardAll.setOnAction(a -> forwardAll());
         holdResponse.setTooltip(new Tooltip("Intercept the response to this request as well"));
         holdResponse.selectedProperty().addListener((o, was, is) -> {
             if (current != null && current.direction == InterceptManager.Direction.REQUEST) {
@@ -169,6 +166,17 @@ final class InterceptTab extends Tab {
     }
 
     // ---- queue ----
+
+    /** Forwards everything that is held, with the edits made here, in the order it arrived. */
+    private void forwardAll() {
+        List<Held> shown = new ArrayList<>(rows);
+        for (Held h : shown) {
+            String draft = drafts.get(h.id);
+            h.forward(draft == null ? h.wire : RawHttp.fromView(draft, RawHttp.toView(h.wire, false).bodyCharset()));
+        }
+        intercept.releaseAll();     // and what has not reached the list yet
+        shown.forEach(this::removeRow);
+    }
 
     private void offer(Held h) {
         if (h.isDecided() || rows.contains(h)) {

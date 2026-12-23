@@ -182,7 +182,10 @@ final class ScansTab extends Tab {
             protected void updateItem(String s, boolean empty) {
                 super.updateItem(s, empty);
                 setText(empty ? null : s);
-                setStyle(empty ? "" : "-fx-text-fill: " + stateColour(s) + ";");
+                getStyleClass().removeAll("status-ok", "status-warn", "status-err");
+                if (!empty && stateStyle(s) != null) {
+                    getStyleClass().add(stateStyle(s));
+                }
             }
         });
         return c;
@@ -221,13 +224,13 @@ final class ScansTab extends Tab {
         return c;
     }
 
-    private static String stateColour(String state) {
+    /** Style class, not a colour: each theme has its own that can be read on its background. */
+    private static String stateStyle(String state) {
         return switch (ScanJob.State.valueOf(state)) {
-            case RUNNING -> "#3fb950";
-            case PAUSED -> "#d6a622";
-            case QUEUED -> "#58a6ff";
-            case FAILED, CANCELLED -> "#f85149";
-            case DONE -> "#9ea1aa";
+            case RUNNING -> "status-ok";
+            case PAUSED -> "status-warn";
+            case FAILED, CANCELLED -> "status-err";
+            case QUEUED, DONE -> null;
         };
     }
 
@@ -289,7 +292,8 @@ final class ScansTab extends Tab {
                             Throwable c = err.getCause() != null ? err.getCause() : err;
                             Ui.showAlert(Alert.AlertType.WARNING, Ui.message(c));
                         } else {
-                            getTabPane().getSelectionModel().select(this);
+                            Object group = getTabPane().getProperties().get("group");
+                            MainApp.focus(group instanceof Tab g ? g.getTabPane() : getTabPane(), this);
                         }
                     }));
         } catch (RuntimeException ex) {

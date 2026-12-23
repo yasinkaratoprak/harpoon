@@ -496,6 +496,25 @@ final class Ui {
         return dialog;
     }
 
+    /** The title of a tab; {@link #enableTabRename} moves it from the text into a label. */
+    static String tabTitle(Tab tab) {
+        return tab.getText() == null && tab.getGraphic() instanceof Label label ? label.getText() : tab.getText();
+    }
+
+    /**
+     * A TCP port from a text field. A number that is no port has to be refused here: further down it is an unchecked
+     * exception from the socket address, thrown where nobody expects one.
+     *
+     * @throws NumberFormatException when the text is not a number from 1 to 65535
+     */
+    static int port(String text) {
+        int port = Integer.parseInt(text.trim());
+        if (port < 1 || port > 65535) {
+            throw new NumberFormatException("Port out of range (1-65535): " + port);
+        }
+        return port;
+    }
+
     /** What to tell the user about a failure; exceptions such as ClosedChannelException carry no message of their own. */
     static String message(Throwable error) {
         String message = error.getMessage();
@@ -527,6 +546,21 @@ final class Ui {
         return l;
     }
 
+    /** The line above a stored list that says its changes are lost on close; hidden until {@link #showNotSaved}. */
+    static Label notSavedNotice(String what, String file) {
+        Label l = new Label("⚠ " + what + " are not being saved: " + file + " could not be read. The file was left as it is; "
+                + "open the project again once it is readable.");
+        l.setWrapText(true);
+        l.getStyleClass().add("status-warn");
+        showNotSaved(l, false);
+        return l;
+    }
+
+    static void showNotSaved(Label notice, boolean show) {
+        notice.setVisible(show);
+        notice.setManaged(show);
+    }
+
     /**
      * Tablo/liste boş-durum metni: uzun mesajlar dar bir kapta "…" ile kesilmesin diye sarılır ve ortalanır.
      */
@@ -537,6 +571,23 @@ final class Ui {
         l.setAlignment(Pos.CENTER);
         l.setPadding(new Insets(12));
         return l;
+    }
+
+    /** {@code tree} (its root hidden) with {@code text} over it while it is empty; TreeView has no placeholder of its own. */
+    static javafx.scene.layout.StackPane withPlaceholder(javafx.scene.control.TreeView<?> tree, String text) {
+        Label label = placeholder(text);
+        label.setMouseTransparent(true);
+        label.visibleProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+                () -> tree.getRoot() == null || tree.getExpandedItemCount() == 0, tree.rootProperty(), tree.expandedItemCountProperty()));
+        return new javafx.scene.layout.StackPane(tree, label);
+    }
+
+    /** The placeholder of a filtered table: {@code none} while there is nothing at all, else that the filter hides it all. */
+    static Label filteredPlaceholder(javafx.collections.ObservableList<?> all, String none) {
+        Label label = placeholder(none);
+        label.textProperty().bind(javafx.beans.binding.Bindings.when(javafx.beans.binding.Bindings.isEmpty(all))
+                .then(none).otherwise("Nothing matches the filter. Change or clear it to see the rest."));
+        return label;
     }
 
     /**

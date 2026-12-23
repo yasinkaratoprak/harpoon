@@ -34,6 +34,16 @@ All notable changes to Harpoon are listed here. The format follows
 - Passive scan: ineffective HSTS and X-Frame-Options values are reported, a CSP in a meta element counts, and redirects, 304s and deleted cookies are no longer flagged.
 - Fuzzer: a response regex that fails no longer leaves the run unfinished, and Stop sends no further request.
 - Access control and Identity Matrix: every header line of an overridden name is replaced.
+- Tables sort numbers by value and findings by severity; Issues, WebSocket, Crawler, Access Control and Collections results keep their sort order as rows arrive.
+- Issues and Notebook keep the selection and unsaved text when new findings or notes arrive.
+- Closing a Fuzzer, Requester or Mutation Matrix tab stops its attack, raw connection or run, also with Ctrl/Cmd+W and "Close tab".
+- Fuzzer sends the selected environment's values, allows one attack per tab, and reports when an attack was stopped.
+- Site Map keeps collapsed hosts collapsed and shows the latest exchange after reopening a large project.
+- Dialogs open in front of the window they belong to and follow the theme.
+- Passive and secret scanning of live traffic no longer blocks the window.
+- The Crawler lists the pages of crawls that finish quickly.
+- The JSON editor is available for a body typed into the request.
+- Hints, the Fuzzer result filter and Access Control's Remove buttons are readable in small windows.
 
 ### Changed
 - CI: the Windows job now fails the build like Linux and macOS.

@@ -120,7 +120,7 @@ final class AccessControlTab extends Tab {
         VBox tableBox = new VBox(2, testBar, table);
         VBox.setVgrow(table, Priority.ALWAYS);
 
-        SplitPane detailSplit = new SplitPane(Ui.titled("Sent Request", reqDetail), Ui.titled("Received Response", resDetail));
+        SplitPane detailSplit = new SplitPane(Ui.titled("Request", reqDetail), Ui.titled("Response", resDetail));
         SplitPane bottomSplit = new SplitPane(tableBox, detailSplit);
         bottomSplit.setDividerPositions(0.45);
 
@@ -306,6 +306,7 @@ final class AccessControlTab extends Tab {
             nameField.setPrefColumnCount(14);
             headerArea.setPrefRowCount(3);
             headerArea.setPrefColumnCount(42);
+            headerArea.setMinWidth(0);      // gives way to the Remove button in a narrow window
             headerArea.setPromptText("Cookie: session=...\nAuthorization: Bearer ...");
             headerArea.setText(headerBlock);
             Button remove = new Button("Remove");
@@ -315,10 +316,10 @@ final class AccessControlTab extends Tab {
                 identityList.getChildren().remove(this);
             });
             setAlignment(Pos.CENTER_LEFT);
-            getChildren().addAll(
-                    new VBox(2, new Label("Name"), nameField),
-                    new VBox(2, new Label("Headers"), headerArea),
-                    remove);
+            VBox headers = new VBox(2, new Label("Headers"), headerArea);
+            headers.setMinWidth(0);
+            HBox.setHgrow(headers, Priority.ALWAYS);
+            getChildren().addAll(new VBox(2, new Label("Name"), nameField), headers, remove);
         }
 
         String name() {

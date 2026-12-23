@@ -517,6 +517,7 @@ final class Ui {
         Label l = new Label(text);
         l.setWrapText(true);
         l.getStyleClass().add("hint-label");
+        l.setMinHeight(Region.USE_PREF_SIZE);   // a VBox that runs out of height would cut it to one line with "…"
         return l;
     }
 

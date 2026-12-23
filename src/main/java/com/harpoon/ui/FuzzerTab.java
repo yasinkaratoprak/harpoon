@@ -200,10 +200,9 @@ final class FuzzerTab extends Tab {
         resultFilter.setPromptText("Filter results: payload, status, or grep…");
         resultFilter.textProperty().addListener((o, old, q) -> applyResultFilter());
         matchesOnly.setOnAction(a -> applyResultFilter());
-        HBox.setHgrow(resultFilter, Priority.ALWAYS);
-        resultFilter.setMinWidth(0);
+        resultFilter.setPrefColumnCount(14);
         matchesOnly.setMinWidth(Region.USE_PREF_SIZE);
-        HBox filterBar = new HBox(8, resultFilter, matchesOnly);
+        FlowPane filterBar = new FlowPane(8, 4, resultFilter, matchesOnly);     // wraps next to a wide message view
         filterBar.setPadding(new Insets(4));
         filterBar.setAlignment(Pos.CENTER_LEFT);
         VBox tableBox = new VBox(2, filterBar, table);
@@ -222,6 +221,7 @@ final class FuzzerTab extends Tab {
 
         Label hint = new Label("Mark positions in the request with §markers§ (select text and wrap it manually with the § character).");
         hint.setWrapText(true);
+        hint.setMinHeight(Region.USE_PREF_SIZE);
         VBox templateBox = new VBox(6, hint, requestArea, positionInfo);
         VBox.setVgrow(requestArea, Priority.ALWAYS);
         templateBox.setPadding(new Insets(6));

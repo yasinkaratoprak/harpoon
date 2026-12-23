@@ -51,6 +51,8 @@ final class MutationMatrixTab extends Tab {
         Label sendNote = new Label("Uses the snapshot as typed via Requester's standard upstream sender; session rules, environments, rewrite and extensions are off. "
                 + "The existing sender may retry once. Cancel stops further sends; an already-sent request may finish.");
         sendNote.setWrapText(true);
+        note.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
+        sendNote.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
         VBox setup = new VBox(8, fields, Ui.labeled("Fingerprint response headers (comma-separated):", selectedHeaders), note, presets, sendNote);
         setup.setPadding(new Insets(8)); VBox.setVgrow(presets, Priority.ALWAYS);
         Tab setupTab = new Tab("Setup", setup); setupTab.setClosable(false);

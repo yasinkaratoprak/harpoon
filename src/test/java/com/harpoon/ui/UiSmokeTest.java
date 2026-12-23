@@ -584,6 +584,25 @@ class UiSmokeTest {
     }
 
     @Test
+    void decoderClearEmptiesTheInputToo() throws Exception {
+        DecoderTab tab = fx(DecoderTab::new);
+        TextArea input = field(tab, "input");
+        VBox stageStack = field(tab, "stageStack");
+        Button preset = findButton(tab.getContent(), EncodingPreset.PERCENT_ENCODE.label());
+        Button clear = findButton(tab.getContent(), "Clear");
+        fx(() -> {
+            input.setText("secret");
+            preset.fire();
+            clear.fire();
+            assertEquals("", input.getText());
+            assertEquals(1, stageStack.getChildren().size());
+            preset.fire();
+            assertEquals("", ((TextArea) ((VBox) stageStack.getChildren().get(1)).getChildren().get(1)).getText());
+            return null;
+        });
+    }
+
+    @Test
     void decoderShowsEncodingPresetButtonsAndAddsTheExpectedStage() throws Exception {
         DecoderTab tab = fx(DecoderTab::new);
         Button preset = findButton(tab.getContent(), EncodingPreset.PERCENT_ENCODE.label());

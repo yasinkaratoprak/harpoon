@@ -66,7 +66,7 @@ final class DecoderTab extends Tab {
         apply.setOnAction(a -> applyOp());
         magic.setOnAction(a -> applyMagic());
         undo.setOnAction(a -> undoLast());
-        clear.setOnAction(a -> clearAll());
+        clear.setOnAction(a -> setInput(""));
 
         HBox bar = new HBox(8, new Label("Operation:"), op, apply, magic, undo, clear, status);
         bar.setPadding(new Insets(6));
@@ -92,7 +92,7 @@ final class DecoderTab extends Tab {
 
     /** Başka bir sekmeden gelen metni sıfır aşamasına koyar; türetilmiş aşamaları temizler. */
     void setInput(String text) {
-        clearAll();
+        clearStages();
         String safe = text == null ? "" : text;
         suppressInputListener = true;
         input.setText(Ui.clip(safe));
@@ -167,7 +167,8 @@ final class DecoderTab extends Tab {
         status.setText("");
     }
 
-    private void clearAll() {
+    /** Removes the derived stages; the input stays. */
+    private void clearStages() {
         while (stages.size() > 1) {
             stages.remove(stages.size() - 1);
             stageBytes.remove(stageBytes.size() - 1);

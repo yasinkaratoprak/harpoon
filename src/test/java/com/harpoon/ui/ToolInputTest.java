@@ -171,6 +171,31 @@ class ToolInputTest {
 
     // ---- Diff ----
 
+    @Test
+    void clearAlsoDiscardsAComparisonThatIsStillRunning() throws Exception {
+        DiffTab tab = fx(DiffTab::new);
+        fx(() -> {
+            tab.compareTexts("a\nb", "a\nc");
+            ((Button) find(tab.getContent(), n -> n instanceof Button b && "Clear".equals(b.getText()))).fire();
+            return null;
+        });
+        // The common pool runs a later comparison; when that one is shown, the first has reported too.
+        DiffTab later = fx(DiffTab::new);
+        fx(() -> {
+            later.compareTexts("a", "b");
+            return null;
+        });
+        await("the later comparison", () -> ((Label) field(later, "summary")).getText().contains("added"));
+        java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(10, TimeUnit.SECONDS);
+        fx(() -> null);
+        fx(() -> {
+            assertEquals("", ((Label) field(tab, "summary")).getText());
+            assertTrue(((ListView<?>) field(tab, "unifiedView")).getItems().isEmpty());
+            assertFalse(((Button) field(tab, "compare")).isDisabled());
+            return null;
+        });
+    }
+
     // ---- JWT ----
 
     private static String segment(String json) {

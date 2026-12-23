@@ -388,10 +388,25 @@ class OobRemoteQaTest {
     }
 
     private static int freeTcp() throws Exception {
-        try (ServerSocket s = new ServerSocket(0)) { return s.getLocalPort(); }
+        // Not port 0: those ports are also given to outgoing connections, which can take it before the server starts.
+        while (true) {
+            int port = java.util.concurrent.ThreadLocalRandom.current().nextInt(20_000, 32_000);
+            try (ServerSocket s = new ServerSocket(port)) {
+                return s.getLocalPort();
+            } catch (java.net.BindException taken) {
+                // the next one
+            }
+        }
     }
 
     private static int freeUdp() throws Exception {
-        try (DatagramSocket s = new DatagramSocket(0)) { return s.getLocalPort(); }
+        while (true) {
+            int port = java.util.concurrent.ThreadLocalRandom.current().nextInt(20_000, 32_000);
+            try (DatagramSocket s = new DatagramSocket(port)) {
+                return s.getLocalPort();
+            } catch (java.net.BindException taken) {
+                // the next one
+            }
+        }
     }
 }

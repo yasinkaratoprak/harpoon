@@ -82,7 +82,7 @@ public final class DiagnosticsLogger {
         try {
             CertAuthority.createPrivateDir(dir);
             // FileHandler: log pattern, limit, count, append
-            String pattern = primaryLogFile.toAbsolutePath().toString();
+            String pattern = primaryLogFile.toAbsolutePath().toString().replace("%", "%%");   // % starts a placeholder
             final Path targetDir = dir;
             fileHandler = new FileHandler(pattern, MAX_FILE_SIZE, FILE_COUNT, true) {
                 private long lastZeroSize = currentZeroSize(targetDir);

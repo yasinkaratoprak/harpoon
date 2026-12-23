@@ -3,7 +3,6 @@ package com.harpoon.graphql;
 import com.harpoon.core.Entry;
 import com.harpoon.core.HttpParts;
 import com.harpoon.core.Json;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
@@ -17,9 +16,10 @@ public record GraphQlEndpoint(String host, int port, boolean tls, String path) {
     }
     public static GraphQlEndpoint from(Entry entry) {
         String path = entry.path();
-        if (path.startsWith("http://") || path.startsWith("https://")) {
-            URI uri = URI.create(path);
-            path = (uri.getRawPath().isEmpty() ? "/" : uri.getRawPath()) + (uri.getRawQuery() == null ? "" : "?"+uri.getRawQuery());
+        // Without java.net.URI, which refuses characters clients send unescaped in a query ({ } |).
+        if (path.matches("(?is)https?://.*")) {
+            path = path.replaceFirst("^[^:]+://[^/?#]*", "").replaceFirst("(?s)#.*", "");
+            if (!path.startsWith("/")) path = "/" + path;
         }
         return new GraphQlEndpoint(entry.host(),entry.port(),entry.tls(),path);
     }

@@ -106,10 +106,17 @@ public final class BodyStore {
     /** Invalidates active captures so a clear cannot resurrect old streamed entries. */
     public synchronized void clear() throws IOException {
         generation++;
+        long left = 0;
         try (var files = Files.list(dir)) {
-            for (var iterator = files.filter(f -> owned(f.getFileName().toString())).iterator(); iterator.hasNext();) Files.deleteIfExists(iterator.next());
+            for (var iterator = files.filter(f -> owned(f.getFileName().toString())).iterator(); iterator.hasNext();) {
+                Path file = iterator.next();
+                // Windows does not delete a file that is open. The others go all the same; a capture still writing
+                // deletes its own when it ends.
+                try { Files.deleteIfExists(file); }
+                catch (IOException open) { if (!file.toString().endsWith(".part") && Files.exists(file)) left += Files.size(file); }
+            }
         }
-        used = 0;
+        used = left;
     }
     public final class Capture implements AutoCloseable {
         private final long epoch, spillAt;
@@ -192,15 +199,24 @@ public final class BodyStore {
             if (failure != null) { finished = true; return new Stored(incomplete(preview.toByteArray(), size, failure), null, failure); }
             if (out == null) { finished = true; return new Stored(memory.toByteArray(), null); }
             out.close(); chunks.close();
-            Files.move(dir.resolve(id + ".part"), dir.resolve(id + ".wire"), StandardCopyOption.ATOMIC_MOVE);
+            // Under the same lock as clear(), which would otherwise miss a file renamed while it deletes.
+            synchronized (BodyStore.this) {
+                if (generation != epoch) throw new IOException("History was cleared");
+                Files.move(dir.resolve(id + ".part"), dir.resolve(id + ".wire"), StandardCopyOption.ATOMIC_MOVE);
+            }
             finished = true; return new Stored(preview.toByteArray(), new Ref(id + ".wire", size));
         }
         public synchronized void close() throws IOException {
             if (closed) return; closed = true;
-            if (out != null) out.close(); if (chunks != null) chunks.close();
-            if (!finished) {
-                Files.deleteIfExists(dir.resolve(id + ".part")); Files.deleteIfExists(dir.resolve(id + ".chunks"));
-                synchronized (BodyStore.this) { if (epoch == generation) used -= reserved; }
+            // Each step runs even when one before it fails (a full disk): files and reserved space must not stay behind.
+            try (var data = out; var sizes = chunks) {
+                // closing is all
+            } finally {
+                if (!finished) {
+                    synchronized (BodyStore.this) { if (epoch == generation) used -= reserved; }
+                    try { Files.deleteIfExists(dir.resolve(id + ".part")); }
+                    finally { Files.deleteIfExists(dir.resolve(id + ".chunks")); }
+                }
             }
         }
         /** Passive framing metadata parser; raw wire (including trailers) remains byte-exact in the spool. */

@@ -133,9 +133,9 @@ public final class ProjectArchiver {
     private static int snapshotDatabase(Path source, Path dest) throws IOException {
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + source); Statement s = connection.createStatement()) {
             s.execute("PRAGMA busy_timeout=10000");
-            s.execute("PRAGMA wal_checkpoint(FULL)");
             // One read transaction for the whole copy: without it every commit of the running project starts the backup
-            // over, so under steady traffic it would never finish. In WAL mode it does not hold up the project's writes.
+            // over, so under steady traffic it would never finish. In WAL mode it does not hold up the project's writes
+            // (a checkpoint would, and is not needed: the transaction reads the WAL too).
             s.execute("BEGIN");
             try (ResultSet r = s.executeQuery("SELECT COUNT(*) FROM sqlite_master")) { r.next(); }
             int code = ((SQLiteConnection) connection).getDatabase().backup("main", dest.toString(), null, 100, 100, 256);

@@ -59,6 +59,7 @@ public final class OpenApiResolver {
         if(!query.isEmpty())path+="?"+String.join("&",query);
         byte[] body=new byte[0];
         if(selectedBody!=null) {
+            if(selectedBody.mediaType().chars().anyMatch(c->c<32||c==127||c>255))throw new IllegalArgumentException("Invalid media type of the request body");
             String text=bodyOverride;
             if(text==null&&selectedBody.example()!=null) {
                 JsonNode example=selectedBody.example();

@@ -42,7 +42,7 @@ public final class Json {
         if (input == null || input.length > MAX_BYTES) throw new IllegalArgumentException("JSON exceeds size limit");
         try {
             JsonNode node = MAPPER.readTree(input);
-            if (node == null) throw new IllegalArgumentException("Empty JSON");
+            if (node == null || node.isMissingNode()) throw new IllegalArgumentException("Empty JSON");
             return node;
         } catch (java.io.IOException e) {
             // Do not expose target data or credentials through parser exception messages.

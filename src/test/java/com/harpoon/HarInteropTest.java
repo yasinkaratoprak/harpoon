@@ -135,7 +135,7 @@ class HarInteropTest {
         assertEquals("my_app.test", entries.get(1).host()); assertEquals(8443, entries.get(1).port());
         assertEquals("/?x=[1]", entries.get(1).path());
         assertTrue(entries.get(2).tls()); assertEquals(443, entries.get(2).port()); assertEquals(101, entries.get(2).status());
-        assertFalse(entries.get(3).tls()); assertEquals("[::1]", entries.get(3).host()); assertEquals(9000, entries.get(3).port());
+        assertFalse(entries.get(3).tls()); assertEquals("::1", entries.get(3).host(), "without brackets, like recorded entries"); assertEquals(9000, entries.get(3).port());
         for (String bad : List.of("https://", "https://user:pw@app.test/", "https://app.test:70000/", "https://app.test:x/", "file:///etc/hosts",
                 "https://a b/", "data:text/plain,x"))
             assertThrows(IllegalArgumentException.class, () -> importEntries(

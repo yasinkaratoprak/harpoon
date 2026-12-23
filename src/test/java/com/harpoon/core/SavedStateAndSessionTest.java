@@ -173,4 +173,12 @@ class SavedStateAndSessionTest {
             assertTrue(server.httpUrl("ignored", "t").startsWith("http://" + server.boundAddress() + ":"), server.httpUrl("x", "t"));
         }
     }
+
+    @Test
+    void longTokenSignaturesAreMaskedInDiagnostics() {
+        String head = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.";
+        for (String signature : List.of("A".repeat(342), "A".repeat(100) + "-" + "B".repeat(241), "A".repeat(683), "A".repeat(42) + "-")) {
+            assertEquals("failed for [REDACTED_JWT] at 1", DiagnosticsRedactor.redact("failed for " + head + signature + " at 1"));
+        }
+    }
 }

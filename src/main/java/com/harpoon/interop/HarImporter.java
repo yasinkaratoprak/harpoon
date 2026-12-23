@@ -85,7 +85,7 @@ public final class HarImporter {
         }
         String requestLine = method + " " + target.path() + " " + version(req);
         return new Entry(0, time, target.tls(), target.host(), target.port(), method, target.path(), status,
-                wire(requestLine, req, requestBody, false, multiplexed(req) ? target.authority() : null),
+                wire(requestLine, req, requestBody, req.has("postData") && !req.get("postData").has("_harpoonBodyBase64"), multiplexed(req) ? target.authority() : null),
                 wire(version(res) + " " + status + " " + statusText, res, responseBody, !res.has("_harpoonWireBodyBase64"), null), duration);
     }
     private record Target(boolean tls, String authority, String host, int port, String path) { }
@@ -104,10 +104,10 @@ public final class HarImporter {
         String scheme = u.group(1).toLowerCase(Locale.ROOT);
         boolean tls = scheme.equals("https") || scheme.equals("wss");
         int port = a.group(2) == null || a.group(2).isEmpty() ? (tls ? 443 : 80) : Integer.parseInt(a.group(2));
-        if (port > 65535) fail("URL port");
+        if (port < 1 || port > 65535) fail("URL port");
         // a raw space would split the request line
         String path = u.group(3).replace(" ", "%20");
-        return new Target(tls, u.group(2), a.group(1), port, path.startsWith("/") ? path : "/" + path);
+        return new Target(tls, u.group(2), a.group(1).replaceAll("[\\[\\]]", ""), port, path.startsWith("/") ? path : "/" + path);
     }
     private static byte[] body(JsonNode n, boolean request) {
         if (request && n.has("_harpoonBodyBase64")) return Base64.getDecoder().decode(string(n, "_harpoonBodyBase64"));
@@ -131,7 +131,7 @@ public final class HarImporter {
         String v = string(n, "httpVersion"); clean(v);
         if (v.isBlank() || v.equalsIgnoreCase("unknown")) return "HTTP/1.1";
         if (!v.matches("(?i)(HTTP/)?[123](\\.[01])?|h[23]")) fail("HTTP version");
-        return v.matches("(?i)HTTP/1\\.[01]") ? v : "HTTP/1.1";
+        return v.matches("(?i)HTTP/1\\.[01]") ? v.toUpperCase(Locale.ROOT) : "HTTP/1.1";
     }
     /** An HTTP/2 or HTTP/3 message: its target is in pseudo-headers and its body length is not declared by a header. */
     private static boolean multiplexed(JsonNode n) {

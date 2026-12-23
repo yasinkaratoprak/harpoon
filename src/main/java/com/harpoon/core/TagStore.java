@@ -184,6 +184,9 @@ public final class TagStore {
 
     public void removeTag(Key key, String name) {
         String n = normalize(name);
+        if (n == null) {
+            return;     // not a possible tag name
+        }
         synchronized (this) {
             Set<String> s = itemTags.get(key);
             if (s == null || !s.remove(n)) {
@@ -197,14 +200,18 @@ public final class TagStore {
     }
 
     public synchronized boolean hasTag(Key key, String name) {
+        String n = normalize(name);
         Set<String> s = itemTags.get(key);
-        return s != null && s.contains(normalize(name));
+        return n != null && s != null && s.contains(n);
     }
 
     /** Every item carrying {@code name}. */
     public synchronized List<Key> itemsWith(String name) {
         String n = normalize(name);
         List<Key> out = new ArrayList<>();
+        if (n == null) {
+            return out;
+        }
         itemTags.forEach((k, s) -> {
             if (s.contains(n)) {
                 out.add(k);

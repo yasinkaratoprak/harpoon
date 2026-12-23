@@ -92,7 +92,8 @@ public record Entry(
 
     public String url() {
         boolean defaultPort = port == (tls ? 443 : 80);
-        return (tls ? "https://" : "http://") + host + (defaultPort ? "" : ":" + port) + path;
+        return (tls ? "https://" : "http://")
+                + (host != null && host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host) + (defaultPort ? "" : ":" + port) + path;
     }
 
     /** Bu kayıt Intercept tarafından düşürülmüş mü (istek hedefe gitmeden ya da yanıt tarayıcıya ulaşmadan). */

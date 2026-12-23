@@ -80,12 +80,17 @@ public final class OpenApiImporter {
         } catch (RuntimeException ex) {
             throw new IllegalArgumentException("Invalid YAML, unsupported YAML type, alias or document limit exceeded");
         }
-        return Json.parse(Json.write(normalize(data, Collections.newSetFromMap(new IdentityHashMap<>()), new int[]{0}, 0)));
+        return Json.parse(Json.write(normalize(data, Collections.newSetFromMap(new IdentityHashMap<>()), new int[]{0, 0}, 0)));
+    }
+    /** A scalar alias costs three bytes in the document but its whole text here: counted before the JSON is built. */
+    private static void characters(int[] nodes, String text) {
+        if ((nodes[1] += text.length()) > Json.MAX_BYTES) throw new IllegalArgumentException("YAML document limit exceeded");
     }
     /** Copies SnakeYAML's result into plain JSON types; anything else (binary, sets, explicit timestamps) is refused. */
     private static Object normalize(Object data, Set<Object> active, int[] nodes, int depth) {
         if (++nodes[0] > 2_000_000 || depth > 64) throw new IllegalArgumentException("YAML document limit exceeded");
-        if (data == null || data instanceof String || data instanceof Boolean) return data;
+        if (data instanceof String text) { characters(nodes, text); return text; }
+        if (data == null || data instanceof Boolean) return data;
         if (data instanceof Number number) {
             if (!Double.isFinite(number.doubleValue())) throw new IllegalArgumentException("Non-finite YAML numbers are not supported");
             return data;
@@ -99,6 +104,7 @@ public final class OpenApiImporter {
                     if (!(key instanceof String || key instanceof Number || key instanceof Boolean))
                         throw new IllegalArgumentException("YAML mapping keys must be plain scalars");
                     String name = String.valueOf(key);
+                    characters(nodes, name);
                     if (out.containsKey(name)) throw new IllegalArgumentException("Duplicate YAML key: " + (name.length() > 60 ? name.substring(0, 60) + "…" : name));
                     out.put(name, normalize(entry.getValue(), active, nodes, depth + 1));
                 }

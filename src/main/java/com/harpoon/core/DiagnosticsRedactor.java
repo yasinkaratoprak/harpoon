@@ -32,7 +32,7 @@ public final class DiagnosticsRedactor {
 
     // JWT (JSON Web Token) - ReDoS önlemek için SecretScanner'daki gibi sınırlandırılmış uzunluklar
     private static final Pattern JWT = Pattern.compile(
-            "\\beyJ[A-Za-z0-9_-]{10,300}\\.[A-Za-z0-9_-]{10,3000}\\.[A-Za-z0-9_-]{10,300}\\b");
+            "\\beyJ[A-Za-z0-9_-]{10,300}\\.[A-Za-z0-9_-]{10,3000}\\.[A-Za-z0-9_-]{10,1024}");
 
     // Tırnaklı değer: ters eğik çizgi sonraki karakteri kaçışlar; tekrar sayısı yığın taşmasın diye sınırlı
     private static final String QUOTED_VALUE = "\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,200}+\"|'[^'\\r\\n]*+'";

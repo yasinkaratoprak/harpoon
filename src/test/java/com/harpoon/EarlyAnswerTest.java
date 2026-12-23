@@ -16,6 +16,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
 import java.io.ByteArrayOutputStream;
 import java.lang.management.ManagementFactory;
 import java.net.InetAddress;
@@ -46,6 +47,10 @@ class EarlyAnswerTest {
     Path dir;
 
     private static StreamingKeepAliveTest.Origin tlsOrigin(StreamingKeepAliveTest.Script script) throws Exception {
+        return new StreamingKeepAliveTest.Origin(tlsServer("TLSv1.3"), script);
+    }
+
+    private static ServerSocket tlsServer(String version) throws Exception {
         TestCert.SelfSigned cert = TestCert.selfSigned("localhost");
         KeyStore keys = KeyStore.getInstance("PKCS12");
         keys.load(null, null);
@@ -54,8 +59,9 @@ class EarlyAnswerTest {
         kmf.init(keys, "pw".toCharArray());
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(kmf.getKeyManagers(), null, null);
-        return new StreamingKeepAliveTest.Origin(context.getServerSocketFactory().createServerSocket(0, 50,
-                InetAddress.getByName("127.0.0.1")), script);
+        var server = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+        server.setEnabledProtocols(new String[] {version});
+        return server;
     }
 
     private static StreamingKeepAliveTest.Response upload(ProxyFixture f, String origin) throws Exception {
@@ -82,6 +88,51 @@ class EarlyAnswerTest {
                 assertEquals("too big", response.text());
             }
             assertEquals(413, f.awaitEntry().status());
+        }
+    }
+
+    /** The target ends TLS after its answer and still reads: the upload fails without a reset, in the middle of a write. */
+    @ParameterizedTest
+    @CsvSource({"TLSv1.2,false", "TLSv1.2,true", "TLSv1.3,false", "TLSv1.3,true"})
+    @Timeout(30)
+    void theAnswerReachesTheClientWhenOnlyTlsIsClosed(String version, boolean aggregated) throws Exception {
+        try (ProxyFixture f = new ProxyFixture(dir, REFUSES); ServerSocket target = tlsServer(version)) {
+            if (aggregated) {
+                f.useAggregatedPath();
+            }
+            CompletableFuture<Void> done = new CompletableFuture<>();
+            Thread.ofVirtual().start(() -> {
+                while (!target.isClosed()) {
+                    try {
+                        Socket s = target.accept();
+                        Thread.ofVirtual().start(() -> {
+                            try (s) {
+                                byte[] some = new byte[1024];
+                                if (s.getInputStream().read(some) > 0) {
+                                    s.getOutputStream().write(latin1("HTTP/1.1 413 Content Too Large\r\nContent-Length: 7\r\n\r\ntoo big"));
+                                    s.shutdownOutput(); // sends close_notify only
+                                }
+                                // Goes on reading, so that the upload is moving when the proxy learns of the end.
+                                s.getInputStream().transferTo(java.io.OutputStream.nullOutputStream());
+                                done.join();
+                            } catch (java.io.IOException closed) {
+                                // the proxy ended the connection
+                            }
+                        });
+                    } catch (java.io.IOException closed) {
+                        return;
+                    }
+                }
+            });
+            try {
+                for (int i = 0; i < 30; i++) {
+                    var response = upload(f, "https://localhost:" + target.getLocalPort());
+                    assertTrue(response.head().startsWith("HTTP/1.1 413"), "upload " + i + ": " + response.head() + response.text());
+                    assertEquals("too big", response.text());
+                }
+            } finally {
+                done.complete(null);
+            }
         }
     }
 

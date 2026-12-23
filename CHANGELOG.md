@@ -79,8 +79,9 @@ All notable changes to Harpoon are listed here. The format follows
 - A target's early answer (413, 401) to a large upload reaches the client instead of a 502.
 - Header and body filters search rows that arrive later in full and in the background, so matches beyond the preview are found.
 - Editing a value in the JSON tree no longer changes other numbers in the body.
+- Token Analyzer sends letters such as ş and ğ as UTF-8 instead of `?`.
 - Access Control, Identity Matrix, Token Analyzer and Fuzzer keep CR and control characters of a request body.
-- OpenAPI: selecting an operation keeps the server URL you typed, an outdated edited preview is no longer silently replaced, and searching keeps the current operation and its edits.
+- OpenAPI: selecting an operation keeps the server URL you typed (another document clears it), an outdated edited preview is no longer silently replaced, and searching keeps the current operation and its edits.
 - Intercept and held WebSocket frames: an edit changes only what was edited. CR and control characters stay, and WebSocket payloads that are not UTF-8 are edited as hex.
 - "Copy as cURL" sends the captured request: bodies that start with `@` (curl read a local file), `[]` and `{}` in URLs, dot segments, HEAD and empty headers.
 - Cancelling the name prompt of a scan no longer starts the scan, and cancelling "Import OpenAPI…" no longer causes an error.

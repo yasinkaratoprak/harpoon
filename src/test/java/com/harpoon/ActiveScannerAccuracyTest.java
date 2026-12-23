@@ -217,6 +217,19 @@ class ActiveScannerAccuracyTest {
 
     // ---- open redirect ----
 
+    @Test
+    void aRedirectThatOnlyTakesASchemeRelativeAddressIsFound() throws Exception {
+        location("/local", 302, q -> q.startsWith("/") ? q : "/");
+        assertTrue(scan("/local?q=/home").stream().anyMatch(i -> i.title().equals("Open redirect: q")));
+    }
+
+    @Test
+    void aLocationWithoutARedirectStatusIsNotARedirect() throws Exception {
+        location("/created", 201, q -> q);
+        List<Issue> issues = scan("/created?q=http://a.example/");
+        assertTrue(issues.stream().noneMatch(i -> i.title().startsWith("Open redirect")), issues.toString());
+    }
+
     // ---- which parameter is probed ----
 
     @Test

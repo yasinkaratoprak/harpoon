@@ -50,7 +50,7 @@ import java.util.regex.Pattern;
  * Her farksal kontrol en fazla {@value DifferentialProbe#DEFAULT_ROUNDS} karışık sıralı kontrol/mutasyon turu
  * çalıştırır, ama ilk turda sinyal yoksa orada durur: sinyalsiz (olağan) durumda kontrol başına 2 istek, sinyal
  * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2 (iz görülürse doğrulama için 2 daha), zamanlama 6–12 (sayısal değerlerde 12–18; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 10–18
- * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 2–6 (yalnız URL benzeri parametreler), OOB 1 istek;
+ * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 4–8 (yalnız URL benzeri parametreler), OOB 1 istek;
  * kayıt başına ayrıca CORS 2–6 ve Host 2–6 istek. Toplam, {@link ScanSafety} tarafından kayıt başına
  * {@value #MAX_REQUESTS_PER_ENTRY} istekte sabitlenir; tavana ulaşılırsa o kayıt için tarama durur.
  */
@@ -763,16 +763,19 @@ public final class ActiveScanner {
         if (!relevant) {
             return;
         }
-        String tTarget = "https://" + REDIRECT_CANARY_T + "/harpoon";
-        String cTarget = "https://" + REDIRECT_CANARY_C + "/harpoon";
-        ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
-                () -> probe.with(cTarget), () -> probe.with(tTarget),
-                redirectAnalyzer(REDIRECT_CANARY_T, REDIRECT_CANARY_C));
-        if (r.worthReporting()) {
+        for (String scheme : List.of("https:", "")) {    // "//host" passes a check for "starts with a slash"
+            ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
+                    () -> probe.with(scheme + "//" + REDIRECT_CANARY_C + "/harpoon"),
+                    () -> probe.with(scheme + "//" + REDIRECT_CANARY_T + "/harpoon"),
+                    redirectAnalyzer(REDIRECT_CANARY_T, REDIRECT_CANARY_C));
+            if (!r.worthReporting()) {
+                continue;
+            }
             Severity sev = r.confirmed() ? Severity.MEDIUM : Severity.LOW;
             issues.add(newIssue(sev, "Open redirect: " + paramName,
                     "The Location header followed an attacker-controlled canary host, so the redirect target is "
                             + "user-controllable: " + c.entry().path(), c, r.evidence()));
+            return;
         }
     }
 
@@ -1056,8 +1059,9 @@ public final class ActiveScanner {
 
     private static boolean locationHostEquals(byte[] resp, String host) {
         String loc = responseHeader(resp, "Location");
-        if (loc == null) {
-            return false;
+        int status = RawHttp.responseStatus(resp);
+        if (loc == null || status < 300 || status >= 400) {
+            return false;       // with any other status (201 Created, say) the browser does not go there
         }
         try {
             String h = URI.create(loc.trim()).getHost();

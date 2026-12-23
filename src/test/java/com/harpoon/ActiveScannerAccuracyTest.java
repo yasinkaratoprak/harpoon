@@ -112,6 +112,21 @@ class ActiveScannerAccuracyTest {
                 "the browser decodes &#39; before it runs the handler");
     }
 
+    @Test
+    void aCachedPageIsStillScanned() throws Exception {
+        server.createContext("/cached", ex -> {
+            if (ex.getRequestHeaders().containsKey("If-Modified-Since")) {
+                ex.sendResponseHeaders(304, -1);
+                ex.close();
+                return;
+            }
+            String q = URLDecoder.decode(ex.getRequestURI().getRawQuery().substring(2), StandardCharsets.UTF_8);
+            respond(ex, "text/html", "<p>" + q + "</p>");
+        });
+        assertEquals(Severity.MEDIUM, reflection(scan("/cached?q=shoes",
+                "If-Modified-Since: Wed, 21 Oct 2026 07:28:00 GMT\r\n")).severity());
+    }
+
     // ---- database errors ----
 
     // ---- directory traversal ----

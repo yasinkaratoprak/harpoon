@@ -8,6 +8,7 @@ import com.harpoon.core.scan.ScanControl;
 import com.harpoon.core.scan.ScanSafety;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -207,8 +208,9 @@ public final class ActiveScanner {
 
     // ---- çekirdek akış (tek iş parçacığında seri/bloklayıcı) ----
 
-    private List<Issue> scanEntry(Entry entry, ScanSafety safety, long oobTotalMs) {
+    private List<Issue> scanEntry(Entry recorded, ScanSafety safety, long oobTotalMs) {
         List<Issue> issues = new ArrayList<>();
+        Entry entry = withoutCacheValidators(recorded);
 
         // Kapsam kapısının denetim kaydı, taramanın başladığı History kaydını (varsa) taşır.
         DifferentialProbe.Sender sender = wire -> ScopeGuard.withEntry(entry.id(),
@@ -909,6 +911,29 @@ public final class ActiveScanner {
         }
         replacement.append("\n").append(paramName).append(": ").append(value);
         return RawHttp.fromView(replacement + remaining, v.bodyCharset());
+    }
+
+    private static final Pattern CACHE_VALIDATOR = Pattern.compile("(?im)^(?:if-none-match|if-modified-since)[ \\t]*:[^\\n]*\\n");
+
+    /**
+     * The same entry without If-None-Match and If-Modified-Since. A browser sends them for a page it has seen before,
+     * and the target then answers 304 without a body, whatever the parameters or the user are: nothing to compare.
+     */
+    public static Entry withoutCacheValidators(Entry entry) {
+        byte[] request = entry.request();
+        if (request == null) {
+            return entry;
+        }
+        String text = new String(request, StandardCharsets.ISO_8859_1);
+        int split = text.indexOf("\r\n\r\n");
+        String head = split < 0 ? text : text.substring(0, split + 2);
+        String kept = CACHE_VALIDATOR.matcher(head).replaceAll("");
+        if (kept.length() == head.length()) {
+            return entry;
+        }
+        return new Entry(entry.id(), entry.timeMillis(), entry.tls(), entry.host(), entry.port(), entry.method(),
+                entry.path(), entry.status(), (kept + text.substring(head.length())).getBytes(StandardCharsets.ISO_8859_1),
+                entry.response(), entry.durationMillis(), entry.requestBody(), entry.responseBody(), entry.full());
     }
 
     private static String responseHeader(byte[] resp, String paramName) {

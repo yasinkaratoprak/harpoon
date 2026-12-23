@@ -111,7 +111,8 @@ public final class AccessControlChecker {
 
     // ---- çekirdek akış (tek iş parçacığında seri/bloklayıcı; ActiveScanner'daki desenle tutarlı) ----
 
-    private Report checkIdentity(Entry baselineEntry, List<Identity> identities) {
+    private Report checkIdentity(Entry recorded, List<Identity> identities) {
+        Entry baselineEntry = ActiveScanner.withoutCacheValidators(recorded);
         // 1. Taban çizgisi: isteği olduğu gibi tekrar gönder ve ölçüleri sakla.
         Measurement base;
         try {

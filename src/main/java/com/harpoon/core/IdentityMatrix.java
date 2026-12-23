@@ -214,7 +214,8 @@ public final class IdentityMatrix {
         return f;
     }
 
-    private Result execute(Entry baseline, List<IdentitySpec> identities, Options options) {
+    private Result execute(Entry recorded, List<IdentitySpec> identities, Options options) {
+        Entry baseline = ActiveScanner.withoutCacheValidators(recorded);
         RawHttp.View view = RawHttp.toView(baseline.request(), false);
         String original = view.text();
         Charset charset = view.bodyCharset();

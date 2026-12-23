@@ -75,6 +75,12 @@ All notable changes to Harpoon are listed here. The format follows
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
 - **Open browser** in History and Intercept (also in the command palette): starts a browser with a temporary profile that uses Harpoon's proxy. The browsers Harpoon starts now trust its certificate by themselves (Firefox when `certutil` is installed).
 - The command palette opens more than once per session.
+- Tunnels no longer hang when a client sends its first bytes together with CONNECT or the SOCKS5 connect request.
+- A target's early answer (413, 401) to a large upload reaches the client instead of a 502.
+- Header and body filters search rows that arrive later in full and in the background, so matches beyond the preview are found.
+- Editing a value in the JSON tree no longer changes other numbers in the body.
+- Access Control, Identity Matrix, Token Analyzer and Fuzzer keep CR and control characters of a request body.
+- OpenAPI: selecting an operation keeps the server URL you typed, an outdated edited preview is no longer silently replaced, and searching keeps the current operation and its edits.
 - Intercept and held WebSocket frames: an edit changes only what was edited. CR and control characters stay, and WebSocket payloads that are not UTF-8 are edited as hex.
 - "Copy as cURL" sends the captured request: bodies that start with `@` (curl read a local file), `[]` and `{}` in URLs, dot segments, HEAD and empty headers.
 - Cancelling the name prompt of a scan no longer starts the scan, and cancelling "Import OpenAPI…" no longer causes an error.

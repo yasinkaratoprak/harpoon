@@ -68,6 +68,12 @@ All notable changes to Harpoon are listed here. The format follows
 - Large UTF-8 responses stay readable when the display is cut at 8 MiB.
 - Map Remote keeps the slash after a replaced prefix; mocked 1xx, 204 and 304 responses have no body.
 - HTTPS interception works for IPv6 hosts with a zone, and latency shaping no longer piles up timers.
+- Findings added while a project is still loading, right after "clear", or after a failed write are no longer lost.
+- Audit trail: rows that could not be written are counted as lost, and closing a project no longer leaves `audit.db` open.
+- HAR import: decoded request bodies are no longer sent with the `Content-Encoding`, `Transfer-Encoding` and length of the encoded ones, IPv6 hosts match recorded ones, and `http/1.1` is written as `HTTP/1.1`. URLs of IPv6 hosts are shown and exported with brackets.
+- OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
+- GraphQL: plain HTTP requests with `{ }` in the query can be opened.
+- The diagnostics log works in folders with `%` in their name.
 - Large HTTPS downloads no longer reach the browser with parts swapped, and a slow client no longer makes the response pile up in memory.
 - HTTP/2 targets may send more than 64 KiB ahead; many parallel downloads no longer fail with 502.
 - Slow uploads and paused downloads are no longer cut off after 60 seconds, and quiet event streams stay open.

@@ -77,6 +77,8 @@ public final class FindingStore {
     /** Ids changed since the last write; the worker writes them in one transaction (bursts are coalesced). */
     private final java.util.LinkedHashSet<Long> dirty = new java.util.LinkedHashSet<>();
     private boolean drainQueued;
+    /** {@link #clear} was called and the stored findings are not deleted yet; the next write does it first. */
+    private boolean clearPending;
     /** Why nothing is being saved (the stored database could not be read), or null when persistence works. */
     private volatile String storageProblem;
 
@@ -201,6 +203,7 @@ public final class FindingStore {
 
     /** "Create finding from this exchange" (History, Requester): a manual finding with the exchange as evidence. */
     public Finding createFromExchange(Entry exchange, String title, Severity severity, String description) {
+        awaitLoaded();      // the stored findings decide the id, and whether this one exists already
         String t = title == null || title.isBlank() ? exchange.method() + " " + exchange.path() : title.strip();
         String proof = t + "\n" + new String(exchange.request() == null ? new byte[0] : exchange.request(), StandardCharsets.ISO_8859_1);
         String key = dedupeKey("manual", exchange.host(), exchange.path(), "", "", fingerprint(proof));
@@ -208,6 +211,20 @@ public final class FindingStore {
         Ingested r = merge(key, "manual", t, severity == null ? Severity.MEDIUM : severity, Finding.Confidence.TENTATIVE,
                 description, instance, exchange, List.of(), FindingClassification.EMPTY, true);
         return r.finding();
+    }
+
+    private synchronized void awaitLoaded() {
+        boolean interrupted = false;
+        while (!loaded) {
+            try {
+                wait();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private Ingested merge(String key, String ruleId, String title, Severity severity, Finding.Confidence confidence,
@@ -366,19 +383,13 @@ public final class FindingStore {
         synchronized (this) {
             byId.clear();
             byKey.clear();
+            pending.clear();
+            dirty.clear();
+            // Done by the next write, in the same transaction: a finding added from now on is written after it.
+            clearPending = projectDir != null && storageProblem == null;
         }
         hooks.forEach(Runnable::run);
-        if (projectDir != null && storageProblem == null) {
-            worker.submit(() -> {
-                try (Connection db = connect(); Statement s = db.createStatement()) {
-                    for (String t : List.of("highlights", "evidence", "instances", "notes", "attachments", "findings")) {
-                        s.execute("DELETE FROM " + t);
-                    }
-                } catch (SQLException | IOException e) {
-                    LOGGER.warn("Could not delete the stored findings: {}", e.toString());
-                }
-            });
-        }
+        queueDrain();
     }
 
     private Finding update(long id, java.util.function.UnaryOperator<Finding> change) {
@@ -404,8 +415,14 @@ public final class FindingStore {
         }
         synchronized (this) {
             dirty.add(f.id());
-            if (drainQueued) {
-                return;             // the queued write picks this change up too
+        }
+        queueDrain();
+    }
+
+    private void queueDrain() {
+        synchronized (this) {
+            if (drainQueued || projectDir == null || storageProblem != null) {
+                return;             // a queued write picks the latest change up too
             }
             drainQueued = true;
         }
@@ -415,13 +432,26 @@ public final class FindingStore {
     /** Writes every finding changed since the last drain, in one transaction on one connection. */
     private void drain() {
         List<Long> ids;
+        boolean clear;
         synchronized (this) {
             ids = new ArrayList<>(dirty);
             dirty.clear();
             drainQueued = false;
+            clear = clearPending;
+            clearPending = false;
+        }
+        if (ids.isEmpty() && !clear || projectDir == null || storageProblem != null) {
+            return;
         }
         try (Connection db = connect()) {
             db.setAutoCommit(false);
+            if (clear) {
+                try (Statement s = db.createStatement()) {
+                    for (String t : List.of("highlights", "evidence", "instances", "notes", "attachments", "findings")) {
+                        s.execute("DELETE FROM " + t);
+                    }
+                }
+            }
             for (long id : ids) {
                 write(db, id, get(id));
             }
@@ -431,14 +461,15 @@ public final class FindingStore {
             LOGGER.warn("Could not save {} finding(s) to {}: {}", ids.size(), projectDir.resolve(DB_FILE), e.toString());
             synchronized (this) {
                 dirty.addAll(ids);
+                clearPending |= clear;
             }
         }
     }
 
-    /** Waits until queued writes are on disk. */
+    /** Waits until queued writes are on disk; findings an earlier write failed on are tried again. */
     public void flush() {
         try {
-            worker.submit(() -> { }).get(15, java.util.concurrent.TimeUnit.SECONDS);
+            worker.submit(this::drain).get(15, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Exception ignored) {
             // best effort
         }
@@ -651,7 +682,7 @@ public final class FindingStore {
         if (projectDir != null && Files.isRegularFile(projectDir.resolve(DB_FILE))) {
             try (Connection db = connect()) {
                 found = read(db);
-            } catch (SQLException | IOException e) {
+            } catch (SQLException | IOException | RuntimeException e) {
                 found = new ArrayList<>();   // unreadable: start empty rather than failing the project open
                 unreadable(e);
             }
@@ -659,13 +690,16 @@ public final class FindingStore {
         List<Runnable> replay;
         synchronized (this) {
             for (Finding f : found) {
-                put(f);
+                if (!clearPending) {
+                    put(f);
+                }
                 nextId = Math.max(nextId, f.id() + 1);
                 for (Finding.Evidence e : f.evidence()) {
                     nextEvidenceId = Math.max(nextEvidenceId, e.id() + 1);
                 }
             }
             loaded = true;
+            notifyAll();
             replay = new ArrayList<>(pending);
             pending.clear();
         }

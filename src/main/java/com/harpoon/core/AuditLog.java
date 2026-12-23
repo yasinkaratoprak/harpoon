@@ -94,6 +94,8 @@ public final class AuditLog {
     private long memoryIds;
     private Connection db;
     private volatile boolean closed;
+    /** Worker thread only: the file was closed for good, a task that comes later must not open it again. */
+    private boolean dbClosed;
 
     private AuditLog(Path file) {
         this.file = file;
@@ -128,7 +130,17 @@ public final class AuditLog {
         }
         pending.add(r);
         if (drainScheduled.compareAndSet(false, true)) {
-            worker.execute(this::drain);
+            execute(this::drain);
+        }
+    }
+
+    /** Runs {@code task} on the writer thread; false when the log was closed in the meantime. */
+    private boolean execute(Runnable task) {
+        try {
+            worker.execute(task);
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException closing) {
+            return false;
         }
     }
 
@@ -140,7 +152,7 @@ public final class AuditLog {
         if (closed || worker.isShutdown()) {
             return;
         }
-        worker.execute(() -> {
+        execute(() -> {
             if (file == null) {
                 memoryLinks.putIfAbsent(flowId, entryId);
                 return;
@@ -169,7 +181,7 @@ public final class AuditLog {
             out.complete(List.of());
             return out;
         }
-        worker.execute(() -> {
+        boolean accepted = execute(() -> {
             drain();
             try {
                 out.complete(file == null ? queryMemory(f, max) : queryDb(f, max));
@@ -177,10 +189,13 @@ public final class AuditLog {
                 out.complete(List.of());
             }
         });
+        if (!accepted) {
+            out.complete(List.of());
+        }
         return out;
     }
 
-    /** Rows that could not be queued because the writer fell too far behind. */
+    /** Rows that are not in the log: the writer fell too far behind, or the file could not be written. */
     public int droppedCount() {
         return dropped.get();
     }
@@ -198,11 +213,12 @@ public final class AuditLog {
     }
 
     public void close() {
-        flush();
         closed = true;
         if (!worker.isShutdown()) {
             try {
                 worker.submit(() -> {
+                    drain();
+                    dbClosed = true;
                     if (db != null) {
                         try {
                             db.close();
@@ -261,6 +277,7 @@ public final class AuditLog {
         }
         Connection c = connection();
         if (c == null) {
+            dropped.addAndGet(batch.size());
             return;
         }
         try (PreparedStatement p = c.prepareStatement("INSERT INTO audit(ts, source, host, port, decision, mode,"
@@ -373,7 +390,7 @@ public final class AuditLog {
     }
 
     private Connection connection() {
-        if (db != null) {
+        if (db != null || dbClosed) {
             return db;
         }
         try {

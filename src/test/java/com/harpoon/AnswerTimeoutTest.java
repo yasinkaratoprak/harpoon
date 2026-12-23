@@ -199,6 +199,20 @@ class AnswerTimeoutTest {
     }
 
     @Test
+    void aQuietEventStreamStaysOpen() throws Exception {
+        try (ServerSocket server = serve((in, out) -> {
+            StreamingBodiesTest.readHead(in);
+            out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: 1\n\n".getBytes(StandardCharsets.ISO_8859_1));
+            Thread.sleep(2200); // quiet for longer than the timeout
+            out.write("data: 2\n\n".getBytes(StandardCharsets.ISO_8859_1));
+        })) {
+            BodyStore.Stored stored = stream(server.getLocalPort(),
+                    "GET / HTTP/1.1\r\nHost: x\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), 0).get(20, TimeUnit.SECONDS);
+            assertTrue(new String(stored.preview(), StandardCharsets.ISO_8859_1).endsWith("data: 2\n\n"));
+        }
+    }
+
+    @Test
     void aSilentServerStillTimesOut() throws Exception {
         try (ServerSocket server = serve((in, out) -> in.transferTo(OutputStream.nullOutputStream()))) {
             byte[] request = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);

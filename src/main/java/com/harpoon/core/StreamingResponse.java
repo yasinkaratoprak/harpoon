@@ -73,6 +73,11 @@ final class StreamingResponse {
                             if (object.decoderResult().isFailure()) { state.fail(ctx, new IOException("Malformed upstream response")); return; }
                             if (object instanceof HttpResponse response) state.interim = response.status().code() < 200 && response.status().code() != 101;
                             if (state.interim) return;
+                            // An event stream may be quiet for as long as nothing happens on the server.
+                            if (object instanceof HttpResponse response && ctx.pipeline().get(AnswerTimeout.class) != null
+                                    && response.headers().get(HttpHeaderNames.CONTENT_TYPE, "").regionMatches(true, 0, "text/event-stream", 0, 17)) {
+                                ctx.pipeline().remove(AnswerTimeout.class);
+                            }
                             HttpObject retained = ReferenceCountUtil.retain(object);
                             state.writes = state.writes.handle((ignored, failure) -> {
                                 if (failure != null) { ReferenceCountUtil.release(retained); throw new CompletionException(failure); }

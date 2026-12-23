@@ -8,6 +8,7 @@ import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
@@ -251,19 +252,33 @@ class RawH1RequesterUiTest {
 
     @Test
     void togglingTheRawViewOffClosesAKeptOpenConnection() throws Exception {
-        keepOpenThenLeave(tab -> field(tab, "rawToggle"));
+        keepOpenThenLeave(tab -> toggle(tab, "rawToggle"));
     }
 
     @Test
     void switchingToTheHttp2ViewClosesAKeptOpenRawConnection() throws Exception {
-        keepOpenThenLeave(tab -> field(tab, "h2Toggle"));
+        keepOpenThenLeave(tab -> toggle(tab, "h2Toggle"));
     }
 
-    private interface ToggleOf {
-        ToggleButton of(RequesterTab tab) throws Exception;
+    /** Ctrl/Cmd+W and "Close tab" take the tab out of its TabPane; no close event is sent for that. */
+    @Test
+    void removingTheTabClosesAKeptOpenRawConnection() throws Exception {
+        keepOpenThenLeave(tab -> tab.getTabPane().getTabs().remove(tab));
     }
 
-    private void keepOpenThenLeave(ToggleOf leave) throws Exception {
+    /** Leaves the Raw view; runs on the JavaFX thread. */
+    private interface Leave {
+        void run(RequesterTab tab) throws Exception;
+    }
+
+    private static void toggle(RequesterTab tab, String name) throws Exception {
+        ToggleButton other = field(tab, name);
+        other.fire();
+        ToggleButton raw = field(tab, "rawToggle");
+        assertFalse(raw.isSelected(), "the Raw view was left");
+    }
+
+    private void keepOpenThenLeave(Leave leave) throws Exception {
         byte[] wire = b("GET /keep HTTP/1.1\r\nHost: x\r\n\r\n");
         byte[] ok = b("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
         Server server = closing(new Server(c -> {
@@ -274,6 +289,7 @@ class RawH1RequesterUiTest {
         Entry entry = new Entry(42, System.currentTimeMillis(), false, "127.0.0.1", server.port(), "GET", "/keep", 200, wire,
                 null, 1);
         RequesterTab tab = fx(() -> new RequesterTab(engine, "raw-keep", entry, s -> { }));
+        fx(() -> new TabPane(tab));
         ToggleButton raw = field(tab, "rawToggle");
         fx(() -> {
             raw.fire();
@@ -299,12 +315,10 @@ class RawH1RequesterUiTest {
         assertTrue(open.startsWith("Open: 127.0.0.1:" + server.port()), open);
         assertFalse(conn.eof.await(250, TimeUnit.MILLISECONDS), "the connection stays open while the Raw view is shown");
 
-        ToggleButton other = leave.of(tab);
         fx(() -> {
-            other.fire();
+            leave.run(tab);
             return null;
         });
-        assertFalse(fx(raw::isSelected), "the Raw view was left");
         assertTrue(conn.eof.await(5, TimeUnit.SECONDS), "the server saw the kept-open connection close");
         assertEquals("No open connection", fx(connectionInfo::getText));
     }

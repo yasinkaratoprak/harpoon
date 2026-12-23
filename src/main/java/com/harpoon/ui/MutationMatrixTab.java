@@ -122,7 +122,7 @@ final class MutationMatrixTab extends Tab {
         bar.setPadding(new Insets(6));
         status.setWrapText(true); status.setPadding(new Insets(4));
         BorderPane root = new BorderPane(views); root.setTop(bar); root.setBottom(status); setContent(root); busy(false);
-        addEventHandler(Tab.CLOSED_EVENT, e -> { if (active != null) active.cancel(); });
+        Ui.onTabClosed(this, () -> { if (active != null) active.cancel(); });
     }
     private void busy(boolean busy) { run.setDisable(busy); cancel.setDisable(!busy); export.setDisable(busy); }
     private void column(String name, double width, java.util.function.Function<MutationMatrix.Result, String> value) {

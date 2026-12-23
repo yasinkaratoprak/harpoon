@@ -155,6 +155,12 @@ final class FuzzerTab extends Tab {
             }
         });
         stop.setDisable(true);
+        // Nothing could stop the attack once its tab is gone.
+        Ui.onTabClosed(this, () -> {
+            if (running != null) {
+                running.cancel();
+            }
+        });
 
         savedAttacks.setPromptText("Saved attacks");
         savedAttacks.setPrefWidth(180);

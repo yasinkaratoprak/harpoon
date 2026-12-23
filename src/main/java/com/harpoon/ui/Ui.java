@@ -477,6 +477,19 @@ final class Ui {
         tab.setContextMenu(menu);
     }
 
+    /**
+     * Runs {@code cleanup} when {@code tab} leaves its TabPane, however it was closed. {@code Tab.CLOSED_EVENT} is not
+     * enough: JavaFX sends it only for the tab's own X button, and only when an {@code onClosed} handler is set; the
+     * Ctrl/Cmd+W shortcut and the "Close tab" menu item remove the tab from the list directly.
+     */
+    static void onTabClosed(Tab tab, Runnable cleanup) {
+        tab.tabPaneProperty().addListener((o, before, now) -> {
+            if (before != null && now == null) {
+                cleanup.run();
+            }
+        });
+    }
+
     /** Verilen diyaloğa aktif Mızrak temasını (koyu/açık) uygular. */
     static <T extends Dialog<?>> T styleDialog(T dialog) {
         Theme.load().applyTo(dialog);

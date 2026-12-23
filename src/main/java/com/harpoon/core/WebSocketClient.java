@@ -88,7 +88,9 @@ public final class WebSocketClient implements AutoCloseable {
                                     ctx.writeAndFlush(new PongWebSocketFrame(frame.content().retainedDuplicate())); emit("C2S","PONG",payload);
                                 }
                                 if (frame instanceof CloseWebSocketFrame) {
-                                    ctx.channel().attr(CLOSE_SEEN).set(Boolean.TRUE); emit("C2S","CLOSE",payload);
+                                    // The answer to our own close frame ends the connection; it is not answered again.
+                                    if (Boolean.TRUE.equals(ctx.channel().attr(CLOSE_SEEN).getAndSet(Boolean.TRUE))) { ctx.close(); return; }
+                                    emit("C2S","CLOSE",payload);
                                     ctx.writeAndFlush(frame.retainedDuplicate()).addListener(ChannelFutureListener.CLOSE);
                                 }
                             }

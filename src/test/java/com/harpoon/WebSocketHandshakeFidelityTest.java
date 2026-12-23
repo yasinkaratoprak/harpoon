@@ -132,4 +132,33 @@ class WebSocketHandshakeFidelityTest {
         assertTrue(r[0].contains("sec-websocket-protocol: v2\r\n"), r[0]);
         assertTrue(r[0].contains("sec-websocket-extensions: permessage-deflate"), r[0]);
     }
+
+    @Test
+    void theReplayClientSendsOneCloseFrameOnly() throws Exception {
+        EventLoopGroup group = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
+        List<WsFrame> log = new CopyOnWriteArrayList<>();
+        try (ServerSocket server = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            CompletableFuture<Integer> afterClose = new CompletableFuture<>();
+            CompletableFuture<String> seen = target(server, "", s -> {
+                InputStream in = s.getInputStream();
+                assertEquals(0x88, in.read(), "a close frame");
+                in.readNBytes((in.read() & 0x7f) + 4);
+                s.getOutputStream().write(new byte[] {(byte) 0x88, 2, 3, (byte) 0xe8});
+                afterClose.complete(in.readAllBytes().length);
+            });
+            String host = "127.0.0.1:" + server.getLocalPort();
+            byte[] handshake = ("GET /ws HTTP/1.1\r\nHost: " + host + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
+            try (WebSocketClient client = new WebSocketClient(group, new Upstream(group), log::add)) {
+                client.connect(new WsSession("s", "127.0.0.1", server.getLocalPort(), false, handshake, List.of()))
+                        .get(10, TimeUnit.SECONDS);
+                client.send(new WsSession.Message("CLOSE", new byte[] {3, (byte) 0xe8}, 0)).get(10, TimeUnit.SECONDS);
+                seen.get(20, TimeUnit.SECONDS);
+            }
+            assertEquals(0, afterClose.get(1, TimeUnit.SECONDS), "nothing follows the client's close frame");
+            assertEquals(List.of("C2S CLOSE", "S2C CLOSE"),
+                    log.stream().map(f -> f.direction() + " " + f.opcode()).toList());
+        } finally {
+            group.shutdownGracefully(0, 1, TimeUnit.SECONDS);
+        }
+    }
 }

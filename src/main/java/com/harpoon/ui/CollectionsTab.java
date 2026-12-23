@@ -62,6 +62,8 @@ final class CollectionsTab extends Tab {
     private final ObservableList<String[]> results = FXCollections.observableArrayList();
     private final TableView<String[]> resultTable = new TableView<>();
     private CollectionRunner.Handle running;
+    /** The collections in the tree, in its order. */
+    private List<String> shownNames = List.of();
 
     CollectionsTab(Engine engine, Consumer<Entry> openInRequester) {
         this(engine, (Entry e, RequesterCollections.Tab saved) -> openInRequester.accept(e));
@@ -185,10 +187,16 @@ final class CollectionsTab extends Tab {
         Ref keep = selected();
         TreeItem<Ref> root = new TreeItem<>(new Ref(-1, -1, ""));
         List<RequesterCollections.Collection> all = store.collections();
+        java.util.Set<String> collapsed = new java.util.HashSet<>();
+        for (int i = 0; i < shownNames.size(); i++) {
+            if (!tree.getRoot().getChildren().get(i).isExpanded()) {
+                collapsed.add(shownNames.get(i));
+            }
+        }
         for (int c = 0; c < all.size(); c++) {
             RequesterCollections.Collection col = all.get(c);
             TreeItem<Ref> item = new TreeItem<>(new Ref(c, -1, col.name() + "  (" + col.tabs().size() + ")"));
-            item.setExpanded(true);
+            item.setExpanded(!collapsed.contains(col.name()));
             for (int t = 0; t < col.tabs().size(); t++) {
                 RequesterCollections.Tab tab = col.tabs().get(t);
                 item.getChildren().add(new TreeItem<>(new Ref(c, t, (t + 1) + ". " + tab.name() + "  —  "
@@ -199,6 +207,7 @@ final class CollectionsTab extends Tab {
         tree.setRoot(root);
         if (keep != null) {
             select(keep.collection(), keep.tab());
+        shownNames = all.stream().map(RequesterCollections.Collection::name).toList();
         }
     }
 

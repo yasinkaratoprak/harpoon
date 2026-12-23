@@ -19,6 +19,7 @@ import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
+import io.netty.handler.codec.http2.Http2FrameCodec;
 import io.netty.handler.codec.http2.Http2FrameCodecBuilder;
 import io.netty.handler.codec.http2.Http2MultiplexHandler;
 import io.netty.handler.codec.http2.Http2Settings;
@@ -65,6 +66,9 @@ class Http2LimitsTest {
     private final List<Entry> recorded = new CopyOnWriteArrayList<>();
     private final AtomicInteger open = new AtomicInteger();
     private final AtomicInteger mostOpen = new AtomicInteger();
+    /** How much the target may send before it has to wait, for one response and for all of a connection. */
+    private final AtomicInteger streamWindow = new AtomicInteger();
+    private final AtomicInteger connectionWindow = new AtomicInteger();
     private Engine engine;
     private Channel server;
 
@@ -113,6 +117,9 @@ class Http2LimitsTest {
             mostOpen.accumulateAndGet(open.incrementAndGet(), Math::max);
             String big = request.headers().get("X-Big", "");
             boolean bigAnswer = request.uri().equals("/big");
+            var http2 = ctx.channel().parent().pipeline().get(Http2FrameCodec.class).connection();
+            streamWindow.set(http2.remote().flowController().initialWindowSize());
+            connectionWindow.set(http2.remote().flowController().windowSize(http2.connectionStream()));
             // answered a little later, so requests sent together overlap
             ctx.executor().schedule(() -> {
                 var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK,
@@ -139,6 +146,16 @@ class Http2LimitsTest {
             assertTrue(new String(s.get(20, TimeUnit.SECONDS), StandardCharsets.ISO_8859_1).endsWith("len=0"));
         }
         assertTrue(mostOpen.get() <= 2, "at most two streams at a time, saw " + mostOpen.get());
+    }
+
+    /** With 64 KiB for the whole connection the target has to hold parallel responses back; some then refuse streams. */
+    @Test
+    void anHttp2TargetMaySendMoreThanTheDefaultWindow() throws Exception {
+        int port = startServer(Http2Settings.defaultSettings());
+        engine.upstream.send("localhost", port, true, "GET /echo HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                .getBytes(StandardCharsets.ISO_8859_1)).get(20, TimeUnit.SECONDS);
+        assertTrue(streamWindow.get() >= 1024 * 1024, "one response: " + streamWindow.get());
+        assertTrue(connectionWindow.get() >= 8 * 1024 * 1024, "the connection: " + connectionWindow.get());
     }
 
     @Test

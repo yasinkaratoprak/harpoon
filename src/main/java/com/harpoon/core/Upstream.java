@@ -25,6 +25,8 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpResponse;
 import io.netty.handler.codec.http.HttpUtil;
+import io.netty.handler.codec.http2.DefaultHttp2WindowUpdateFrame;
+import io.netty.handler.codec.http2.Http2CodecUtil;
 import io.netty.handler.codec.http2.Http2FrameCodecBuilder;
 import io.netty.handler.codec.http2.Http2GoAwayFrame;
 import io.netty.handler.codec.http2.Http2MultiplexHandler;
@@ -61,6 +63,14 @@ public final class Upstream implements RequestSender {
     static Http2Settings http2Settings() {
         return Http2Settings.defaultSettings().maxHeaderListSize(65_536);
     }
+
+    /**
+     * What a target may send before it hears from Harpoon, about as much as browsers allow. The default of 64 KiB, for
+     * one response and for all of a connection, slows distant targets down and makes them queue parallel responses;
+     * Node.js refuses further streams above 10 MB of that. Responses are collected in memory up to {@link #MAX_BODY}.
+     */
+    private static final int STREAM_WINDOW = 6 * 1024 * 1024;
+    private static final int CONNECTION_WINDOW = 16 * 1024 * 1024;
 
     /**
      * Trailer fields of the responses {@link #send} returned, by array identity: the wire format is head and body only,
@@ -473,8 +483,9 @@ public final class Upstream implements RequestSender {
                                       FullHttpRequest request, CompletableFuture<byte[]> result, Runnable retry) {
         var parent = ctx.channel();
         // Streams above the target's MAX_CONCURRENT_STREAMS wait for a free one instead of failing.
-        parent.pipeline().addLast(Http2FrameCodecBuilder.forClient().initialSettings(http2Settings())
+        parent.pipeline().addLast(Http2FrameCodecBuilder.forClient().initialSettings(http2Settings().initialWindowSize(STREAM_WINDOW))
                 .encoderEnforceMaxConcurrentStreams(true).build());
+        parent.writeAndFlush(new DefaultHttp2WindowUpdateFrame(CONNECTION_WINDOW - Http2CodecUtil.DEFAULT_WINDOW_SIZE));
         // GOAWAY mevcut stream'lerin bitmesine izin verir ama yeni stream kabul edilmez. Bu parent'ı
         // havuzdan anında çıkarıyoruz; böylece sonraki istek yeni bir h2 bağlantısına gider.
         parent.pipeline().addLast(new SimpleChannelInboundHandler<Http2GoAwayFrame>() {

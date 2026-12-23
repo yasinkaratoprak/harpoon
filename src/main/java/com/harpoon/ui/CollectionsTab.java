@@ -31,6 +31,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -97,8 +98,7 @@ final class CollectionsTab extends Tab {
         Button duplicate = new Button("Duplicate tab");
         Button open = new Button("Open in Requester");
         newCollection.setOnAction(a -> {
-            int i = store.addCollection(prompt("New collection", "Name:", ""));
-            selectLater(i, -1);
+            prompt("New collection", "Name:", "").ifPresent(name -> selectLater(store.addCollection(name), -1));
         });
         rename.setOnAction(a -> renameSelected());
         delete.setOnAction(a -> deleteSelected());
@@ -168,12 +168,12 @@ final class CollectionsTab extends Tab {
         refresh();
     }
 
-    private static String prompt(String title, String label, String initial) {
+    private static Optional<String> prompt(String title, String label, String initial) {
         TextInputDialog dialog = Ui.styleDialog(new TextInputDialog(initial));
         dialog.setTitle(title);
         dialog.setHeaderText(null);
         dialog.setContentText(label);
-        return dialog.showAndWait().orElse(initial);
+        return dialog.showAndWait();
     }
 
     private Ref selected() {
@@ -223,10 +223,11 @@ final class CollectionsTab extends Tab {
             return;
         }
         if (r.tab() < 0) {
-            store.renameCollection(r.collection(), prompt("Rename collection", "Name:", store.collections().get(r.collection()).name()));
+            prompt("Rename collection", "Name:", store.collections().get(r.collection()).name())
+                    .ifPresent(name -> store.renameCollection(r.collection(), name));
         } else {
-            store.renameTab(r.collection(), r.tab(), prompt("Rename request", "Name:",
-                    store.collections().get(r.collection()).tabs().get(r.tab()).name()));
+            prompt("Rename request", "Name:", store.collections().get(r.collection()).tabs().get(r.tab()).name())
+                    .ifPresent(name -> store.renameTab(r.collection(), r.tab(), name));
         }
     }
 

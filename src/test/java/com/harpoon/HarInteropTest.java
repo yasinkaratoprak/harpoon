@@ -161,4 +161,43 @@ class HarInteropTest {
                 "{\"name\":\"X-Ad\",\"value\":\"I\u015f\u0131k\"}", "", browserResponse("HTTP/1.1", 200, 2))).getFirst();
         assertEquals("GET /\u015fehir?ad=\u0130zmir HTTP/1.1\r\nX-Ad: I\u015f\u0131k\r\n", head(e.request()));
     }
+
+    // ---- export must not be stopped by one odd entry ----
+
+    private static Entry exchange(String path, String responseHead, byte[] body) {
+        byte[] prefix = bytes(responseHead + "\r\n\r\n");
+        byte[] wire = Arrays.copyOf(prefix, prefix.length + body.length);
+        System.arraycopy(body, 0, wire, prefix.length, body.length);
+        return new Entry(1, 1735689600000L, true, "example.test", 443, "GET", path, 200,
+                bytes("GET " + path + " HTTP/1.1\r\nHost: example.test\r\n\r\n"), wire, 3);
+    }
+    private static byte[] exportedText(String json, int index) {
+        return Base64.getDecoder().decode(Json.parse(json).path("log").path("entries").get(index)
+                .path("response").path("content").path("text").asText());
+    }
+
+    @Test void compressedEmptyAndDamagedBodiesAreExported() throws Exception {
+        byte[] brotliHello = HexFormat.of().parseHex("0b028068656c6c6f03");
+        var raw = new java.io.ByteArrayOutputStream();
+        try (var out = new java.util.zip.DeflaterOutputStream(raw, new java.util.zip.Deflater(-1, true))) { out.write(bytes("hello")); }
+        var list = List.of(
+                exchange("/br", "HTTP/1.1 200 OK\r\nContent-Encoding: br", brotliHello),
+                exchange("/head", "HTTP/1.1 200 OK\r\nContent-Encoding: gzip", new byte[0]),
+                exchange("/raw-deflate", "HTTP/1.1 200 OK\r\nContent-Encoding: deflate", raw.toByteArray()),
+                exchange("/damaged", "HTTP/1.1 200 OK\r\nContent-Encoding: gzip", bytes("not gzip")),
+                exchange("/chunked", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked", bytes("zz")));
+        String json = HarExporter.export(list, false);
+        List<String> expected = List.of("hello", "", "hello", "not gzip", "zz");
+        for (int i = 0; i < list.size(); i++) assertArrayEquals(bytes(expected.get(i)), exportedText(json, i), list.get(i).path());
+        var back = HarImporter.parse(json.getBytes(StandardCharsets.UTF_8));
+        for (int i = 0; i < list.size(); i++) assertArrayEquals(list.get(i).response(), back.get(i).response(), list.get(i).path());
+    }
+    @Test void payloadUrlsAreExportedAndComeBack() {
+        String path = "/s?q=<script>alert(1)</script>&t={{7*7}}|id&bad=%zz";
+        String json = HarExporter.export(List.of(exchange(path, "HTTP/1.1 200 OK", bytes("ok"))), false);
+        var query = Json.parse(json).path("log").path("entries").get(0).path("request").path("queryString");
+        assertEquals("<script>alert(1)</script>", query.get(0).path("value").asText());
+        assertEquals("%zz", query.get(2).path("value").asText());
+        assertEquals(path, HarImporter.parse(json.getBytes(StandardCharsets.UTF_8)).getFirst().path());
+    }
 }

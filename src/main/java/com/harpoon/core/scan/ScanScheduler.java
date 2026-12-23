@@ -8,11 +8,15 @@ import com.harpoon.core.PassiveScanner;
 import com.harpoon.core.RequestSender;
 import com.harpoon.core.Scope;
 import com.harpoon.core.SecretScanner;
+import com.harpoon.core.check.CheckEngine;
+import com.harpoon.core.check.CheckRun;
+import com.harpoon.core.check.HCheck;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -76,6 +80,9 @@ public final class ScanScheduler implements AutoCloseable {
     private volatile Function<ScanProfile, ActiveScanner> scannerFactory;
     private volatile BiConsumer<List<Issue>, Entry> issueSink = (issues, entry) -> { };
     private volatile Consumer<Entry> crawlEntrySink = e -> { };
+    private volatile Supplier<List<HCheck>> customChecks = List::of;
+    private volatile RequestSender checkSender;
+    private volatile Supplier<CheckEngine.Oob> checkOob;
 
     private final Object lock = new Object();
     // guarded by lock
@@ -118,6 +125,19 @@ public final class ScanScheduler implements AutoCloseable {
         if (factory != null) {
             this.scannerFactory = factory;
         }
+    }
+
+    /**
+     * What a job whose profile has {@link ScanProfile#customChecks() custom checks} runs besides the built-in ones.
+     *
+     * @param checks the enabled checks, read when a job starts (so a check switched off is not used by later jobs)
+     * @param sender the scanner's scope-guarded sender, for the active checks
+     * @param oob    the running out-of-band listener or null; only used by a profile that waits for callbacks
+     */
+    public void setCustomChecks(Supplier<List<HCheck>> checks, RequestSender sender, Supplier<CheckEngine.Oob> oob) {
+        this.customChecks = checks == null ? List::of : checks;
+        this.checkSender = sender;
+        this.checkOob = oob;
     }
 
     /** Where active scan findings go (the Issues workbench); called from a worker thread. */
@@ -177,7 +197,7 @@ public final class ScanScheduler implements AutoCloseable {
         }
         List<ScanJob.Target> targets = new ArrayList<>();
         for (Entry e : entries) {
-            targets.add(ScanJob.Target.of(targets.size(), e, !profile.sendsTraffic()));
+            targets.add(ScanJob.Target.of(targets.size(), e, !profile.sendsTraffic() || profile.customChecks()));
         }
         String n = name == null || name.isBlank() ? defaultName(entries) : name;
         return ready.thenApply(v -> create(ScanJob.Kind.ACTIVE_SCAN, n, profile, targets, null, targets.size()));
@@ -475,6 +495,9 @@ public final class ScanScheduler implements AutoCloseable {
 
     private String runScan(Job j) {
         ActiveScanner scanner = j.profile.sendsTraffic() ? scannerFactory.apply(j.profile) : null;
+        List<HCheck> checks = j.profile.customChecks() ? List.copyOf(customChecks.get()) : List.of();
+        CheckEngine checkEngine = new CheckEngine(j.profile.oobWaitMillis() > 0 ? checkOob : null);
+        Set<String> checkNotes = new LinkedHashSet<>();
         int notScanned = 0;
         String lastError = "";
         for (ScanJob.Target t : j.pendingTargets()) {
@@ -492,6 +515,7 @@ public final class ScanScheduler implements AutoCloseable {
             } else if (scanner == null) {
                 found = new ArrayList<>(PassiveScanner.scan(e));
                 found.addAll(SecretScanner.scan(e));
+                found.addAll(runCustomChecks(checks, checkEngine, e, null, j, checkNotes));
             } else {
                 if (!j.profile.allowsMethod(e.method())) {
                     synchronized (j) {
@@ -499,7 +523,10 @@ public final class ScanScheduler implements AutoCloseable {
                     }
                 }
                 try {
-                    found = scanner.scanBlocking(e, j, j.profile.methods(), j.profile.oobWaitMillis());
+                    found = new ArrayList<>(scanner.scanBlocking(e, j, j.profile.methods(), j.profile.oobWaitMillis()));
+                    if (!checks.isEmpty() && !j.cancelRequested && !j.budgetHit) {
+                        found.addAll(runCustomChecks(checks, checkEngine, e, checkSender, j, checkNotes));
+                    }
                 } catch (IllegalStateException ex) {
                     synchronized (j) {
                         j.errors++;
@@ -531,7 +558,15 @@ public final class ScanScheduler implements AutoCloseable {
         if (notScanned > 0) {
             notes.add(notScanned + " target(s) not scanned: " + lastError);
         }
+        checkNotes.stream().limit(3).forEach(notes::add);
         return String.join("; ", notes);
+    }
+
+    private static List<Issue> runCustomChecks(List<HCheck> checks, CheckEngine engine, Entry e, RequestSender sender,
+                                               Job j, Set<String> notes) {
+        CheckRun.Outcome o = CheckRun.run(checks, engine, e, sender, j);
+        notes.addAll(o.notes());
+        return o.issues();
     }
 
     private String runCrawl(Job j) {

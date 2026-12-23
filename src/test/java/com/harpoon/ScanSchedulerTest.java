@@ -4,6 +4,8 @@ import com.harpoon.core.Entry;
 import com.harpoon.core.Issue;
 import com.harpoon.core.Scope;
 import com.harpoon.core.Upstream;
+import com.harpoon.core.check.CheckLoader;
+import com.harpoon.core.check.HCheck;
 import com.harpoon.core.scan.ScanJob;
 import com.harpoon.core.scan.ScanJobStore;
 import com.harpoon.core.scan.ScanProfile;
@@ -27,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -428,10 +431,89 @@ class ScanSchedulerTest {
         assertEquals(List.of("/", "/a"), paths, "logout is skipped by the Authenticated profile, the foreign host by scope");
     }
 
+    private static HCheck check(String id, String rest) {
+        return CheckLoader.parse(("{ \"format\": 1, \"id\": \"" + id + "\", \"name\": \"" + id
+                + "\", \"severity\": \"low\", " + rest + " }").getBytes(StandardCharsets.UTF_8), id);
+    }
+
+    private static final String ECHO = """
+            "type": "active", "safe": %s, "rate": { "requestsPerSecond": 10, "maxRequests": 20 },
+            "active": { "mutation": "hcprobe", "control": "{{value}}", "match": { "word": "hcprobe" } }""";
+    private static final String PASSIVE = """
+            "type": "passive", "safe": true, "passive": { "match": { "header": "X-Stored" } }""";
+
+    private Entry stored(String method) {
+        byte[] req = (method + " /echo?q=v HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1);
+        byte[] res = "HTTP/1.1 200 OK\r\nX-Stored: 1\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        return new Entry(1, 0, false, "127.0.0.1", port, method, "/echo?q=v", 200, req, res, 0);
+    }
+
+    /** Runs one job over {@code target} with an echoing server and returns the titles of what it found. */
+    private List<String> titles(ScanProfile profile, List<HCheck> checks, Entry target, List<String> requested) throws Exception {
+        ScanScheduler s = scheduler(ScanJobStore.inMemory(), scope());
+        List<String> titles = new CopyOnWriteArrayList<>();
+        s.setIssueSink((issues, e) -> issues.forEach(i -> titles.add(i.title())));
+        s.setCustomChecks(() -> checks, (host, p, tls, wire) -> {
+            requested.add(new String(wire, StandardCharsets.ISO_8859_1).lines().findFirst().orElse(""));
+            return upstream.send(host, p, tls, wire);
+        }, null);
+        ScanJob j = s.submitScan("custom", profile, List.of(target), true).get(5, TimeUnit.SECONDS);
+        await(() -> state(s, j.id()).terminal(), 30_000, "the job to finish");
+        assertEquals(ScanJob.State.DONE, state(s, j.id()), s.job(j.id()).orElseThrow().message());
+        assertTrue(s.job(j.id()).orElseThrow().requests() <= profile.requestBudget(), "the job budget holds");
+        return titles;
+    }
+
+    @Test
+    void customChecksRunInAJobThatAsksForThem() throws Exception {
+        server.createContext("/echo", ex -> {
+            byte[] b = String.valueOf(ex.getRequestURI().getRawQuery()).getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) {
+                os.write(b);
+            }
+        });
+        List<HCheck> checks = List.of(check("stored", PASSIVE), check("echo", ECHO.formatted("true")),
+                check("unsafe", ECHO.formatted("false")));
+        ScanProfile fast = ScanProfile.SAFE_ACTIVE.withRate(50, 100);
+        List<String> requested = new CopyOnWriteArrayList<>();
+
+        List<String> off = titles(fast, checks, stored("GET"), requested);
+        assertFalse(off.contains("echo") || off.contains("stored"), "opt-in: " + off);
+        assertEquals(List.of(), requested);
+
+        List<String> on = titles(fast.withCustomChecks(true), checks, stored("GET"), requested);
+        assertTrue(on.contains("echo") && on.contains("stored"), on.toString());
+        assertFalse(on.contains("unsafe"), "an unsafe check never runs in a job: " + on);
+        assertEquals(3, requested.size(), "baseline, mutation and control: " + requested);
+
+        requested.clear();
+        List<String> passive = titles(ScanProfile.PASSIVE.withCustomChecks(true), checks, stored("GET"), requested);
+        assertTrue(passive.contains("stored") && !passive.contains("echo"), passive.toString());
+        assertEquals(List.of(), requested, "the Passive profile sends nothing");
+
+        List<String> post = titles(ScanProfile.AGGRESSIVE.withRate(50, 100).withOobWait(0).withCustomChecks(true),
+                checks, stored("POST"), requested);
+        assertTrue(post.contains("stored") && !post.contains("echo"), post.toString());
+        assertEquals(List.of(), requested, "a POST is not re-sent for a custom check, even by Aggressive");
+    }
+
+    @Test
+    void customChecksSpendTheJobBudget() throws Exception {
+        List<String> requested = new CopyOnWriteArrayList<>();
+        // The quiet target costs the scanner 15 requests (see ActiveScannerDifferentialTest); two are left over.
+        titles(ScanProfile.SAFE_ACTIVE.withRate(50, 100).withBudget(17).withCustomChecks(true),
+                List.of(check("echo", ECHO.formatted("true"))), stored("GET"), requested);
+        assertEquals(2, requested.size(), "the third request of the check is over the job's budget: " + requested);
+    }
+
     @Test
     void profileSnapshotRoundTripsThroughJson() {
         for (ScanProfile p : ScanProfile.BUILT_IN) {
             assertEquals(p, ScanProfile.fromJson(p.toJson()));
+            assertFalse(p.customChecks(), "custom checks are opt-in");
+            ScanProfile with = p.withCustomChecks(true);
+            assertEquals(with, ScanProfile.fromJson(with.withBudget(7).withBudget(p.requestBudget()).toJson()));
         }
         assertEquals(ScanProfile.SAFE_ACTIVE, ScanProfile.fromJson("not json"));
         assertTrue(ScanProfile.PASSIVE.sendsTraffic() == false);

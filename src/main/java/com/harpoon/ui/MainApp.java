@@ -467,8 +467,11 @@ public final class MainApp extends Application {
         // Custom declarative checks (.hcheck.json): list/enable/validate and run the enabled ones on the selected
         // History row. Passive checks read the stored response (no traffic); active checks re-send only for in-scope
         // hosts through the scope-guarded scanner sender.
+        com.harpoon.core.check.CheckStore checkStore = com.harpoon.core.check.CheckStore.discover(projectDir);
+        engine.scans.setCustomChecks(checkStore::enabled, engine.senderFor(com.harpoon.core.ScopeGuard.Source.SCANNER),
+                () -> customCheckOob(activeOob.get(), oobBindHostNow.get()));
         CustomChecksTab customChecksTab = new CustomChecksTab(
-                com.harpoon.core.check.CheckStore.discover(projectDir),
+                checkStore,
                 () -> {
                     Entry sel = history.selectedEntry();
                     return sel == null ? java.util.List.of() : java.util.List.of(sel);

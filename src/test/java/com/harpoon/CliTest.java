@@ -168,6 +168,39 @@ class CliTest {
         }
     }
 
+    @Test
+    void customChecksRunInThePlanStepsThatAskForThem(@TempDir Path dir) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", ex -> respond(ex, "<html>Build 7 internal " + ex.getRequestURI().getRawQuery()));
+        server.start();
+        int port = server.getAddress().getPort();
+        try {
+            Path project = dir.resolve("p");
+            Files.createDirectories(project.resolve("checks"));
+            Files.writeString(project.resolve("checks/banner.hcheck.json"), """
+                    { "format":1, "id":"build-banner", "name":"Build banner", "severity":"info", "type":"passive",
+                      "safe":true, "passive": { "match": { "word":"Build 7 internal" } } }""");
+            Files.writeString(project.resolve("checks/broken.hcheck.json"), "{ nope");
+            String steps = """
+                    { "steps": [ { "type":"scope", "rules":["127.0.0.1"] },
+                        { "type":"crawl", "url":"http://127.0.0.1:%d/", "maxPages":1, "maxDepth":0 },
+                        { "type":"passive-scan"%s } ] }""";
+            assertEquals(0, run("run", "--plan", writePlan(dir, steps.formatted(port, "")).toString(),
+                    "--project", project.toString()));
+            assertFalse(stdout().contains("Build banner"), stdout());
+
+            assertEquals(0, run("run", "--plan", writePlan(dir, steps.formatted(port, ", \"customChecks\":true")).toString(),
+                    "--project", project.toString()));
+            assertTrue(stdout().contains("Build banner"), stdout());
+            assertTrue(stdout().contains("custom check not loaded: broken.hcheck.json"), stdout());
+
+            assertEquals(2, run("run", "--plan", writePlan(dir, steps.formatted(port, ", \"customChecks\":\"yes\"")).toString(),
+                    "--project", project.toString()), "a string is a plan error, not a silent default");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     // ---- a termination signal still writes partial artifacts (item 1) ----
 
     @Test

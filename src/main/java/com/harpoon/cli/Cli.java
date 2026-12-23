@@ -25,6 +25,10 @@ import com.harpoon.core.action.ActionType;
 import com.harpoon.core.action.Actor;
 import com.harpoon.core.action.HeadlessApprovalGate;
 import com.harpoon.core.action.NoteAction;
+import com.harpoon.core.check.CheckEngine;
+import com.harpoon.core.check.CheckRun;
+import com.harpoon.core.check.CheckStore;
+import com.harpoon.core.check.HCheck;
 import com.harpoon.core.scan.ScanProfile;
 import com.harpoon.core.scan.ScanScheduler;
 import com.harpoon.interop.HarImporter;
@@ -39,6 +43,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -307,7 +312,7 @@ public final class Cli {
                 }
                 case Plan.Import s -> runImport(engine, s);
                 case Plan.Crawl s -> runCrawl(engine, s);
-                case Plan.PassiveScan s -> runPassive(engine);
+                case Plan.PassiveScan s -> runPassive(engine, s);
                 case Plan.ActiveScan s -> runActive(engine, s);
                 case Plan.Export s -> runExport(engine, s);
                 case Plan.Wait s -> {
@@ -554,11 +559,39 @@ public final class Cli {
             return "crawled " + pages[0] + " page(s) from " + host;
         }
 
-        private String runPassive(Engine engine) {
+        /** The enabled custom checks of the project; a file that does not load is named, never silently left out. */
+        private List<HCheck> customChecks(String step, boolean wanted) {
+            if (!wanted) {
+                return List.of();
+            }
+            CheckStore store = CheckStore.discover(projectDir);
+            for (CheckStore.Loaded l : store.all()) {
+                if (!l.ok()) {
+                    emit(out, event("warning", "step", step, "detail", "custom check not loaded: " + l.error()));
+                    err.println("  warning: custom check not loaded: " + l.error());
+                }
+            }
+            return store.enabled();
+        }
+
+        private List<Issue> runChecks(List<HCheck> checks, Entry entry, RequestSender sender, Set<String> notes) {
+            CheckRun.Outcome o = CheckRun.run(checks, new CheckEngine(), entry, sender, budget);
+            for (String note : o.notes()) {
+                if (notes.add(note)) {
+                    err.println("  custom check " + note);
+                }
+            }
+            return o.issues();
+        }
+
+        private String runPassive(Engine engine, Plan.PassiveScan s) {
             int before = engine.findings.all().size();
+            List<HCheck> checks = customChecks(s.type(), s.customChecks());
+            Set<String> notes = new HashSet<>();
             for (Entry entry : List.copyOf(collected)) {
                 List<Issue> issues = new ArrayList<>(PassiveScanner.scan(entry));
                 issues.addAll(SecretScanner.scan(entry));
+                issues.addAll(runChecks(checks, entry, null, notes));
                 ingest(engine, issues, entry);
             }
             engine.findings.flush();
@@ -571,6 +604,8 @@ public final class Cli {
             RequestSender sender = engine.senderFor(ScopeGuard.Source.SCANNER);
             int skipped = 0;
             int failed = 0;
+            List<HCheck> checks = customChecks(s.type(), s.customChecks());
+            Set<String> notes = new HashSet<>();
             ActiveScanner scanner = new ActiveScanner(sender, engine.scope)
                     .withExtendedInsertionPoints(profile.extendedInsertionPoints());
             for (Entry entry : List.copyOf(collected)) {
@@ -587,6 +622,9 @@ public final class Cli {
                 }
                 try {
                     ingest(engine, scanner.scanBlocking(entry, budget, profile.methods(), profile.oobWaitMillis()), entry);
+                    if (!checks.isEmpty()) {
+                        ingest(engine, runChecks(checks, entry, profile.sendsTraffic() ? sender : null, notes), entry);
+                    }
                 } catch (IllegalStateException e) {
                     failed++;
                     err.println("  not scanned: " + entry.method() + " " + entry.url() + ": " + e.getMessage());
@@ -759,7 +797,10 @@ public final class Cli {
                     step.put("maxPages", crawl.maxPages());
                     step.put("maxDepth", crawl.maxDepth());
                 }
-                case Plan.ActiveScan scan -> step.put("profile", scan.profile());
+                case Plan.ActiveScan scan -> {
+                    step.put("profile", scan.profile());
+                    step.put("customChecks", scan.customChecks());
+                }
                 case Plan.Export export -> {
                     step.put("format", export.format());
                     step.put("file", export.file());
@@ -771,9 +812,7 @@ public final class Cli {
                     step.put("params", action.params());
                     step.put("autoApproved", a.autoApprove.contains(action.action()));
                 }
-                case Plan.PassiveScan ignored -> {
-                    // passive-scan has no extra fields beyond type/timeoutMs
-                }
+                case Plan.PassiveScan scan -> step.put("customChecks", scan.customChecks());
             }
             steps.add(step);
         }

@@ -193,7 +193,8 @@ public final class WebSocketTunnel {
 
             long connectionId = NEXT_CONNECTION_ID.getAndIncrement();
             WebSocketClientHandshaker clientHandshaker = WebSocketClientHandshakerFactory.newHandshaker(
-                    target, WebSocketVersion.V13, subprotocols, deflate, upstreamHeaders, MAX_FRAME_PAYLOAD);
+                    target, WebSocketVersion.V13, subprotocols, deflate, upstreamHeaders, MAX_FRAME_PAYLOAD,
+                    true, false, -1, false, false); // Netty's defaults, except no generated Origin
 
             Channel clientChannel = ctx.channel();
             ProxyHandler proxyHandler = upstream != null ? upstream.newProxyHandler() : null;

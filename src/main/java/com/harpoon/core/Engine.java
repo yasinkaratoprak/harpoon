@@ -62,6 +62,8 @@ public final class Engine implements AutoCloseable {
     /** Requester's byte-exact HTTP/1.1 sender (dedicated connections, never the pooled ones). */
     public final RawH1Sender rawH1;
     private final Path projectDir;
+    /** This engine's hold on the shared diagnostics log, given back in {@link #close()}. */
+    private final long logToken;
     private final EventLoopGroup group = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
     private final Consumer<Entry> onEntry;
     private final java.util.Set<WebSocketClient> replayClients = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -111,74 +113,104 @@ public final class Engine implements AutoCloseable {
      * @param tlsSecretsDir the shared data folder whose {@code tls-secrets} holds the TLS profile passwords; the CLI
      *                      keeps everything else in the project folder but reads these where the app wrote them.
      */
-    /** This engine's hold on the shared diagnostics log, given back in {@link #close()}. */
-    private final long logToken;
-
     public Engine(Path globalDir, Path projectDir, Path tlsSecretsDir, Consumer<Entry> onEntry) throws Exception {
         this.logToken = DiagnosticsLogger.init(globalDir.resolve("logs"));
-        this.ca = CertAuthority.loadOrCreate(globalDir);
-        this.projectDir = projectDir;
-        this.history = new HistoryStore(projectDir.resolve("history.db"));
-        this.scope = Scope.loadOrCreate(projectDir.resolve("scope.txt"));
-        this.scope.onChange(() -> scope.save(projectDir.resolve("scope.txt")));
-        // Breakpoint kuralları (History filtre dili) proje başına; tutulan mesajlar kalıcı değildir.
-        this.intercept.setContext(com.harpoon.query.QueryContext.of(null, scope));
-        this.intercept.load(projectDir.resolve(InterceptManager.FILE_NAME));
-        this.intercept.onRulesChange(() -> intercept.save(projectDir.resolve(InterceptManager.FILE_NAME)));
-        this.capture = CapturePolicy.loadOrCreate(projectDir.resolve("capture.txt"));
-        this.rewriteRules = RewriteRules.loadOrCreate(projectDir.resolve("rewrite.txt"));
-        this.rewriteRules.onChange(() -> rewriteRules.save(projectDir.resolve("rewrite.txt")));
-        this.mapRules = MapRules.loadOrCreate(projectDir.resolve(MapRules.FILE_NAME));
-        this.mapRules.onChange(() -> mapRules.save(projectDir.resolve(MapRules.FILE_NAME)));
-        this.environments = EnvironmentStore.open(projectDir);
-        // Onaylar proje klasöründe değil, yalnızca sahibin okuyabildiği veri klasöründe tutulur: başkasının
-        // hazırladığı bir proje klasörünün extensions.json'u tek başına kod derletemez.
-        this.extensions = new ExtensionManager(projectDir.resolve(ExtensionManifest.FILE_NAME),
-                ExtensionManager.DEFAULT_AUTO_DISABLE_THRESHOLD,
-                ExtensionApprovals.at(globalDir.resolve(ExtensionApprovals.FILE_NAME)));
-        this.extensions.setScope(scope);
-        if (!java.nio.file.Files.exists(projectDir.resolve(com.harpoon.archive.ProjectArchiver.RESTORED_MARKER)))
-            this.extensions.restoreInBackground(null);
-        LegacyNames.migrateProjectFiles(projectDir);
-        this.requesterCollections = RequesterCollections.openInBackground(projectDir.resolve("requester.db"));
-        this.tags = TagStore.openInBackground(projectDir.resolve("tags.db"));
-        this.cookies = CookieJar.openInBackground(projectDir.resolve(CookieJar.FILE_NAME));
-        this.findings = FindingStore.openInBackground(projectDir);
-        this.sessionRules = SessionRules.loadOrCreate(projectDir.resolve("session.txt"));
-        this.sessionRules.onChange(() -> sessionRules.save(projectDir.resolve("session.txt")));
-        this.audit = AuditLog.open(projectDir.resolve(AuditLog.FILE_NAME));
-        this.scopeGuard = ScopeGuard.loadOrCreate(scope, audit, projectDir.resolve(ScopeGuard.FILE_NAME));
-        this.upstream = new Upstream(group);
-        this.network = NetworkControls.load(projectDir);
-        this.upstream.setNetwork(network);
-        this.upstream.setWebSocketDeflate(loadWebSocketDeflate(projectDir));
-        this.tlsProfiles = new TlsProfileStore(projectDir, tlsSecretsDir);
-        // Bozuk bir profil ya da okunamayan dosya projeyi açılmaz yapmaz: profil "kullanılamaz" olarak listede kalır
-        // ve seçtiği her bağlantı reddedilir (varsayılana düşülmez). Uyarılarda parola yoktur.
-        java.util.logging.Logger log = java.util.logging.Logger.getLogger(Engine.class.getName());
-        java.util.List<TlsProfile> profiles = tlsProfiles.loadLeniently();
-        if (tlsProfiles.problem() != null) log.warning(tlsProfiles.problem());
-        this.upstream.tlsContexts().configureLeniently(profiles, tlsProfiles).forEach(log::warning);
-        // Kapı gönderici katmanında: Upstream'den geçen her istek (her araç, ileride eklenecekler dahil) denetlenir.
-        this.upstream.setScopeGuard(scopeGuard);
-        this.h2Expert = new Http2ExpertSender(group, scopeGuard, upstream);
-        this.rawH1 = new RawH1Sender(group, scopeGuard, upstream);
-        this.h2Expert.setNetwork(network);
-        this.rawH1.setNetwork(network);
-        this.sender = new SessionAwareSender(upstream, sessionRules);
-        this.pipeline = new RequestPipeline(rewriteRules, extensions, sender, upstream);
-        this.pipeline.setScopeGuard(scopeGuard);
-        this.wsSessionRules = new WebSocketSessionRules(sessionRules, upstream);
-        this.scanJobs = ScanJobStore.openInBackground(projectDir.resolve(ScanJobStore.FILE_NAME));
-        // Taramalar da proxy'nin kullandığı oturum-farkında göndericiden gider (oturum kuralları hep uygulanır).
-        this.scans = new ScanScheduler(scanJobs, scope, senderFor(ScopeGuard.Source.CRAWLER), ScanScheduler.DEFAULT_WORKERS);
-        this.scans.setScannerFactory(p -> new ActiveScanner(senderFor(ScopeGuard.Source.SCANNER), scope)
-                .withExtendedInsertionPoints(p.extendedInsertionPoints()));
-        this.onEntry = onEntry;
-        this.backups = new com.harpoon.archive.ProjectBackups(projectDir);
-        this.history.setBeforeClear(() -> {
-            flushForArchive(false); backups.create(); liveStreams.clear();
-        });
+        // What a failed construction must give back: nobody can close an engine whose constructor threw, and its open
+        // files would keep the project folder locked on Windows.
+        java.util.ArrayDeque<AutoCloseable> opened = new java.util.ArrayDeque<>();
+        opened.push(() -> DiagnosticsLogger.release(logToken));
+        opened.push(group::shutdownGracefully);
+        try {
+            this.ca = CertAuthority.loadOrCreate(globalDir);
+            this.projectDir = projectDir;
+            this.history = new HistoryStore(projectDir.resolve("history.db"));
+            opened.push(history);
+            this.scope = Scope.loadOrCreate(projectDir.resolve("scope.txt"));
+            this.scope.onChange(() -> scope.save(projectDir.resolve("scope.txt")));
+            // Breakpoint kuralları (History filtre dili) proje başına; tutulan mesajlar kalıcı değildir.
+            this.intercept.setContext(com.harpoon.query.QueryContext.of(null, scope));
+            this.intercept.load(projectDir.resolve(InterceptManager.FILE_NAME));
+            this.intercept.onRulesChange(() -> intercept.save(projectDir.resolve(InterceptManager.FILE_NAME)));
+            this.capture = CapturePolicy.loadOrCreate(projectDir.resolve("capture.txt"));
+            this.rewriteRules = RewriteRules.loadOrCreate(projectDir.resolve("rewrite.txt"));
+            this.rewriteRules.onChange(() -> rewriteRules.save(projectDir.resolve("rewrite.txt")));
+            this.mapRules = MapRules.loadOrCreate(projectDir.resolve(MapRules.FILE_NAME));
+            this.mapRules.onChange(() -> mapRules.save(projectDir.resolve(MapRules.FILE_NAME)));
+            this.environments = EnvironmentStore.open(projectDir);
+            opened.push(environments::flush);
+            // Onaylar proje klasöründe değil, yalnızca sahibin okuyabildiği veri klasöründe tutulur: başkasının
+            // hazırladığı bir proje klasörünün extensions.json'u tek başına kod derletemez.
+            this.extensions = new ExtensionManager(projectDir.resolve(ExtensionManifest.FILE_NAME),
+                    ExtensionManager.DEFAULT_AUTO_DISABLE_THRESHOLD,
+                    ExtensionApprovals.at(globalDir.resolve(ExtensionApprovals.FILE_NAME)));
+            this.extensions.setScope(scope);
+            opened.push(extensions);
+            if (!java.nio.file.Files.exists(projectDir.resolve(com.harpoon.archive.ProjectArchiver.RESTORED_MARKER)))
+                this.extensions.restoreInBackground(null);
+            LegacyNames.migrateProjectFiles(projectDir);
+            this.requesterCollections = RequesterCollections.openInBackground(projectDir.resolve("requester.db"));
+            opened.push(requesterCollections::flush);
+            this.tags = TagStore.openInBackground(projectDir.resolve("tags.db"));
+            opened.push(tags::flush);
+            this.cookies = CookieJar.openInBackground(projectDir.resolve(CookieJar.FILE_NAME));
+            opened.push(cookies::flush);
+            this.findings = FindingStore.openInBackground(projectDir);
+            opened.push(findings::flush);
+            this.sessionRules = SessionRules.loadOrCreate(projectDir.resolve("session.txt"));
+            this.sessionRules.onChange(() -> sessionRules.save(projectDir.resolve("session.txt")));
+            this.audit = AuditLog.open(projectDir.resolve(AuditLog.FILE_NAME));
+            opened.push(audit::close);
+            this.scopeGuard = ScopeGuard.loadOrCreate(scope, audit, projectDir.resolve(ScopeGuard.FILE_NAME));
+            this.upstream = new Upstream(group);
+            this.network = NetworkControls.load(projectDir);
+            this.upstream.setNetwork(network);
+            this.upstream.setWebSocketDeflate(loadWebSocketDeflate(projectDir));
+            this.tlsProfiles = new TlsProfileStore(projectDir, tlsSecretsDir);
+            // Bozuk bir profil ya da okunamayan dosya projeyi açılmaz yapmaz: profil "kullanılamaz" olarak listede kalır
+            // ve seçtiği her bağlantı reddedilir (varsayılana düşülmez). Uyarılarda parola yoktur.
+            java.util.logging.Logger log = java.util.logging.Logger.getLogger(Engine.class.getName());
+            java.util.List<TlsProfile> profiles = tlsProfiles.loadLeniently();
+            if (tlsProfiles.problem() != null) log.warning(tlsProfiles.problem());
+            this.upstream.tlsContexts().configureLeniently(profiles, tlsProfiles).forEach(log::warning);
+            // Kapı gönderici katmanında: Upstream'den geçen her istek (her araç, ileride eklenecekler dahil) denetlenir.
+            this.upstream.setScopeGuard(scopeGuard);
+            this.h2Expert = new Http2ExpertSender(group, scopeGuard, upstream);
+            this.rawH1 = new RawH1Sender(group, scopeGuard, upstream);
+            this.h2Expert.setNetwork(network);
+            this.rawH1.setNetwork(network);
+            this.sender = new SessionAwareSender(upstream, sessionRules);
+            opened.push(sender);
+            this.pipeline = new RequestPipeline(rewriteRules, extensions, sender, upstream);
+            this.pipeline.setScopeGuard(scopeGuard);
+            this.wsSessionRules = new WebSocketSessionRules(sessionRules, upstream);
+            opened.push(wsSessionRules);
+            this.scanJobs = ScanJobStore.openInBackground(projectDir.resolve(ScanJobStore.FILE_NAME));
+            opened.push(scanJobs::close);
+            // Taramalar da proxy'nin kullandığı oturum-farkında göndericiden gider (oturum kuralları hep uygulanır).
+            this.scans = new ScanScheduler(scanJobs, scope, senderFor(ScopeGuard.Source.CRAWLER), ScanScheduler.DEFAULT_WORKERS);
+            opened.push(scans);
+            this.scans.setScannerFactory(p -> new ActiveScanner(senderFor(ScopeGuard.Source.SCANNER), scope)
+                    .withExtendedInsertionPoints(p.extendedInsertionPoints()));
+            this.onEntry = onEntry;
+            this.backups = new com.harpoon.archive.ProjectBackups(projectDir);
+            this.history.setBeforeClear(() -> {
+                flushForArchive(false); backups.create(); liveStreams.clear();
+            });
+        } catch (Throwable failure) {
+            closeAll(opened, failure);
+            throw failure;
+        }
+    }
+
+    /** Closes what a failed constructor opened, newest first; a problem while closing is added to {@code failure}. */
+    private static void closeAll(java.util.Deque<AutoCloseable> opened, Throwable failure) {
+        for (AutoCloseable resource : opened) {
+            try {
+                resource.close();
+            } catch (Exception e) {
+                failure.addSuppressed(e);
+            }
+        }
     }
 
     /** Project file for proxied WebSocket options: {@code permessageDeflate=true|false} (default true). */

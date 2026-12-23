@@ -496,6 +496,25 @@ final class Ui {
         return dialog;
     }
 
+    /** The title of a tab; {@link #enableTabRename} moves it from the text into a label. */
+    static String tabTitle(Tab tab) {
+        return tab.getText() == null && tab.getGraphic() instanceof Label label ? label.getText() : tab.getText();
+    }
+
+    /**
+     * A TCP port from a text field. A number that is no port has to be refused here: further down it is an unchecked
+     * exception from the socket address, thrown where nobody expects one.
+     *
+     * @throws NumberFormatException when the text is not a number from 1 to 65535
+     */
+    static int port(String text) {
+        int port = Integer.parseInt(text.trim());
+        if (port < 1 || port > 65535) {
+            throw new NumberFormatException("Port out of range (1-65535): " + port);
+        }
+        return port;
+    }
+
     /** What to tell the user about a failure; exceptions such as ClosedChannelException carry no message of their own. */
     static String message(Throwable error) {
         String message = error.getMessage();

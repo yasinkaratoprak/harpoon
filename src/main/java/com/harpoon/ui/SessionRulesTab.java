@@ -281,7 +281,7 @@ final class SessionRulesTab extends Tab {
         }
         int port;
         try {
-            port = Integer.parseInt(testPort.getText().strip());
+            port = Ui.port(testPort.getText());
         } catch (NumberFormatException e) {
             testResult.setText("Invalid port.");
             return;

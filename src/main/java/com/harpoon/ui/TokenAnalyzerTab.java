@@ -129,7 +129,7 @@ final class TokenAnalyzerTab extends Tab {
     private void runAnalysis() {
         int p;
         try {
-            p = Integer.parseInt(port.getText().trim());
+            p = Ui.port(port.getText());
         } catch (NumberFormatException e) {
             Ui.showAlert(Alert.AlertType.ERROR, "Invalid port");
             return;

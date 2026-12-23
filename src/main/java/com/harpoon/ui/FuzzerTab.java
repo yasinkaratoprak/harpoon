@@ -438,7 +438,7 @@ final class FuzzerTab extends Tab {
     FuzzerAttackDefinition snapshotDefinition() {
         int savedPort;
         try {
-            savedPort = Integer.parseInt(port.getText().trim());
+            savedPort = Ui.port(port.getText());
         } catch (NumberFormatException e) {
             savedPort = tls.isSelected() ? 443 : 80;
         }
@@ -598,7 +598,7 @@ final class FuzzerTab extends Tab {
         }
         int p;
         try {
-            p = Integer.parseInt(port.getText().trim());
+            p = Ui.port(port.getText());
         } catch (NumberFormatException e) {
             progress.setText("Invalid port");
             return;

@@ -123,7 +123,7 @@ final class RequesterTab extends Tab {
         send.setOnAction(a -> {
             int p;
             try {
-                p = Integer.parseInt(port.getText().trim());
+                p = Ui.port(port.getText());
             } catch (NumberFormatException e) {
                 status.setText("Invalid port");
                 return;
@@ -221,7 +221,7 @@ final class RequesterTab extends Tab {
         graphql.setTooltip(new Tooltip("Open the current request in GraphQL workbench (does not send traffic)"));
         graphql.setOnAction(a -> {
             try {
-                int p=Integer.parseInt(port.getText().strip());
+                int p=Ui.port(port.getText());
                 toGraphQl.accept(new Entry(0,System.currentTimeMillis(),tls.isSelected(),host.getText().strip(),p,"POST",
                         com.harpoon.core.HttpParts.parseRequest(RawHttp.fromView(request.rawText(),charset)).path(),0,
                         RawHttp.fromView(request.rawText(),charset),null,0));
@@ -232,7 +232,7 @@ final class RequesterTab extends Tab {
         copyAs.setTooltip(new Tooltip("Copy the current request as cURL, Python, JavaScript or PowerShell"));
         copyAs.getItems().addAll(Ui.copyAsItems(copyAs, () -> {
             try {
-                int p = Integer.parseInt(port.getText().trim());
+                int p = Ui.port(port.getText());
                 byte[] wire = RawHttp.fromView(request.rawText(), charset);
                 String path = com.harpoon.core.HttpParts.parseRequest(wire).path();
                 return new Entry(0, System.currentTimeMillis(), tls.isSelected(), host.getText().trim(), p,
@@ -269,7 +269,7 @@ final class RequesterTab extends Tab {
             boolean secure = item == null ? tls.isSelected() : item.tls();
             int p;
             try {
-                p = Integer.parseInt(item == null ? port.getText().trim() : item.port());
+                p = Ui.port(item == null ? port.getText() : item.port());
             } catch (NumberFormatException ex) {
                 status.setText("Invalid port");
                 return;
@@ -290,7 +290,7 @@ final class RequesterTab extends Tab {
         matrix.setTooltip(new Tooltip("Open a snapshot in the mutation experiment tool; opening does not send traffic"));
         matrix.setOnAction(a -> {
             try {
-                var target = new com.harpoon.mutation.MutationMatrix.Target(host.getText().strip(), Integer.parseInt(port.getText().strip()), tls.isSelected());
+                var target = new com.harpoon.mutation.MutationMatrix.Target(host.getText().strip(), Ui.port(port.getText()), tls.isSelected());
                 byte[] snapshot = RawHttp.fromView(request.rawText(), charset, false);
                 if (snapshot.length > com.harpoon.mutation.MutationMatrix.MAX_SNAPSHOT) throw new IllegalArgumentException("Matrix snapshot is limited to 256 KiB");
                 if (getTabPane() != null) {
@@ -301,7 +301,7 @@ final class RequesterTab extends Tab {
         });
         Button targetCertificate = new Button("Target certificate…");
         targetCertificate.setOnAction(e -> {
-            try { TlsProfilesTab.certificate(engine, this, host.getText().strip(), Integer.parseInt(port.getText().strip())); }
+            try { TlsProfilesTab.certificate(engine, this, host.getText().strip(), Ui.port(port.getText())); }
             catch (NumberFormatException ex) { status.setText("Invalid target port."); }
         });
         FlowPane bar = new FlowPane(8, 6, targetCertificate, send, h2Toggle, rawToggle, matrix, graphql, copyAs, collection, createFinding, prevBtn, nextBtn, historyInfo,
@@ -331,7 +331,7 @@ final class RequesterTab extends Tab {
                 if (h2Pane == null) {
                     h2Pane = new Http2ExpertPane(engine.h2Expert, () -> {
                         try {
-                            return new Http2ExpertPane.Target(host.getText().trim(), Integer.parseInt(port.getText().trim()),
+                            return new Http2ExpertPane.Target(host.getText().trim(), Ui.port(port.getText()),
                                     tls.isSelected());
                         } catch (NumberFormatException ex) {
                             return null;
@@ -355,7 +355,7 @@ final class RequesterTab extends Tab {
                     rawPane = new RawH1Pane(engine.rawH1, () -> {
                         try {
                             return new com.harpoon.core.RawH1Sender.Target(host.getText().trim(),
-                                    Integer.parseInt(port.getText().trim()), tls.isSelected());
+                                    Ui.port(port.getText()), tls.isSelected());
                         } catch (NumberFormatException ex) {
                             return null;
                         }
@@ -404,7 +404,7 @@ final class RequesterTab extends Tab {
     private void saveToCollection(Engine engine, int collectionIndex) {
         int p;
         try {
-            p = Integer.parseInt(port.getText().trim());
+            p = Ui.port(port.getText());
         } catch (NumberFormatException e) {
             status.setText("Invalid port");
             return;

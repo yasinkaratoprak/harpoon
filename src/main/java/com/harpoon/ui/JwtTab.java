@@ -296,6 +296,10 @@ final class JwtTab extends Tab {
             return;
         }
         boolean tls = scheme.equals("https");
+        if (u.getPort() == 0 || u.getPort() > 65535) {
+            Ui.showAlert(Alert.AlertType.WARNING, "The port in the URL must be between 1 and 65535.");
+            return;
+        }
         int port = u.getPort() == -1 ? (tls ? 443 : 80) : u.getPort();
         String target = (u.getRawPath() == null || u.getRawPath().isEmpty() ? "/" : u.getRawPath())
                 + (u.getRawQuery() == null ? "" : "?" + u.getRawQuery());

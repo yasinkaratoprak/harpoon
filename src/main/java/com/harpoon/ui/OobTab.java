@@ -339,10 +339,10 @@ final class OobTab extends Tab {
         int dnsPort;
         int httpPort;
         try {
-            dnsPort = Integer.parseInt(localDnsPortField.getText().trim());
-            httpPort = Integer.parseInt(localHttpPortField.getText().trim());
+            dnsPort = Ui.port(localDnsPortField.getText());
+            httpPort = Ui.port(localHttpPortField.getText());
         } catch (NumberFormatException e) {
-            warn("DNS port and HTTP port must be numbers.");
+            warn("DNS port and HTTP port must be numbers from 1 to 65535.");
             return;
         }
         String host = bindHost.get();

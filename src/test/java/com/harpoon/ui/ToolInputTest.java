@@ -98,6 +98,16 @@ class ToolInputTest {
 
     // ---- Intercept ----
 
+    @Test
+    void forwardAllSendsTheEditedMessages() throws Exception {
+        assertEditIsForwarded("Forward all");
+    }
+
+    @Test
+    void turningInterceptOffSendsTheEditedMessages() throws Exception {
+        assertEditIsForwarded("Intercept on");
+    }
+
     private void assertEditIsForwarded(String control) throws Exception {
         InterceptTab tab = fx(() -> new InterceptTab(engine, s -> { }));
         TableView<InterceptManager.Held> queue = field(tab, "queue");

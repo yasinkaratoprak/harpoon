@@ -128,10 +128,17 @@ public final class HistoryStore implements AutoCloseable {
             s.execute("CREATE INDEX IF NOT EXISTS meta_ts ON meta(ts)");
             s.execute("CREATE INDEX IF NOT EXISTS meta_host ON meta(host)");
             s.execute("CREATE INDEX IF NOT EXISTS meta_status ON meta(status)");
-            java.util.Set<String> columns = new java.util.HashSet<>();
-            try (ResultSet rs = s.executeQuery("PRAGMA table_info(messages)")) { while (rs.next()) columns.add(rs.getString("name")); }
-            if (!columns.contains("request_ref")) s.execute("ALTER TABLE messages ADD COLUMN request_ref TEXT");
-            if (!columns.contains("response_ref")) s.execute("ALTER TABLE messages ADD COLUMN response_ref TEXT");
+            if (!messageColumns(s).containsAll(REFERENCE_COLUMNS)) {
+                // The write lock first, then the columns again: another connection may be upgrading the same file.
+                s.execute("BEGIN IMMEDIATE");
+                java.util.Set<String> columns = messageColumns(s);
+                for (String column : REFERENCE_COLUMNS) {
+                    if (!columns.contains(column)) {
+                        s.execute("ALTER TABLE messages ADD COLUMN " + column + " TEXT");
+                    }
+                }
+                s.execute("COMMIT");
+            }
         } catch (SQLException | RuntimeException e) {
             SqlConnections.closeAfterFailure(db, e);
             throw e;
@@ -139,6 +146,19 @@ public final class HistoryStore implements AutoCloseable {
         // v1 -> v2 (ve eski sürümlerin meta'ya yazmadığı kayıtlar): ilk iş olarak yazıcı iş parçacığında tamamlanır.
         ops.add(new MigrateOp());
         scheduleDrain();
+    }
+
+    /** The columns schema v3 added to {@code messages}. */
+    private static final List<String> REFERENCE_COLUMNS = List.of("request_ref", "response_ref");
+
+    private static java.util.Set<String> messageColumns(Statement s) throws SQLException {
+        java.util.Set<String> columns = new java.util.HashSet<>();
+        try (ResultSet rs = s.executeQuery("PRAGMA table_info(messages)")) {
+            while (rs.next()) {
+                columns.add(rs.getString("name"));
+            }
+        }
+        return columns;
     }
 
     /** {@code PRAGMA user_version} of the file (read on the calling thread; for tests and diagnostics). */

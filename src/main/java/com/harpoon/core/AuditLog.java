@@ -362,6 +362,16 @@ public final class AuditLog {
         return rs.wasNull() ? null : v;
     }
 
+    private static boolean hasFlowId(Statement s) throws SQLException {
+        boolean found = false;
+        try (ResultSet rs = s.executeQuery("PRAGMA table_info(audit)")) {
+            while (rs.next()) {
+                found |= "flow_id".equalsIgnoreCase(rs.getString("name"));
+            }
+        }
+        return found;
+    }
+
     private Connection connection() {
         if (db != null) {
             return db;
@@ -376,14 +386,13 @@ public final class AuditLog {
                         + " source TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, decision TEXT NOT NULL,"
                         + " mode TEXT NOT NULL, override_reason TEXT, entry_id INTEGER, flow_id INTEGER)");
                 // v1 -> v2: an audit.db written before flow ids existed gets the column; its rows keep NULL.
-                boolean hasFlowId = false;
-                try (ResultSet rs = s.executeQuery("PRAGMA table_info(audit)")) {
-                    while (rs.next()) {
-                        hasFlowId |= "flow_id".equalsIgnoreCase(rs.getString("name"));
+                if (!hasFlowId(s)) {
+                    // The write lock first, then the column again: another connection may be upgrading the same file.
+                    s.execute("BEGIN IMMEDIATE");
+                    if (!hasFlowId(s)) {
+                        s.execute("ALTER TABLE audit ADD COLUMN flow_id INTEGER");
                     }
-                }
-                if (!hasFlowId) {
-                    s.execute("ALTER TABLE audit ADD COLUMN flow_id INTEGER");
+                    s.execute("COMMIT");
                 }
                 s.execute("CREATE TABLE IF NOT EXISTS flow_entry(flow_id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL)");
                 // Ekleme-yalnız: SQLite de güncellemeyi ve silmeyi reddeder.

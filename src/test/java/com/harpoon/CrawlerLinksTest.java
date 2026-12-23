@@ -162,4 +162,13 @@ class CrawlerLinksTest {
         CrawlerEngine.crawlBlocking(new Upstream(group), scope, "127.0.0.1", port, false, path, new Options(50, depth),
                 control, e -> { }, discovered::add);
     }
+
+    @Test
+    void aMetaRefreshIsFollowedAndAnUnquotedFormTargetIsListed() throws Exception {
+        pages.put("/", "<meta http-equiv=\"refresh\" content=\"5; URL='/later?a=1&amp;b=2'\"><form action=/send method=post>");
+        crawl("/", 1);
+        assertTrue(requested.contains("/later?a=1&b=2"), requested.toString());
+        assertFalse(requested.contains("/send"), "forms are never sent: " + requested);
+        assertTrue(discovered.stream().anyMatch(d -> d.url().endsWith("/send") && d.status() == -1), discovered.toString());
+    }
 }

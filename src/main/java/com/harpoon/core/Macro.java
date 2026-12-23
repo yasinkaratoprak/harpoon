@@ -64,7 +64,7 @@ public final class Macro implements SessionAction {
                 pause(DELAY_BETWEEN_STEPS_MS);
             }
             // Şablonu önceki adımların değerleriyle doldur, ham metni wire'a çevir ve gönder.
-            String textValue = fill(step.requestTemplate(), variables);
+            String textValue = fill(step.requestTemplate(), variables, true);
             byte[] requestWire = RawHttp.fromView(textValue, StandardCharsets.ISO_8859_1);
             byte[] responseWire = upstream.send(host, port, tls, requestWire).join();
 
@@ -87,6 +87,14 @@ public final class Macro implements SessionAction {
      * soldan sağa taranır; eklenen değerlerin içi asla yeniden taranmaz.
      */
     static String fill(String template, Map<String, String> values) {
+        return fill(template, values, false);
+    }
+
+    /**
+     * @param request the template is a whole request: a value that lands inside a query or form parameter is written
+     *                so that the server reads it back unchanged ({@link #parameterValue})
+     */
+    private static String fill(String template, Map<String, String> values, boolean request) {
         if (template == null || template.isEmpty()) {
             return "";
         }
@@ -118,13 +126,46 @@ public final class Macro implements SessionAction {
             if (out == null) {
                 out = new StringBuilder(template.length() + 32);
             }
-            out.append(template, pos, bestIdx).append(bestVal);
+            out.append(template, pos, bestIdx)
+                    .append(request && insideParameterValue(template, bestIdx) ? parameterValue(bestVal) : bestVal);
             pos = bestIdx + bestToken.length();
         }
         if (out == null) {
             return template;
         }
         return out.append(template, pos, template.length()).toString();
+    }
+
+    private static final Pattern HTML_TYPE = Pattern.compile("(?im)^content-type:[^\\n]*html");
+    private static final Pattern FORM_TYPE = Pattern.compile("(?im)^content-type:[ \\t]*application/x-www-form-urlencoded");
+
+    /** Whether the position is in the value of a {@code name=value} pair of the request target or a form body. */
+    private static boolean insideParameterValue(String template, int at) {
+        int lineEnd = template.indexOf('\n');
+        int start;
+        if (lineEnd < 0 || at < lineEnd) {
+            start = template.lastIndexOf('?', at);
+            if (start < 0 || template.substring(start, at).contains(" ")) {
+                return false;
+            }
+        } else {
+            int crlf = template.indexOf("\r\n\r\n");
+            int lf = template.indexOf("\n\n");
+            int headEnd = crlf >= 0 && (lf < 0 || crlf < lf) ? crlf + 3 : lf < 0 ? -1 : lf + 1;
+            if (headEnd < 0 || at <= headEnd || !FORM_TYPE.matcher(template.substring(0, headEnd)).find()) {
+                return false;
+            }
+            start = headEnd;
+        }
+        return template.substring(Math.max(start, template.lastIndexOf('&', at)), at).contains("=");
+    }
+
+    /**
+     * The characters that would change meaning inside a parameter, percent-encoded: a '+' of a Base64 token would be
+     * read as a space, an '&' would end the value. A '%' stays, because a value taken from a URL is already encoded.
+     */
+    private static String parameterValue(String value) {
+        return value.replace("+", "%2B").replace("&", "%26").replace("#", "%23").replace(" ", "%20");
     }
 
     /**
@@ -136,7 +177,12 @@ public final class Macro implements SessionAction {
             String body = RawHttp.toView(responseWire, true).text();
             String g = Matcher.search(Pattern.compile(regex), body,
                     m -> m.find() ? m.group(m.groupCount() >= 1 ? 1 : 0) : null);
-            return g == null ? "" : g;
+            if (g == null) {
+                return "";
+            }
+            // In a page the value is written with entities ("ab&#43;c"); the browser would submit "ab+c".
+            boolean html = HTML_TYPE.matcher(body.substring(0, Math.max(0, body.indexOf("\n\n")))).find();
+            return html ? CrawlerEngine.decodeEntities(g) : g;
         } catch (RuntimeException e) {
             // geçersiz regex, zaman sınırını aşan regex ya da ayrıştırma hatası: değişken boş kalır, akış durmaz
         }

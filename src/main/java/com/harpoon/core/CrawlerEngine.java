@@ -51,7 +51,11 @@ public final class CrawlerEngine {
     /** Gezilebilir linkler: href/src değerleri (yalnızca GET ile takip edilir). */
     private static final Pattern LINK = Pattern.compile("(?i)(?:href|src)\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')");
     /** Form hedefleri: action değerleri (keşfedilir, listelenir ama otomatik gönderilmez). */
-    private static final Pattern FORM = Pattern.compile("(?i)action\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')");
+    private static final Pattern FORM = Pattern.compile("(?i)action\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)')"
+            + "|<form\\s(?:[^<>]{0,1000}?\\s)?action\\s*=\\s*([^\\s\"'<>]+)");
+    /** {@code <meta http-equiv="refresh" content="5; url=/next">}: a redirect written into the page. */
+    private static final Pattern META_REFRESH = Pattern.compile("(?i)<meta\\s(?=[^<>]{0,1000}?http-equiv\\s*=\\s*[\"']?refresh\\b)"
+            + "[^<>]{0,1000}?content\\s*=\\s*[\"']?[\\d.\\s]*[;,]\\s*(?:url\\s*=\\s*)?[\"']?([^\"'<>]+)");
     /** A link-carrying tag; unquoted attributes are only trusted inside one, not in script text ({@code a.href=x}). */
     private static final Pattern LINK_TAG = Pattern.compile("(?i)<(?:a|area|iframe|frame|link|img|script)\\s[^<>]{1,4000}>");
     private static final Pattern UNQUOTED_LINK = Pattern.compile("(?i)\\s(?:href|src)\\s*=\\s*([^\\s\"'<>]+)");
@@ -439,6 +443,10 @@ public final class CrawlerEngine {
                     counter++;
                     processCandidate(decodeEntities(u.group(1)), base, childDepth, Via.LINK);
                 }
+            }
+            Matcher refresh = META_REFRESH.matcher(body);
+            if (refresh.find()) {
+                processCandidate(decodeEntities(refresh.group(1)), base, childDepth, Via.LINK);
             }
             // Form action'ları — keşfedilir ve listelenir ama OTOMATİK GÖNDERİLMEZ.
             Matcher f = FORM.matcher(body);

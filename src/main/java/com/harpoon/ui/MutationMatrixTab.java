@@ -51,6 +51,8 @@ final class MutationMatrixTab extends Tab {
         Label sendNote = new Label("Uses the snapshot as typed via Requester's standard upstream sender; session rules, environments, rewrite and extensions are off. "
                 + "The existing sender may retry once. Cancel stops further sends; an already-sent request may finish.");
         sendNote.setWrapText(true);
+        note.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
+        sendNote.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
         VBox setup = new VBox(8, fields, Ui.labeled("Fingerprint response headers (comma-separated):", selectedHeaders), note, presets, sendNote);
         setup.setPadding(new Insets(8)); VBox.setVgrow(presets, Priority.ALWAYS);
         Tab setupTab = new Tab("Setup", setup); setupTab.setClosable(false);
@@ -64,6 +66,11 @@ final class MutationMatrixTab extends Tab {
         column("Diff from paired control", 260, MutationMatrix.Result::diffControl);
         column("Control vs baseline (noise)", 260, MutationMatrix.Result::controlNoise);
         column("Error", 180, r -> r.exchange().error());
+        for (TableColumn<MutationMatrix.Result, ?> c : results.getColumns()) {
+            if (List.of("Status", "Body bytes", "Duration ns").contains(c.getText())) {
+                c.setComparator((a, b) -> Ui.NUMERIC.compare((String) a, (String) b));
+            }
+        }
         results.setPlaceholder(Ui.placeholder("Run an explicitly selected matrix to collect evidence. No automatic vulnerability verdicts."));
         compareReference.getItems().addAll("Baseline", "Paired control"); compareReference.setValue("Baseline");
         Label compareNote = new Label("Select a row to open both exchanges in Diff. Snapshots are limited to 256 KiB; fingerprints cover the full wire body.");
@@ -117,7 +124,7 @@ final class MutationMatrixTab extends Tab {
         bar.setPadding(new Insets(6));
         status.setWrapText(true); status.setPadding(new Insets(4));
         BorderPane root = new BorderPane(views); root.setTop(bar); root.setBottom(status); setContent(root); busy(false);
-        addEventHandler(Tab.CLOSED_EVENT, e -> { if (active != null) active.cancel(); });
+        Ui.onTabClosed(this, () -> { if (active != null) active.cancel(); });
     }
     private void busy(boolean busy) { run.setDisable(busy); cancel.setDisable(!busy); export.setDisable(busy); }
     private void column(String name, double width, java.util.function.Function<MutationMatrix.Result, String> value) {

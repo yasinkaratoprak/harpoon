@@ -81,10 +81,10 @@ final class TokenAnalyzerTab extends Tab {
             }
         });
 
-        table.getColumns().add(column("Position", 80, s -> Integer.toString(s.position())));
-        table.getColumns().add(column("Distinct Character Count", 190, s -> Integer.toString(s.distinctChars())));
-        table.getColumns().add(column("Entropy (bits/char)", 140,
-                s -> String.format(Locale.ROOT, "%.3f", s.entropyBitsPerChar())));
+        table.getColumns().add(Ui.numeric(column("Position", 80, s -> Integer.toString(s.position()))));
+        table.getColumns().add(Ui.numeric(column("Distinct Character Count", 190, s -> Integer.toString(s.distinctChars()))));
+        table.getColumns().add(Ui.numeric(column("Entropy (bits/char)", 140,
+                s -> String.format(Locale.ROOT, "%.3f", s.entropyBitsPerChar()))));
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
         table.setPlaceholder(Ui.placeholder("No entropy analysis results yet. Configure request & regex, then click Analyze."));

@@ -73,13 +73,13 @@ final class LoggerTab extends Tab {
         this.sendToNotebook = sendToNotebook;
         this.queryFilter = new QueryFilter(shown, () -> all, QueryContext.of(annotations, scope), e -> true);
 
-        table.getColumns().add(column("#", 60, e -> Long.toString(e.id())));
+        table.getColumns().add(Ui.numeric(column("#", 60, e -> Long.toString(e.id()))));
         table.getColumns().add(column("Time", 80, e -> TIME.format(Instant.ofEpochMilli(e.timeMillis()))));
         table.getColumns().add(column("Method", 70, Entry::method));
         table.getColumns().add(column("Host", 180, Entry::host));
         table.getColumns().add(column("Path", 380, Entry::path));
-        table.getColumns().add(column("Status", 70, e -> e.dropped() ? "DROPPED" : e.status() == 0 ? "-" : Integer.toString(e.status())));
-        table.getColumns().add(column("Size", 80, e -> e.response() == null ? "-" : Long.toString(e.responseSize())));
+        table.getColumns().add(Ui.numeric(column("Status", 70, e -> e.dropped() ? "DROPPED" : e.status() == 0 ? "-" : Integer.toString(e.status()))));
+        table.getColumns().add(Ui.numeric(column("Size", 80, e -> e.response() == null ? "-" : Long.toString(e.responseSize()))));
         table.getColumns().add(highlightColumn());
         table.getColumns().add(noteColumn());
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);

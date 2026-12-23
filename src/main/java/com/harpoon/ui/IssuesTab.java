@@ -69,7 +69,7 @@ final class IssuesTab extends Tab {
     private final java.util.function.Supplier<java.util.concurrent.CompletableFuture<java.nio.file.Path>> backup;
     private final ObservableList<Finding> all = FXCollections.observableArrayList();
     private final FilteredList<Finding> shown = new FilteredList<>(all);
-    private final TableView<Finding> table = new TableView<>(shown);
+    private final TableView<Finding> table = new TableView<>();
     private final ComboBox<String> statusFilter = new ComboBox<>();
     private final ComboBox<String> severityFilter = new ComboBox<>();
     private final TextField textFilter = new TextField();
@@ -92,6 +92,8 @@ final class IssuesTab extends Tab {
     private final ClassificationEditor classification = new ClassificationEditor(this::saveClassification);
     private final VBox detailBox;
     private final Label storageWarning = new Label();
+    private final Ui.DraftText descriptionDraft = new Ui.DraftText(description);
+    private final Ui.DraftText remediationDraft = new Ui.DraftText(remediation);
     private boolean showing;
     /** True while {@link #add} feeds a batch into the store: the table is refreshed once at the end, not per issue. */
     private boolean batching;
@@ -114,12 +116,15 @@ final class IssuesTab extends Tab {
         this.store = store;
 
         table.getColumns().add(column("Status", 120, f -> f.status().name()));
-        table.getColumns().add(column("Severity", 90, f -> f.severity().label()));
-        table.getColumns().add(column("CVSS", 70, f -> f.classification().cvss() == null ? "" : String.valueOf(f.classification().cvss().score())));
+        TableColumn<Finding, String> severity = column("Severity", 90, f -> f.severity().label());
+        severity.setComparator(java.util.Comparator.comparingInt(IssuesTab::severityRank));
+        table.getColumns().add(severity);
+        table.getColumns().add(Ui.numeric(column("CVSS", 70, f -> f.classification().cvss() == null ? "" : String.valueOf(f.classification().cvss().score()))));
         table.getColumns().add(column("Title", 300, Finding::title));
         table.getColumns().add(column("Host", 170, Finding::host));
         table.getColumns().add(column("Path", 260, Finding::path));
-        table.getColumns().add(column("Places", 60, f -> Integer.toString(f.instances().size())));
+        table.getColumns().add(Ui.numeric(column("Places", 60, f -> Integer.toString(f.instances().size()))));
+        Ui.sortable(table, shown);
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
         table.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
@@ -329,24 +334,34 @@ final class IssuesTab extends Tab {
         }
     }
 
-    /** Re-reads the store; keeps the selected finding selected. */
+    /** Re-reads the store; keeps the selected findings selected. */
     void refresh() {
         String problem = store.storageProblem();
         storageWarning.setText(problem == null ? "" : "⚠ " + problem);
         storageWarning.setVisible(problem != null);
         storageWarning.setManaged(problem != null);
         Finding cur = current();
+        java.util.Set<Long> selected = new java.util.HashSet<>();
+        for (Finding f : table.getSelectionModel().getSelectedItems()) {
+            if (f != null) {
+                selected.add(f.id());
+            }
+        }
         refreshing = true;      // refilling the table drops and restores the selection: do not redraw for that
         try {
             all.setAll(store.all());
-            if (cur != null) {
-                for (Finding f : table.getItems()) {
-                    if (f.id() == cur.id()) {
-                        table.getSelectionModel().clearSelection();
-                        table.getSelectionModel().select(f);
-                        break;
-                    }
+            table.getSelectionModel().clearSelection();
+            int currentRow = -1;
+            for (int i = 0; i < table.getItems().size(); i++) {
+                long id = table.getItems().get(i).id();
+                if (cur != null && id == cur.id()) {
+                    currentRow = i;
+                } else if (selected.contains(id)) {
+                    table.getSelectionModel().select(i);
                 }
+            }
+            if (currentRow >= 0) {      // last, so that it stays the one the detail pane shows
+                table.getSelectionModel().select(currentRow);
             }
         } finally {
             refreshing = false;
@@ -563,11 +578,16 @@ final class IssuesTab extends Tab {
         if (f != null && f == rendered) {
             return;     // already on screen (selection listeners fire again when the table is refilled)
         }
+        // A new version of the finding on screen (another place, a status change, a note): text typed but not saved stays.
+        boolean sameFinding = f != null && rendered != null && f.id() == rendered.id();
+        boolean classificationChanged = !sameFinding || !f.classification().equals(rendered.classification());
         rendered = f;
         showing = true;
         try {
             setDetailDisabled(f == null);
-            classification.show(f == null ? FindingClassification.EMPTY : f.classification());
+            if (classificationChanged) {
+                classification.show(f == null ? FindingClassification.EMPTY : f.classification());
+            }
             if (f == null) {
                 header.setText("");
                 status.setValue(null);
@@ -583,8 +603,8 @@ final class IssuesTab extends Tab {
             header.setText(f.title() + "   [" + f.severity().label() + ", " + f.confidence().name().toLowerCase(Locale.ROOT)
                     + ", rule " + f.ruleId() + "]");
             status.setValue(f.status());
-            description.setText(f.description());
-            remediation.setText(f.remediation());
+            descriptionDraft.show(f.description(), sameFinding);
+            remediationDraft.show(f.remediation(), sameFinding);
             notes.getItems().setAll(f.notes().stream().map(n -> TIME.format(Instant.ofEpochMilli(n.at())) + "  " + n.text()).toList());
             attachments.getItems().setAll(f.attachments());
             StringBuilder places = new StringBuilder(f.instances().size() + " place(s): ");
@@ -668,6 +688,13 @@ final class IssuesTab extends Tab {
     /** Roles come from the scanner, but a check may put a parameter name in one: keep it to one line. */
     private static String oneLine(String s) {
         return s == null ? "" : s.replaceAll("\\p{Cntrl}", " ").strip();
+    }
+
+    /** Info, Low, Medium, High: the order a click on the Severity header sorts by (descending puts High first). */
+    private static int severityRank(String label) {
+        List<String> order = java.util.stream.Stream.of(Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH)
+                .map(Severity::label).toList();
+        return order.indexOf(label);
     }
 
     private static String rowClass(Severity severity) {

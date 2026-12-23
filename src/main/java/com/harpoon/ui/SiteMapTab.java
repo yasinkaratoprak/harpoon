@@ -148,8 +148,11 @@ final class SiteMapTab extends Tab {
     private void add(Entry e, boolean imported) {
         boolean defaultPort = e.port() == (e.tls() ? 443 : 80);
         String hostLabel = (e.tls() ? "🔒 " : "") + e.host() + (defaultPort ? "" : ":" + e.port());
+        boolean newHost = !root.kids.containsKey(hostLabel);
         Node node = root.child(hostLabel);
-        node.setExpanded(true);
+        if (newHost) {      // later requests leave a host the user collapsed as it is
+            node.setExpanded(true);
+        }
 
         String path = e.path() == null ? "" : e.path();
         String query = null;
@@ -192,6 +195,9 @@ final class SiteMapTab extends Tab {
         if (imported) { Node leaf = node.child(importedKey); leaf.entry = e; return; }
         Node unseen = node.kids.remove(importedKey);
         if (unseen != null) node.getChildren().remove(unseen);
+        if (node.entry != null && !node.entry.imported() && node.entry.id() > e.id()) {
+            return;     // a reopened project is loaded newest first: the latest exchange stays on the node
+        }
         node.entry = e;
 
         // Şu an seçili düğüm güncellendiyse ayrıntıları tazele.

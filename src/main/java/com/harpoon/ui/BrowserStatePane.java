@@ -295,7 +295,7 @@ final class BrowserStatePane extends VBox {
     }
 
     private static Optional<char[]> askPassword(String title, boolean confirm) {
-        Dialog<char[]> d = new Dialog<>();
+        Dialog<char[]> d = Ui.styleDialog(new Dialog<>());
         d.setTitle(title);
         d.setHeaderText("This snapshot contains session secrets (cookies and storage)." + (confirm ? " Choose a password of at least 8 characters." : ""));
         PasswordField first = new PasswordField(), second = new PasswordField();

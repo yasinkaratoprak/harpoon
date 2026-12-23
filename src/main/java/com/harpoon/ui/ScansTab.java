@@ -62,10 +62,10 @@ final class ScansTab extends Tab {
         table.getColumns().add(col("Profile", 110, j -> j.profile().name()));
         table.getColumns().add(stateColumn());
         table.getColumns().add(progressColumn());
-        table.getColumns().add(col("Requests", 80, j -> Long.toString(j.requests())));
-        table.getColumns().add(col("Findings", 80, j -> Integer.toString(j.issues())));
-        table.getColumns().add(col("Skipped", 75, j -> j.skipped() == 0 ? "" : Integer.toString(j.skipped())));
-        table.getColumns().add(col("Errors", 65, j -> j.errors() == 0 ? "" : Integer.toString(j.errors())));
+        table.getColumns().add(Ui.numeric(col("Requests", 80, j -> Long.toString(j.requests()))));
+        table.getColumns().add(Ui.numeric(col("Findings", 80, j -> Integer.toString(j.issues()))));
+        table.getColumns().add(Ui.numeric(col("Skipped", 75, j -> j.skipped() == 0 ? "" : Integer.toString(j.skipped()))));
+        table.getColumns().add(Ui.numeric(col("Errors", 65, j -> j.errors() == 0 ? "" : Integer.toString(j.errors()))));
         table.getColumns().add(col("Elapsed", 85, ScansTab::elapsed));
         table.getColumns().add(col("Note", 260, j -> j.message()));
 

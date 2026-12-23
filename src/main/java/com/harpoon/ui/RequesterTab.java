@@ -377,7 +377,7 @@ final class RequesterTab extends Tab {
         h2Toggle.setOnAction(a -> updateView.run());
         rawToggle.setOnAction(a -> updateView.run());
         // Sekme kapanınca açık tutulan ham bağlantı da kapanır.
-        addEventHandler(Tab.CLOSED_EVENT, e -> {
+        Ui.onTabClosed(this, () -> {
             if (rawPane != null) {
                 rawPane.closeConnection();
             }

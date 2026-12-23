@@ -259,7 +259,7 @@
     -fx-padding: 0;
 }
 .menu-bar {
-    -fx-background-color: -harpoon-bg-primary;
+    -fx-background-color: -harpoon-surface;
     -fx-border-color: transparent transparent -harpoon-border transparent;
     -fx-border-width: 0 0 1 0;
     -fx-padding: 1 4 1 4;
@@ -270,7 +270,7 @@
 }
 .menu-bar > .container > .menu-button:hover,
 .menu-bar > .container > .menu-button:showing {
-    -fx-background-color: -harpoon-bg-tertiary;
+    -fx-background-color: -harpoon-border;
     -fx-background-radius: 4;
 }
 .context-menu {

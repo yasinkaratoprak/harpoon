@@ -21,6 +21,9 @@ final class ImportedTab extends Tab {
                 case "Method" -> v.getValue().method(); case "Host" -> v.getValue().host();
                 case "Path" -> v.getValue().path(); default -> Integer.toString(v.getValue().status());
             })); c.setPrefWidth(name.equals("Path") ? 360 : 120); table.getColumns().add(c);
+            if (name.equals("Status")) {
+                Ui.numeric(c);
+            }
         }
         table.setPlaceholder(Ui.placeholder("Import a HAR from the File menu. Entries stay in this session; export to keep them."));
         BodyPane request = new BodyPane(false), response = new BodyPane(false);

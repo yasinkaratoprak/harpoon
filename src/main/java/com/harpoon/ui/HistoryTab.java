@@ -144,14 +144,14 @@ final class HistoryTab extends Tab {
             }));
         }
 
-        table.getColumns().add(column("#", 60, e -> Long.toString(e.id())));
+        table.getColumns().add(Ui.numeric(column("#", 60, e -> Long.toString(e.id()))));
         table.getColumns().add(column("Time", 80, e -> TIME.format(Instant.ofEpochMilli(e.timeMillis()))));
         table.getColumns().add(column("Method", 70, Entry::method));
         table.getColumns().add(column("Host", 180, e -> e.host() + (e.tls() ? " 🔒" : "")));
         table.getColumns().add(column("URL", 380, Entry::path));
-        table.getColumns().add(column("Status", 70, e -> e.dropped() ? "DROPPED" : e.status() == 0 ? "-" : Integer.toString(e.status())));
-        table.getColumns().add(column("Size", 80, e -> e.response() == null ? "-" : Long.toString(e.responseSize())));
-        table.getColumns().add(column("ms", 60, e -> Long.toString(e.durationMillis())));
+        table.getColumns().add(Ui.numeric(column("Status", 70, e -> e.dropped() ? "DROPPED" : e.status() == 0 ? "-" : Integer.toString(e.status()))));
+        table.getColumns().add(Ui.numeric(column("Size", 80, e -> e.response() == null ? "-" : Long.toString(e.responseSize()))));
+        table.getColumns().add(Ui.numeric(column("ms", 60, e -> Long.toString(e.durationMillis()))));
         // Etiketler ve yer imi (Annotations'ın renk/notundan ayrı, ek bir katman).
         table.getColumns().add(column("★", 34, e -> engine.tags.isBookmarked(com.harpoon.core.TagStore.history(e.id())) ? "★" : ""));
         table.getColumns().add(column("Tags", 160, e -> String.join(", ", engine.tags.tagsOf(com.harpoon.core.TagStore.history(e.id())))));

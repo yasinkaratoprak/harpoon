@@ -42,6 +42,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -102,7 +103,7 @@ final class OobTab extends Tab {
     private final CheckBox remoteAllowPlainHttp = new CheckBox("Allow plain HTTP (sends the key in clear text)");
 
     private final ObservableList<OobEvent> rows = FXCollections.observableArrayList();
-    private final TableView<OobEvent> table = new TableView<>(rows);
+    private final TableView<OobEvent> table = new TableView<>();
 
     OobTab(AtomicReference<OobBackend> activeOob, String bindHost) {
         this(activeOob, () -> bindHost, new Scope(), null, OobAcceptFrom.ANYONE);
@@ -257,7 +258,9 @@ final class OobTab extends Tab {
         table.getColumns().add(column("Detail", 420, OobEvent::detail));
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
-        table.setPlaceholder(Ui.placeholder("No out-of-band (DNS / HTTP) interactions received yet."));
+        table.setPlaceholder(Ui.placeholder("No out-of-band (DNS / HTTP) interactions received yet. Start the listener, "
+                + "generate a token and send its DNS host or HTTP URL to the target."));
+        Ui.sortable(table, rows);
 
         Button clearEvents = new Button("Clear events");
         clearEvents.setOnAction(a -> {
@@ -279,11 +282,25 @@ final class OobTab extends Tab {
         setContent(root);
 
         Timeline poll = new Timeline(new KeyFrame(Duration.seconds(2), e -> {
-            rows.setAll(activeOob.get().allEvents());
+            showEvents(activeOob.get().allEvents());
             refreshAccept();
         }));
         poll.setCycleCount(Timeline.INDEFINITE);
         poll.play();
+    }
+
+    /** Adds only what is new: refilling the table on every poll dropped the selected row. */
+    private void showEvents(List<OobEvent> events) {
+        int known = rows.size();
+        if (events.size() >= known && events.subList(0, known).equals(rows)) {
+            rows.addAll(events.subList(known, events.size()));
+        } else {
+            OobEvent selected = table.getSelectionModel().getSelectedItem();
+            rows.setAll(events);
+            if (selected != null) {
+                table.getSelectionModel().select(selected);
+            }
+        }
     }
 
     /** Durdur/Başlat gibi hızlı, ağ gerektirmeyen çağrılar; FX iş parçacığında doğrudan çalıştırılır. */

@@ -119,6 +119,7 @@ final class ExtensionsTab extends Tab {
         table.getColumns().add(column("Source file", 320, i -> String.valueOf(i.sourceFile())));
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
+        Ui.sortable(table, items);     // the refresh below would undo a sort of the plain list every second
         table.setPlaceholder(Ui.placeholder("No extensions loaded yet. Click 'Generate template' or 'Load' to add one."));
         table.getSelectionModel().selectedItemProperty().addListener((o, was, now) -> updateButtons());
         VBox.setVgrow(table, Priority.ALWAYS);

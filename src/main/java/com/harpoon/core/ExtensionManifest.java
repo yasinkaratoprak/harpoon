@@ -44,6 +44,8 @@ public final class ExtensionManifest {
         }
     }
 
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ExtensionManifest.class);
+
     private ExtensionManifest() {
     }
 
@@ -87,8 +89,13 @@ public final class ExtensionManifest {
                         e.path("enabled").asBoolean(false), caps, e.path("apiVersion").asInt(1), settings,
                         e.path("quarantineReason").asText("")));
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException e) {
             out.clear();
+            LOGGER.warn("{} could not be read", file, e);
+        } catch (RuntimeException e) {
+            out.clear();
+            // The next change writes a new manifest: keep the damaged one, with its paths, settings and approvals.
+            PrivateFiles.keepDamaged(file, LOGGER);
         }
         return out;
     }

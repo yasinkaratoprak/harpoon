@@ -167,7 +167,7 @@ public final class OAuth2TokenAcquirer implements SessionAction {
         if (rt != null) {
             try {
                 t = request(sender, refreshBody(rt));
-            } catch (OAuth2Exception e) {
+            } catch (IllegalStateException e) {     // refused, or an error page of a gateway instead of JSON
                 if (config.grant() != Grant.CLIENT_CREDENTIALS) {
                     throw e;
                 }

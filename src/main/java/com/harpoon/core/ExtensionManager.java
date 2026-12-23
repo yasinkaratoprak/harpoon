@@ -312,12 +312,21 @@ public final class ExtensionManager implements AutoCloseable {
         byte[] source = Files.readAllBytes(javaFile);     // okunan baytlar hem hash'lenir hem derlenir
         String hash = sha256(source);
         ExtensionManifest.Entry previous = manifestEntryFor(javaFile);
+        Map<String, String> settings = previous == null ? new LinkedHashMap<>() : new LinkedHashMap<>(previous.settings());
+        for (Slot s : slots) {
+            if (s.source != null && key(s.source).equals(key(javaFile))) {
+                synchronized (s.settings) {
+                    settings.putAll(s.settings);    // newer than the file, and there without a project too
+                }
+            }
+        }
         Slot slot = compile(javaFile, source, hash, true);
         approvals.approve(javaFile, hash);                // kullanıcının "Load" eylemi bu bilgisayardaki onaydır
         if (previous != null && previous.sha256().equals(hash)) {
             slot.approved.addAll(previous.approved());
-            slot.settings.putAll(previous.settings());
+            slot.approved.retainAll(slot.requested);
         }
+        slot.settings.putAll(settings);     // also after an edit; only the approvals belong to one version of the code
         unloaded.remove(key(javaFile));
         install(slot);
         persist();
@@ -383,6 +392,7 @@ public final class ExtensionManager implements AutoCloseable {
         try {
             Slot slot = compile(file, source, sha256(source), true);
             slot.approved.addAll(e.approved());
+            slot.approved.retainAll(slot.requested);    // the manifest is project data: it cannot grant more
             slot.settings.putAll(e.settings());
             unloaded.remove(key(file));
             install(slot);
@@ -536,6 +546,7 @@ public final class ExtensionManager implements AutoCloseable {
         try {
             Slot slot = compile(file, source, sha256(source), true);
             slot.approved.addAll(e.approved());
+            slot.approved.retainAll(slot.requested);    // the manifest is project data: it cannot grant more
             slot.settings.putAll(e.settings());
             unloaded.remove(k);
             unloadedState.remove(k);

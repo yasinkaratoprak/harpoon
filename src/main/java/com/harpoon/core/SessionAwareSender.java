@@ -120,8 +120,9 @@ public final class SessionAwareSender implements RequestSender, AutoCloseable {
         if (WITHOUT_RULES.get() != null) {
             return upstream.send(host, port, tls, requestWire);
         }
-        if (rules.rules().isEmpty()) {
-            // Hiç kural yoksa (proxy'nin olağan hâli) hiçbir kural tetiklenemez: ek iş parçacığı sıçraması yapma.
+        if (!requiresResponse(host)) {
+            // Bu host için kural yoksa hiçbir kural tetiklenemez: başka bir host'un macro'larıyla dolu olabilecek
+            // iş parçacığı havuzuna girmeden doğrudan gönder.
             return upstream.send(host, port, tls, requestWire);
         }
         // Kapsam kapısı için gönderen (Requester, Fuzzer, proxy ...) bu iş parçacığında bilinir; macro ve

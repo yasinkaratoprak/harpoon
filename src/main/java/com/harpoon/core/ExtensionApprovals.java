@@ -62,7 +62,7 @@ public final class ExtensionApprovals {
         return k != null && approved.contains(k);
     }
 
-    public void approve(Path source, String sha256) {
+    public synchronized void approve(Path source, String sha256) {
         String k = key(source, sha256);
         if (k == null || !approved.add(k) || file == null) {
             return;

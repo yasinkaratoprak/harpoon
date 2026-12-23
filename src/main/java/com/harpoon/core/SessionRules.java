@@ -38,6 +38,9 @@ public final class SessionRules {
     private volatile Runnable onChange = () -> { };
 
     public static final String SECRETS_FILE = "oauth2.secrets";
+
+    /** The secrets file exists but could not be opened when the project was. */
+    private volatile boolean secretsUnreadable;
     private static final String MACRO_HEADER = "## MACROS";
     private static final String RULE_HEADER = "## RULES";
     private static final String OAUTH2_HEADER = "## OAUTH2";
@@ -139,7 +142,9 @@ public final class SessionRules {
         if (file == null || !Files.isReadable(file)) {
             return sr;
         }
-        Map<String, String[]> secrets = readSecrets(file.resolveSibling(SECRETS_FILE));
+        Map<String, String[]> stored = readSecrets(file.resolveSibling(SECRETS_FILE));
+        sr.secretsUnreadable = stored == null;
+        Map<String, String[]> secrets = stored == null ? Map.of() : stored;
         try {
             List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
             int section = 0; // 0=yok, 1=macros, 2=rules, 3=oauth2
@@ -260,7 +265,7 @@ public final class SessionRules {
         }
     }
 
-    /** {@code name -> [clientSecret, refreshToken]}; missing or unreadable file = none. */
+    /** {@code name -> [clientSecret, refreshToken]}; missing or damaged file = none, {@code null} = no access. */
     private static Map<String, String[]> readSecrets(Path file) {
         Map<String, String[]> out = new LinkedHashMap<>();
         if (file == null || !Files.isRegularFile(file)) {
@@ -271,8 +276,12 @@ public final class SessionRules {
             root.properties().forEach(e -> out.put(e.getKey(), new String[]{
                     e.getValue().path("clientSecret").asText(""),
                     e.getValue().hasNonNull("refreshToken") ? e.getValue().get("refreshToken").asText() : null}));
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException e) {
+            LoggerFactory.getLogger(SessionRules.class).warn("{} could not be opened; it is left as it is", file, e);
+            return null;
+        } catch (RuntimeException e) {
             out.clear();
+            PrivateFiles.keepDamaged(file, LoggerFactory.getLogger(SessionRules.class));
         }
         return out;
     }
@@ -324,6 +333,9 @@ public final class SessionRules {
             }
             TextLines.write(file, lines);
             Path secretsFile = file.resolveSibling(SECRETS_FILE);
+            if (secretsUnreadable) {
+                return;     // it may be intact: what this session knows must not replace it
+            }
             if (secrets.isEmpty()) {
                 Files.deleteIfExists(secretsFile);
             } else {

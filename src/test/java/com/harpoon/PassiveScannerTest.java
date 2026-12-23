@@ -240,4 +240,14 @@ class PassiveScannerTest {
         assertFalse(issues == null);
         assertTrue(issues.isEmpty(), issues.toString());
     }
+
+    @Test
+    void anotherFormSentOverHttpDoesNotMakeThePasswordFormInsecure() {
+        String login = "<form action=\"https://a.example/login\"><input type=password name=p></form>";
+        String search = "<form action=\"http://a.example/search\"><input name=q></form>";
+        assertNull(severity(html(true, "200 OK", "", login + search), "Password form over HTTP"));
+        assertNull(severity(html(true, "200 OK", "", search + login), "Password form over HTTP"));
+        assertEquals(Severity.MEDIUM, severity(html(true, "200 OK", "", search
+                + login.replace("https:", "http:")), "Password form over HTTP"));
+    }
 }

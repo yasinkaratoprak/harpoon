@@ -159,6 +159,11 @@ public final class ScriptCompiler {
                 loadedClass = Class.forName(qualifiedName, true, loader);
             } catch (ClassNotFoundException e) {
                 throw new IllegalArgumentException("Failed to load the compiled class (" + qualifiedName + ").", e);
+            } catch (LinkageError e) {
+                // Mostly a static initialiser that threw: an Error would pass every caller's catch (Exception).
+                Throwable cause = e.getCause() == null ? e : e.getCause();
+                throw new IllegalArgumentException("Failed to initialise the extension class (" + qualifiedName
+                        + "): " + cause, e);
             }
             Object instance;
             try {

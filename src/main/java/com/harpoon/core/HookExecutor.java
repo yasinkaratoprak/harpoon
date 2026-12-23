@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Runs one extension's hooks on its own small, bounded pool of worker threads, with a deadline per call. Network
@@ -46,8 +47,12 @@ public final class HookExecutor implements AutoCloseable {
 
     public enum Kind { OK, TIMEOUT, REJECTED, FAILED }
 
-    /** How a call ended; {@code millis} is the time from submission to completion (or to the deadline). */
-    public record Outcome<T>(Kind kind, T value, Throwable error, long millis) {
+    /**
+     * How a call ended; {@code millis} is the time from submission to completion (or to the deadline). {@code crowded}
+     * marks a call that was rejected, or lost most of its deadline waiting for a worker, while other calls did finish:
+     * the extension works but got more traffic than its workers can take, which is not a failure of its code.
+     */
+    public record Outcome<T>(Kind kind, T value, Throwable error, long millis, boolean crowded) {
     }
 
     /** Point-in-time counters for the Extensions tab. */
@@ -66,6 +71,8 @@ public final class HookExecutor implements AutoCloseable {
     private final AtomicLong rejected = new AtomicLong();
     private final AtomicLong lastMillis = new AtomicLong();
     private final AtomicLong maxMillis = new AtomicLong();
+    /** When a call last finished in time (nanoTime), or null: with no recent one the workers are stuck, not busy. */
+    private final AtomicReference<Long> lastFinished = new AtomicReference<>();
 
     public HookExecutor(String name) {
         AtomicInteger n = new AtomicInteger();
@@ -85,37 +92,43 @@ public final class HookExecutor implements AutoCloseable {
         long start = System.nanoTime();
         CompletableFuture<Outcome<T>> out = new CompletableFuture<>();
         AtomicBoolean settled = new AtomicBoolean();   // whoever wins this decides the outcome
+        AtomicReference<Long> started = new AtomicReference<>();
         Future<?> running;
         try {
             running = pool.submit(() -> {
+                started.set(System.nanoTime());
                 try {
                     T value = task.call();
                     long ms = elapsed(start);
                     if (settled.compareAndSet(false, true)) {
                         completed.incrementAndGet();
+                        lastFinished.set(System.nanoTime());
                         timing(ms);
-                        out.complete(new Outcome<>(Kind.OK, value, null, ms));
+                        out.complete(new Outcome<>(Kind.OK, value, null, ms, false));
                     }
                 } catch (Throwable t) {
                     long ms = elapsed(start);
                     if (settled.compareAndSet(false, true)) {
                         failures.incrementAndGet();
                         timing(ms);
-                        out.complete(new Outcome<>(Kind.FAILED, null, t, ms));
+                        out.complete(new Outcome<>(Kind.FAILED, null, t, ms, false));
                     }
                 }
             });
         } catch (RejectedExecutionException e) {
             rejected.incrementAndGet();
-            out.complete(new Outcome<>(Kind.REJECTED, null, e, elapsed(start)));
+            out.complete(new Outcome<>(Kind.REJECTED, null, e, elapsed(start), finishedWithin(deadlineMs)));
             return out;
         }
         DEADLINES.schedule(() -> {
             if (settled.compareAndSet(false, true)) {
                 timeouts.incrementAndGet();
                 timing(deadlineMs);
+                Long began = started.get();
+                boolean waited = began == null || began - start > TimeUnit.MILLISECONDS.toNanos(deadlineMs) / 2;
+                boolean crowded = waited && finishedWithin(deadlineMs);
                 running.cancel(true);   // interrupt the worker: a sleeping or waiting hook gets its thread back
-                Outcome<T> timedOut = new Outcome<>(Kind.TIMEOUT, null, null, deadlineMs);
+                Outcome<T> timedOut = new Outcome<>(Kind.TIMEOUT, null, null, deadlineMs, crowded);
                 try {
                     COMPLETIONS.execute(() -> out.complete(timedOut));   // never run the caller's code on the timer
                 } catch (RejectedExecutionException e) {
@@ -129,6 +142,11 @@ public final class HookExecutor implements AutoCloseable {
     public Metrics metrics() {
         return new Metrics(calls.get(), completed.get(), failures.get(), timeouts.get(), rejected.get(),
                 pool.getQueue().size(), pool.getActiveCount(), lastMillis.get(), maxMillis.get());
+    }
+
+    private boolean finishedWithin(long millis) {
+        Long last = lastFinished.get();
+        return last != null && System.nanoTime() - last <= TimeUnit.MILLISECONDS.toNanos(millis);
     }
 
     private void timing(long ms) {

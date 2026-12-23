@@ -162,9 +162,14 @@ public final class HarImporter {
         boolean undeclared = authority != null && body.length > 0
                 && !hasHeader(message, "Content-Length") && !hasHeader(message, "Transfer-Encoding");
         if (decoded || undeclared) head.append("Content-Length: ").append(body.length).append("\r\n");
-        // Latin-1 keeps recorded bytes; text beyond it (a Turkish header or URL) would become '?', so that is UTF-8
-        Charset charset = head.chars().allMatch(c -> c <= 0xFF) ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8;
-        byte[] prefix = head.append("\r\n").toString().getBytes(charset);
+        var encoded = new java.io.ByteArrayOutputStream();
+        // Latin-1 keeps recorded bytes; text beyond it (a Turkish header or URL) would become '?', so that is UTF-8.
+        // Decided per line: a Unicode URL must not encode headers a second time that were exported byte by byte.
+        for (String part : head.append("\r\n").toString().split("(?<=\n)")) {
+            boolean latin1 = part.chars().allMatch(c -> c <= 0xFF);
+            encoded.writeBytes(part.getBytes(latin1 ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8));
+        }
+        byte[] prefix = encoded.toByteArray();
         byte[] out = Arrays.copyOf(prefix, prefix.length + body.length);
         System.arraycopy(body, 0, out, prefix.length, body.length); return out;
     }

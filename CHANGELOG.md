@@ -11,6 +11,21 @@ All notable changes to Harpoon are listed here. The format follows
 - Scan jobs and CLI plans can run the enabled custom checks (checkbox in the scan dialog, `"customChecks": true` on a scan step); active ones only when marked safe, on GET/HEAD, within the job's request budget.
 
 ### Fixed
+- OOB: a connection that never finishes its request no longer blocks other callbacks or the collector API.
+- OOB: DNS lookups with labels in front of the token (`$(whoami).<token>.<domain>`) are recorded and answered.
+- Extensions: an extension whose one hook always fails is quarantined even when its other hooks succeed, and a burst of parallel requests no longer quarantines a working one.
+- Extensions: a static initialiser that throws is reported as a load failure and no longer stops the other extensions from loading.
+- Extensions: reloading a file whose extension name changed replaces the old version instead of running both.
+- Extensions: the project's extension list stays complete when it is saved while extensions are still loading, and an extension still compiling when the project closes is not started.
+- OpenAPI: `deepObject` parameters without `explode`, 3.1 type lists such as `["array","null"]` and arrays in form bodies are serialized correctly.
+- Markdown reports: a line of equals signs in finding text no longer creates a heading.
+- Log and AI preview redaction masks long, heavily escaped values completely.
+- A CONNECT or SOCKS5 tunnel whose client sends nothing is closed after 30 seconds.
+- "Password form over HTTP" is no longer reported because of another form on the page.
+- Environment files that are only temporarily unreadable are left in place; changes are not saved until the project is opened again.
+- Requester collections: opening a new or old project file from two places at once no longer loses the saved collections of one of them.
+- HAR: header bytes survive export and import when the URL contains non-ASCII text.
+- Passive scans still queued are finished when the application closes, and clearing findings also drops queued ones.
 - The diagnostics log file is closed when the last engine using it closes, so a closed project folder can be moved or deleted on Windows.
 - A SQLite store whose database cannot be opened (for example a corrupt file) now closes the connection, so the file can be set aside.
 - Rule, note and scope files are written with LF line endings on every OS.

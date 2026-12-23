@@ -351,4 +351,34 @@ class RequesterCollectionsTest {
             assertTrue(files.anyMatch(f -> f.getFileName().toString().startsWith("requester.db.corrupt-")));
         }
     }
+
+    @Test
+    void openingAnOldFileSeveralTimesAtOnceUpgradesItOnce() throws Exception {
+        for (int round = 0; round < 10; round++) {
+            Path old = dir.resolve("old-" + round + ".db");
+            try (var db = java.sql.DriverManager.getConnection("jdbc:sqlite:" + old); var st = db.createStatement()) {
+                st.execute("PRAGMA journal_mode=WAL");
+                st.execute("CREATE TABLE collections(id INTEGER PRIMARY KEY, position INTEGER NOT NULL, name TEXT NOT NULL)");
+                st.execute("CREATE TABLE tabs(id INTEGER PRIMARY KEY, collection_id INTEGER NOT NULL, position INTEGER NOT NULL,"
+                        + " name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, tls INTEGER NOT NULL,"
+                        + " apply_session INTEGER NOT NULL, request BLOB NOT NULL)");
+                st.execute("INSERT INTO collections VALUES(1, 0, 'Old')");
+                st.execute("PRAGMA user_version=1");
+            }
+            var start = new java.util.concurrent.CountDownLatch(1);
+            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(6)) {
+                var opened = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+                for (int i = 0; i < 6; i++) {
+                    opened.add(pool.submit(() -> {
+                        start.await();
+                        return RequesterCollections.open(old).size();
+                    }));
+                }
+                start.countDown();
+                for (var size : opened) {
+                    assertEquals(1, size.get());
+                }
+            }
+        }
+    }
 }

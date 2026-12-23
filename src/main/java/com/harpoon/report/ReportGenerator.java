@@ -95,9 +95,15 @@ public final class ReportGenerator {
     private static String mdLine(String s) { return md(s.replace('\n', ' ')); }
     private static String md(String s) {
         StringBuilder out = new StringBuilder();
+        boolean lineStart = true;
         for (char c : s.toCharArray()) {
             if (c == '&') out.append("&amp;"); else if (c == '<') out.append("&lt;"); else if (c == '>') out.append("&gt;");
-            else { if ("\\`*_{}[]()#+-.!|~".indexOf(c) >= 0) out.append('\\'); out.append(c); }
+            else {
+                // "=" only matters at the start of a line, where a run of them makes the line above a heading.
+                if ("\\`*_{}[]()#+-.!|~".indexOf(c) >= 0 || c == '=' && lineStart) out.append('\\');
+                out.append(c);
+            }
+            lineStart = c == '\n' || lineStart && c == ' ';
         }
         return out.toString();
     }

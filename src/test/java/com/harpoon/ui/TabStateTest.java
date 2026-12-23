@@ -117,6 +117,16 @@ class TabStateTest {
 
     // ---- WebSocket ----
 
+    @Test
+    void forwardAllSendsTheEditedFrame() throws Exception {
+        assertFrameEditIsForwarded("Forward all");
+    }
+
+    @Test
+    void turningFrameInterceptOffSendsTheEditedFrame() throws Exception {
+        assertFrameEditIsForwarded("Frame intercept on");
+    }
+
     private void assertFrameEditIsForwarded(String control) throws Exception {
         WebSocketTab tab = fx(() -> new WebSocketTab(engine));
         TextArea editor = field(tab, "interceptEditor");
@@ -136,6 +146,25 @@ class TabStateTest {
         });
         assertEquals("edited", new String(first.get(10, TimeUnit.SECONDS), StandardCharsets.UTF_8));
         assertEquals("second", new String(second.get(10, TimeUnit.SECONDS), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void aFrameTooLongToShowCannotBeEdited() throws Exception {
+        WebSocketTab tab = fx(() -> new WebSocketTab(engine));
+        TextArea editor = field(tab, "interceptEditor");
+        fx(() -> {
+            ((ToggleButton) field(tab, "interceptToggle")).fire();
+            return null;
+        });
+        engine.wsIntercept.submit(1, "C2S", "TEXT", "x".repeat(500_000).getBytes(StandardCharsets.UTF_8));
+        engine.wsIntercept.submit(1, "C2S", "TEXT", "short".getBytes(StandardCharsets.UTF_8));
+        await("both frames", () -> tab.getText().equals("WebSocket (2)"));
+        assertFalse(fx(editor::isEditable), "an edit would forward the cut text");
+        fx(() -> {
+            ((Button) field(tab, "forward")).fire();
+            return null;
+        });
+        assertTrue(fx(editor::isEditable));
     }
 
     // ---- Scans ----

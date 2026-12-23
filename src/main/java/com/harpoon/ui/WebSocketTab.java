@@ -106,6 +106,9 @@ final class WebSocketTab extends Tab {
 
         interceptToggle.setOnAction(a -> {
             boolean enabled = interceptToggle.isSelected();
+            if (!enabled && currentHeld != null) {
+                currentHeld.forward(editedPayload());   // switching off releases what is still held, unedited
+            }
             engine.wsIntercept.setEnabled(enabled);
             interceptToggle.setText(enabled ? "Frame intercept on" : "Frame intercept off");
             if (enabled) {
@@ -127,13 +130,7 @@ final class WebSocketTab extends Tab {
         });
         forward.setOnAction(a -> {
             if (currentHeld != null) {
-                // Kullanıcı editörde hiçbir değişiklik yapmadıysa orijinal baytları birebir koru
-                // (aksi halde binary frame'ler, kontrol baytları ve >400K metinler Ui.clip/asText
-                // dönüşümü yüzünden bozulurdu).
-                byte[] out = heldEdited
-                        ? interceptEditor.getText().getBytes(StandardCharsets.UTF_8)
-                        : currentHeld.payload;
-                currentHeld.forward(out);
+                currentHeld.forward(editedPayload());
                 nextHeld();
             }
         });
@@ -237,12 +234,20 @@ final class WebSocketTab extends Tab {
 
     private void releaseAll() {
         if (currentHeld != null) {
-            currentHeld.forward(currentHeld.payload);
+            currentHeld.forward(editedPayload());
             currentHeld = null;
         }
         Held held;
         while ((held = heldFrames.poll()) != null) held.forward(held.payload);
         nextHeld();
+    }
+
+    /** The bytes to forward for the frame in the editor. */
+    private byte[] editedPayload() {
+        // Kullanıcı editörde hiçbir değişiklik yapmadıysa orijinal baytları birebir koru
+        // (aksi halde binary frame'ler, kontrol baytları ve >400K metinler Ui.clip/asText
+        // dönüşümü yüzünden bozulurdu).
+        return heldEdited ? interceptEditor.getText().getBytes(StandardCharsets.UTF_8) : currentHeld.payload;
     }
 
     private void nextHeld() {
@@ -253,11 +258,13 @@ final class WebSocketTab extends Tab {
         forward.setDisable(!has);
         drop.setDisable(!has);
         forwardAll.setDisable(!has);
-        interceptEditor.setEditable(has);
         suppressHeldListener = true;
         heldEdited = false;
-        interceptEditor.setText(has ? Ui.clip(new WsFrame(0, currentHeld.connectionId, 0,
-                currentHeld.direction, currentHeld.opcode, currentHeld.payload).asText()) : "");
+        String payload = has ? new WsFrame(0, currentHeld.connectionId, 0,
+                currentHeld.direction, currentHeld.opcode, currentHeld.payload).asText() : "";
+        String shown = Ui.clip(payload);
+        interceptEditor.setText(shown);
+        interceptEditor.setEditable(has && shown.equals(payload));  // an edit of a cut text would forward the cut
         suppressHeldListener = false;
         updateInterceptInfo();
     }

@@ -64,8 +64,8 @@ class CodeGeneratorsTest {
         assertFalse(ps.contains("-Body"), ps);
 
         String curl = Ui.toCurl(e);
-        assertTrue(curl.startsWith("curl -i -s -k -X 'GET' 'https://example.com/api/items?x=1'"), curl);
-        assertFalse(curl.contains("--data-binary"), curl);
+        assertTrue(curl.startsWith("curl -i -s -k -g --path-as-is -X 'GET' 'https://example.com/api/items?x=1'"), curl);
+        assertFalse(curl.contains("--data-"), curl);
     }
 
     @Test
@@ -75,7 +75,7 @@ class CodeGeneratorsTest {
         assertTrue(Ui.toPython(e).contains("    data=\"{\\\"name\\\":\\\"Ada\\\"}\","), Ui.toPython(e));
         assertTrue(Ui.toJavaScript(e).contains("body: \"{\\\"name\\\":\\\"Ada\\\"}\","), Ui.toJavaScript(e));
         assertTrue(Ui.toPowerShell(e).contains("-Body '{\"name\":\"Ada\"}'"), Ui.toPowerShell(e));
-        assertTrue(Ui.toCurl(e).contains("--data-binary '{\"name\":\"Ada\"}'"), Ui.toCurl(e));
+        assertTrue(Ui.toCurl(e).contains("--data-raw '{\"name\":\"Ada\"}'"), Ui.toCurl(e));
         assertTrue(Ui.toPython(e).contains("\"Content-Type\": \"application/json\""), Ui.toPython(e));
         assertFalse(Ui.toPython(e).contains("Content-Length"), Ui.toPython(e));
     }

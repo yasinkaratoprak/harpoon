@@ -138,13 +138,16 @@ final class Ui {
         return new CodeRequest(method, url, List.copyOf(headers), body == null || body.length == 0 ? null : body);
     }
 
+    /** -g and --path-as-is: curl sends the URL as captured, without expanding [] and {} or resolving dot segments. */
+    private static final String CURL = "curl -i -s -k -g --path-as-is ";
+
     /** Bir trafik kaydını terminalde çalıştırılabilir tek satırlık/çok satırlık cURL komutuna dönüştürür. */
     static String toCurl(Entry e) {
         if (e == null) {
             return "";
         }
         if (e.request() == null || e.request().length == 0) {
-            return "curl -i -s -k " + shellQuote(entryUrl(e));
+            return CURL + shellQuote(entryUrl(e));
         }
         CodeRequest r = codeRequest(e);
         StringBuilder sb = new StringBuilder();
@@ -153,13 +156,26 @@ final class Ui {
             sb.append("# PLACEHOLDER: binary body (").append(r.body().length)
                     .append(" bytes) is not inlined; save it to body.bin first\n");
         }
-        sb.append("curl -i -s -k -X ").append(shellQuote(r.method()));
+        // curl reads -H '@name' as a file of headers and has no way to escape it. The name is not repeated in the
+        // comment: a shell without interactive comments would run it.
+        List<HttpParts.NameValue> headers = r.headers().stream().filter(h -> !h.name().startsWith("@")).toList();
+        if (headers.size() < r.headers().size()) {
+            sb.append("# NOTE: a header whose name starts with @ is left out, curl would read a file\n");
+        }
+        // With -X HEAD curl waits for a body that never comes; -I does not, but curl refuses it together with a body.
+        boolean head = "HEAD".equals(r.method()) && r.body() == null;
+        sb.append(CURL).append(head ? "-I" : "-X " + shellQuote(r.method()));
         sb.append(' ').append(shellQuote(r.url()));
-        for (HttpParts.NameValue h : r.headers()) {
-            sb.append(" \\\n  -H ").append(shellQuote(h.name() + ": " + h.value()));
+        for (HttpParts.NameValue h : headers) {
+            // "Name:" would remove the header; "Name;" is curl's form for an empty value.
+            sb.append(" \\\n  -H ").append(shellQuote(h.value().isEmpty() ? h.name() + ";" : h.name() + ": " + h.value()));
         }
         if (r.body() != null) {
-            sb.append(" \\\n  --data-binary ").append(text == null ? "@body.bin" : shellQuote(text));
+            if (headers.stream().noneMatch(h -> h.name().equalsIgnoreCase("Content-Type"))) {
+                sb.append(" \\\n  -H 'Content-Type:'");   // the request had none: stops curl from adding its own
+            }
+            // --data-raw, because --data-binary reads a text that starts with '@' as a file name.
+            sb.append(" \\\n  ").append(text == null ? "--data-binary @body.bin" : "--data-raw " + shellQuote(text));
         }
         return sb.toString();
     }

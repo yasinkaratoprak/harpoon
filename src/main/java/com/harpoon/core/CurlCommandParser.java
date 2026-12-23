@@ -116,7 +116,8 @@ public final class CurlCommandParser {
             throw new IllegalArgumentException("cURL command is too large (maximum 400000 characters)");
         }
 
-        List<Token> tokens = tokenize(command);
+        // Harpoon's own export may start with "# ..." comment lines. Possessive, so many of them need no deep stack.
+        List<Token> tokens = tokenize(command.replaceFirst("\\A(?:\\s*+#[^\\n]*+\\n)++", ""));
         if (tokens.isEmpty() || !isCurlCommand(tokens.get(0).value())) {
             throw new IllegalArgumentException("Input must start with curl");
         }
@@ -172,11 +173,19 @@ public final class CurlCommandParser {
         boolean compressed;
         boolean head;
         boolean get;
+        boolean noContentType;
 
         void apply(String flag, String value) {
             switch (flag) {
                 case "-X", "--request" -> method = requireTokenValue(flag, value).toUpperCase(Locale.ROOT);
-                case "-H", "--header" -> headers.add(parseHeader(value));
+                case "-H", "--header" -> {
+                    // curl's "Name:" removes a header it would add itself; only Content-Type is added here unasked.
+                    if ("content-type:".equalsIgnoreCase(value.trim())) {
+                        noContentType = true;
+                    } else {
+                        headers.add(parseHeader(value));
+                    }
+                }
                 case "-d", "--data", "--data-ascii", "--data-raw", "--data-binary" -> {
                     // curl reads "@name" as a file for every data option except --data-raw.
                     if (!"--data-raw".equals(flag) && value.startsWith("@")) {
@@ -245,7 +254,7 @@ public final class CurlCommandParser {
             if (referer != null && !referer.isEmpty() && !hasHeader(headers, "Referer")) {
                 headers.add(new Header("Referer", referer));
             }
-            if (hasFormData && !get && !hasHeader(headers, "Content-Type")) {
+            if (hasFormData && !get && !noContentType && !hasHeader(headers, "Content-Type")) {
                 headers.add(new Header("Content-Type", "application/x-www-form-urlencoded"));
             }
             if (compressed && !hasHeader(headers, "Accept-Encoding")) {

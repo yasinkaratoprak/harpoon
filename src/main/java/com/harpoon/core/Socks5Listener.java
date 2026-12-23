@@ -121,11 +121,27 @@ final class Socks5Listener {
 
     /** Waits for the first byte of the tunnel: a TLS handshake record (0x16) or anything else (plain HTTP). */
     static final class Sniff extends ByteToMessageDecoder {
+        /** A client that opens a tunnel and then sends nothing must not hold its connection forever. */
+        private static final long FIRST_BYTE_SECONDS = 30;
+
         private final Consumer<Boolean> tls, plain;
+        private java.util.concurrent.Future<?> timeout;
 
         Sniff(Consumer<Boolean> tls, Consumer<Boolean> plain) {
             this.tls = tls;
             this.plain = plain;
+        }
+
+        @Override
+        public void handlerAdded(ChannelHandlerContext ctx) {
+            timeout = ctx.executor().schedule(() -> {
+                ctx.close();
+            }, FIRST_BYTE_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+        }
+
+        @Override
+        protected void handlerRemoved0(ChannelHandlerContext ctx) {
+            timeout.cancel(false);
         }
 
         @Override

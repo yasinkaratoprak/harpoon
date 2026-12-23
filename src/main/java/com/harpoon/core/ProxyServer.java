@@ -585,7 +585,14 @@ public final class ProxyServer implements AutoCloseable {
                     // Düşürülen istek: kayıt yukarıda (recordDropped) zaten yapıldı, sadece bağlantıyı kes.
                     ctx.close();
                 } else {
-                    var response = RawHttp.parseResponse(res);
+                    FullHttpResponse response;
+                    try {
+                        response = RawHttp.parseResponse(res);
+                    } catch (RuntimeException unreadable) { // a rule, an extension or an edit broke the status line
+                        respond(ctx, HttpResponseStatus.BAD_GATEWAY, "Harpoon proxy error: the response cannot be sent ("
+                                + rootMessage(unreadable) + ")", false);
+                        return;
+                    }
                     var f = ctx.writeAndFlush(response);
                     f.addListener(keepAlive ? thenNext(ctx) : io.netty.channel.ChannelFutureListener.CLOSE);
                 }

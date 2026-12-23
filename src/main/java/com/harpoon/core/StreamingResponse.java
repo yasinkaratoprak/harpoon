@@ -17,6 +17,13 @@ final class StreamingResponse {
     interface Sink { CompletionStage<Void> write(HttpObject object); }
     static CompletableFuture<BodyStore.Stored> send(EventLoopGroup group, ProxyHandler proxy, NetworkControls network, java.util.function.Function<SocketChannel, io.netty.handler.ssl.SslHandler> tlsHandler,
             String host, int port, boolean tls, byte[] wire, BodyStore.Capture capture, Sink sink) {
+        FullHttpRequest request;
+        try {
+            request = RawHttp.parseRequest(wire);
+        } catch (RuntimeException unsendable) { // a rule can break the request line: answered as an error, never connected
+            Thread.ofVirtual().name("body-capture-close").start(() -> { try { capture.close(); } catch (IOException ignored) { } });
+            return CompletableFuture.failedFuture(unsendable);
+        }
         CompletableFuture<BodyStore.Stored> result = new CompletableFuture<>();
         var workers = Executors.newVirtualThreadPerTaskExecutor();
         final class State {
@@ -91,9 +98,8 @@ final class StreamingResponse {
             });
         var connected = network.connect(bootstrap, host, port, proxy != null);
         connected.addListener(f -> {
-            if (!f.isSuccess()) result.completeExceptionally(f.cause());
+            if (!f.isSuccess()) { request.release(); result.completeExceptionally(f.cause()); }
             else {
-                var request = RawHttp.parseRequest(wire);
                 // Dedicated stream; no hidden automatic replay and no cross-request pooling. The request goes as the
                 // aggregate path sends it (no injected "Connection: close", which servers echo and which would then
                 // close the browser's keep-alive connection too); this connection is closed when the stream ends.

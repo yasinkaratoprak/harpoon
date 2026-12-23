@@ -76,6 +76,16 @@ class StreamingEdgeCasesTest {
         }
     }
 
+    @Test
+    void aRequestARuleMadeUnsendableIsAnsweredWith502() throws Exception {
+        assertRuleGives502(new RewriteRule(true, RewriteRule.Target.REQUEST, "GET /broken HTTP/1.1", "GET"));
+    }
+
+    @Test
+    void aResponseARuleMadeUnreadableIsAnsweredWith502() throws Exception {
+        assertRuleGives502(new RewriteRule(true, RewriteRule.Target.RESPONSE, "HTTP/1.1 200 OK", "nonsense"));
+    }
+
     private void assertRuleGives502(RewriteRule rule) throws Exception {
         try (ProxyFixture f = new ProxyFixture(dir, ProxyFixture.answer(EMPTY_OK))) {
             f.engine.rewriteRules.add(rule);

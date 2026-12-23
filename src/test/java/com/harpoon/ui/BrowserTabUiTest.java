@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -297,6 +298,55 @@ class BrowserTabUiTest {
         waitFor(() -> fx(status::getText).startsWith("Not changed"));
         assertEquals("edited \"value\"", chromium.localStorage.get("token"));
         assertTrue(fx(status::getText).contains("somewhere-else"), fx(status::getText));
+    }
+
+    @Test
+    void theStatePaneActsOnlyOnWhatItShows() throws Exception {
+        chromium.localStorage.put("token", "secret-token-value");
+        tab.refreshTargets().get(15, TimeUnit.SECONDS);
+        TableView<CdpTargets.Target> targetTable = field(tab, "targetTable");
+        fx(() -> { targetTable.getSelectionModel().select(0); return null; });
+        tab.attachSelected().get(20, TimeUnit.SECONDS);
+        BrowserStatePane pane = tab.statePane;
+        waitFor(() -> fx(() -> pane.tabs.getValue() != null));
+        Label status = field(pane, "status");
+        TextField value = field(pane, "sValue");
+        fx(pane::refresh).get(10, TimeUnit.SECONDS);
+        waitFor(() -> fx(() -> pane.storage.getItems().size() == 1));
+
+        fx(() -> { pane.storage.getSelectionModel().select(0); return null; });
+        assertEquals("secret-token-value", fx(value::getText));
+        assertFalse(fx(value::isVisible), "a selected row does not show its value while values are masked");
+
+        javafx.scene.control.Button clear = button(pane, "Clear area…");
+        Platform.runLater(clear::fire);
+        waitFor(() -> fx(() -> confirmation() != null));
+        chromium.pageOrigin = "https://somewhere-else.example";   // the tab moved on, and is read again behind the question
+        fx(() -> { status.setText(""); return null; });
+        fx(pane::refresh).get(10, TimeUnit.SECONDS);
+        waitFor(() -> fx(status::getText).contains("cookie(s)"));
+        fx(() -> { ((javafx.scene.control.Button) confirmation().lookupButton(javafx.scene.control.ButtonType.OK)).fire(); return null; });
+        waitFor(() -> fx(status::getText).startsWith("Not cleared"));
+        assertEquals("secret-token-value", chromium.localStorage.get("token"));
+
+        CompletableFuture<Void> late = fx(() -> {
+            var reading = pane.refresh();
+            pane.tabs.setValue(null);     // another tab is chosen before the answer is there
+            return reading;
+        });
+        late.get(10, TimeUnit.SECONDS);
+        fx(() -> null);
+        assertEquals(0, fx(() -> pane.storage.getItems().size()), "the state of the tab chosen before is not shown");
+        assertEquals("", fx(value::getText));
+    }
+
+    private static javafx.scene.control.DialogPane confirmation() {
+        for (javafx.stage.Window w : javafx.stage.Window.getWindows()) {
+            if (w.isShowing() && w.getScene() != null && w.getScene().getRoot() instanceof javafx.scene.control.DialogPane d) {
+                return d;
+            }
+        }
+        return null;
     }
 
     @Test

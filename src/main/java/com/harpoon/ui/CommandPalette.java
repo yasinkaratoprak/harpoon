@@ -118,6 +118,9 @@ final class CommandPalette {
         }
         query.clear();
         refresh();
+        if (stage != null) {
+            stage.getScene().setRoot(new Region());     // a node can be the root of one scene only
+        }
         stage = new Stage(StageStyle.UTILITY);
         stage.setTitle("Command palette");
         stage.initModality(Modality.APPLICATION_MODAL);

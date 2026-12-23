@@ -37,6 +37,7 @@ import javafx.stage.Stage;
 
 import java.io.File;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -249,7 +250,7 @@ final class ChecklistTab extends Tab {
 
     private void applyFilter() {
         String cat = categoryFilter.getValue();
-        String q = filterField.getText().trim().toLowerCase();
+        String q = filterField.getText().trim().toLowerCase(Locale.ROOT);
         boolean allCats = cat == null || "All Categories".equals(cat);
         filteredItems.setPredicate(it -> {
             if (!allCats && !Objects.equals(it.getCategory(), cat)) {
@@ -258,11 +259,11 @@ final class ChecklistTab extends Tab {
             if (q.isEmpty()) {
                 return true;
             }
-            return it.getId().toLowerCase().contains(q)
-                    || it.getTitle().toLowerCase().contains(q)
-                    || it.getCategory().toLowerCase().contains(q)
-                    || it.getNote().toLowerCase().contains(q)
-                    || it.linkedHistoryIdsDisplay().toLowerCase().contains(q);
+            return it.getId().toLowerCase(Locale.ROOT).contains(q)
+                    || it.getTitle().toLowerCase(Locale.ROOT).contains(q)
+                    || it.getCategory().toLowerCase(Locale.ROOT).contains(q)
+                    || it.getNote().toLowerCase(Locale.ROOT).contains(q)
+                    || it.linkedHistoryIdsDisplay().toLowerCase(Locale.ROOT).contains(q);
         });
         updateProgress();
     }
@@ -298,6 +299,11 @@ final class ChecklistTab extends Tab {
         detailCategory.setText("Category: " + it.getCategory());
         statusCombo.setValue(it.getStatus());
         noteArea.setText(it.getNote());
+        showLinks(it);
+    }
+
+    /** Only the links: the note may hold text that is not saved yet. */
+    private void showLinks(ChecklistItem it) {
         linkedIdsLabel.setText("Linked history entries: " + it.linkedHistoryIdsDisplay());
         clearIdsBtn.setDisable(it.getLinkedHistoryIds().isEmpty());
         viewHistoryBtn.setDisable(it.getLinkedHistoryIds().isEmpty());
@@ -308,7 +314,7 @@ final class ChecklistTab extends Tab {
         if (it != null && status != null) {
             it.setStatus(status);
             table.refresh();
-            showDetail(it);
+            statusCombo.setValue(status);
             updateProgress();
             checklist.notifyChanged();
         }
@@ -335,7 +341,7 @@ final class ChecklistTab extends Tab {
         }
         if (modified) {
             table.refresh();
-            showDetail(it);
+            showLinks(it);
             checklist.notifyChanged();
         }
     }
@@ -399,7 +405,7 @@ final class ChecklistTab extends Tab {
         if (it.addLinkedHistoryId(id)) {
             table.refresh();
             if (table.getSelectionModel().getSelectedItem() == it) {
-                showDetail(it);
+                showLinks(it);
             }
             checklist.notifyChanged();
             return true;
@@ -412,7 +418,7 @@ final class ChecklistTab extends Tab {
         if (it != null && !it.getLinkedHistoryIds().isEmpty()) {
             it.setLinkedHistoryIds(List.of());
             table.refresh();
-            showDetail(it);
+            showLinks(it);
             checklist.notifyChanged();
         }
     }

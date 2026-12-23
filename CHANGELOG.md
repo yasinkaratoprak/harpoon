@@ -73,6 +73,11 @@ All notable changes to Harpoon are listed here. The format follows
 - HAR import: decoded request bodies are no longer sent with the `Content-Encoding`, `Transfer-Encoding` and length of the encoded ones, IPv6 hosts match recorded ones, and `http/1.1` is written as `HTTP/1.1`. URLs of IPv6 hosts are shown and exported with brackets.
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
+- The command palette opens more than once per session.
+- WebSocket replay never sends a second close frame, also when the server answers the first one at once.
+- Checklist: changing the status or the linked entries keeps a note that is not saved yet, and the filter works in Turkish.
+- Findings: the same CWE or OWASP category can be given to several findings in a row.
+- Browser state: "Clear area" clears only the origin named in the question, a late answer is not shown for another tab, and selecting a row no longer reveals a masked value.
 - The diagnostics log works in folders with `%` in their name, and masks tokens with long (RSA) signatures.
 - A backup no longer locks the project while it starts, which could lose History entries on a slow disk.
 - Clear history removes the stored bodies on Windows also while one of them is open, and reading an entry just before it no longer fails.

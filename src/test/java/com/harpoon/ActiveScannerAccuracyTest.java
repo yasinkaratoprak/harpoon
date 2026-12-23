@@ -20,6 +20,7 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.UnaryOperator;
 
@@ -82,6 +83,36 @@ class ActiveScannerAccuracyTest {
         Issue i = reflection(scan("/json?q=shoes"));
         assertEquals(Severity.LOW, i.severity(), i.detail());
         assertTrue(i.detail().contains("application/json"), i.detail());
+    }
+
+    // ---- directory traversal ----
+
+    @Test
+    void aFileReadOutsideTheDirectoryIsFound() throws Exception {
+        // A download script that joins the value to its folder: it serves /etc/passwd only when asked for it.
+        page("/download", "text/plain", q -> q.startsWith("../") && q.endsWith("/etc/passwd")
+                ? "root:x:0:0:root:/root:/bin/sh\n" : q.equals("report.pdf") ? "the report" : "no such file");
+        List<Issue> issues = scan("/download?q=report.pdf");
+        assertTrue(issues.stream().anyMatch(i -> i.title().equals("Directory traversal indicator: q")
+                && i.severity() == Severity.HIGH), issues.toString());
+    }
+
+    @Test
+    void aPageThatTreatsAnyUnknownValueTheSameIsNotTraversal() throws Exception {
+        // Anything that is not a known section falls back to an empty list, with status 200.
+        page("/articles", "text/html", q -> q.equals("news/today")
+                ? "<ul>" + "<li>article</li>".repeat(20) + "</ul>" : "<ul></ul>");
+        List<Issue> issues = scan("/articles?q=news/today");
+        assertTrue(issues.stream().noneMatch(i -> i.title().toLowerCase(Locale.ROOT).contains("directory traversal")),
+                issues.toString());
+    }
+
+    @Test
+    void aDirectoryListingReachedOnlyByTraversalIsStillReported() throws Exception {
+        page("/browse", "text/html", q -> q.startsWith("../../") ? "<pre>" + "bin etc home ".repeat(20) + "</pre>"
+                : "<pre>a.txt</pre>");
+        List<Issue> issues = scan("/browse?q=docs/");
+        assertTrue(issues.stream().anyMatch(i -> i.title().startsWith("Possible directory traversal")), issues.toString());
     }
 
     // ---- which parameter is probed ----

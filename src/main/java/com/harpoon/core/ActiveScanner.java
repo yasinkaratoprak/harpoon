@@ -47,7 +47,7 @@ import java.util.regex.Pattern;
  * <p><b>İstek bütçesi (belgelenmiş).</b> Taban çizgisi bir kez gönderilir ve tüm kontrollerce paylaşılır.
  * Her farksal kontrol en fazla {@value DifferentialProbe#DEFAULT_ROUNDS} karışık sıralı kontrol/mutasyon turu
  * çalıştırır, ama ilk turda sinyal yoksa orada durur: sinyalsiz (olağan) durumda kontrol başına 2 istek, sinyal
- * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 2–6
+ * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 6–11
  * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 2–6 (yalnız URL benzeri parametreler), OOB 1 istek;
  * kayıt başına ayrıca CORS 2–6 ve Host 2–6 istek. Toplam, {@link ScanSafety} tarafından kayıt başına
  * {@value #MAX_REQUESTS_PER_ENTRY} istekte sabitlenir; tavana ulaşılırsa o kayıt için tarama durur.
@@ -102,6 +102,9 @@ public final class ActiveScanner {
     /** Dizin gezinmede sızan sistem dosyalarına işaret eden klasik içerik izleri. */
     private static final List<String> TRAVERSAL_CONTENT_MARKERS = List.of(
             "root:x:0:0:", "daemon:x:", "[extensions]", "[fonts]", "[boot loader]");
+
+    /** World-readable files whose content {@link #TRAVERSAL_CONTENT_MARKERS} recognises. */
+    private static final List<String> SYSTEM_FILES = List.of("etc/passwd", "windows/win.ini");
 
     /** Parametrenin bir URL/hedef taşıdığına işaret eden, OOB kontrolünü tetikleyen ipuçları. */
     private static final String[] OOB_HINTS = {
@@ -461,8 +464,21 @@ public final class ActiveScanner {
         }
         String[] trace = new String[1];     // analizörün bulduğu sistem dosyası izi (yoksa null)
         ProbeResult r = c.diff().run(c.entry().host(), c.baseSample(), null,
-                () -> probe.with(original), () -> probe.with("../../../../" + original), traversalAnalyzer(trace));
-        if (!r.worthReporting()) {
+                () -> probe.with(original), () -> probe.with("../../../../" + original), traversalAnalyzer(trace, true));
+        // The value's own file name does not exist up there, so ask for a file that does (read only, one per OS).
+        for (String file : SYSTEM_FILES) {
+            if (r.worthReporting() && trace[0] != null) {
+                break;
+            }
+            String[] fileTrace = new String[1];
+            ProbeResult f = c.diff().run(c.entry().host(), c.baseSample(), null, () -> probe.with(original),
+                    () -> probe.with("../../../../../../../../" + file), traversalAnalyzer(fileTrace, false));
+            if (f.worthReporting()) {
+                r = f;
+                trace[0] = fileTrace[0];
+            }
+        }
+        if (!r.worthReporting() || trace[0] == null && anyUnknownValueDoesTheSame(c, original, probe, r)) {
             return;
         }
         if (trace[0] != null && r.confirmed()) {
@@ -481,11 +497,32 @@ public final class ActiveScanner {
     }
 
     /**
+     * A changed 2xx page proves nothing when a value that is merely wrong changes it the same way (a soft 404, an
+     * empty result list). The comparison value has the length of the traversal one, so an echo does not matter.
+     */
+    private boolean anyUnknownValueDoesTheSame(Ctx c, String original, Probe probe, ProbeResult traversal) {
+        byte[] req = probe.with("xq/xq/xq/xq/" + original);
+        if (req == null) {
+            return false;
+        }
+        try {
+            ScanSafety.Timed o = sendOnce(c.safety(), c.entry(), req);
+            return !DifferentialProbe.differs(
+                    DifferentialProbe.baselineSample(req, evidenceResponse(traversal, "mutation"), 0),
+                    DifferentialProbe.baselineSample(req, o.response(), o.millis()), 0.2);
+        } catch (CancellationException stop) {
+            throw stop;
+        } catch (RuntimeException e) {
+            return true;    // not comparable, so the change is not evidence
+        }
+    }
+
+    /**
      * Dizin gezinme karar kuralı. Önce sistem dosyası içerik izi (mutasyonda var; taban ve kontrolde yok), yoksa
      * yanıt biçimi farkı: mutasyon 2xx dönmeli ve tabandan belirgin biçimde ayrılmalı (durum ya da gövde boyutu
      * %50'den fazla), kontrol ise tabanla aynı kalmalı — kendiliğinden değişen dinamik sayfa bulgu üretmez.
      */
-    private static DifferentialProbe.Analyzer traversalAnalyzer(String[] traceResult) {
+    private static DifferentialProbe.Analyzer traversalAnalyzer(String[] traceResult, boolean judgeShape) {
         return ctx -> {
             traceResult[0] = null;
             String baseLower = ctx.baseline().body().toLowerCase(Locale.ROOT);
@@ -502,6 +539,9 @@ public final class ActiveScanner {
                         allHit ? ProbeResult.Verdict.CONFIRMED : ProbeResult.Verdict.CANDIDATE,
                         "a system file content marker ('" + trace + "') appeared only under the traversal sequence")
                         .withProof(null, hits.get(0));
+            }
+            if (!judgeShape) {
+                return DifferentialProbe.Decision.of(ProbeResult.Verdict.INCONCLUSIVE, "no system file content");
             }
             DifferentialProbe.Sample base = ctx.baseline();
             List<DifferentialProbe.Sample> changed = ctx.treatments().stream()

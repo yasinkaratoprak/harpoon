@@ -291,4 +291,19 @@ class HistoryStoreTest {
             assertEquals("/47", store.pageNewest(Long.MAX_VALUE, 1, null, false).join().getFirst().path());
         }
     }
+
+    @Test
+    void anErrorInOneOperationDoesNotStopTheOnesBehindIt(@TempDir Path dir) throws Exception {
+        try (HistoryStore store = new HistoryStore(dir.resolve("history.db"))) {
+            var queued = new java.util.concurrent.CountDownLatch(1);
+            store.setBeforeClear(() -> assertTrue(queued.await(30, java.util.concurrent.TimeUnit.SECONDS)));
+            store.clear();      // holds the writer until both operations are queued
+            store.add(new Entry(0, 1, false, "h", 80, "GET", "/", 200, new byte[]{1}, null, 1), e -> {
+                throw new StackOverflowError("listener");
+            });
+            var count = store.count(null);
+            queued.countDown();
+            assertEquals(1, count.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
 }

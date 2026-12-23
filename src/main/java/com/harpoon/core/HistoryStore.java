@@ -87,6 +87,8 @@ public final class HistoryStore implements AutoCloseable {
                 result.complete(read.apply(db));
             } catch (RuntimeException e) {
                 result.completeExceptionally(e.getCause() instanceof SQLException se ? se : e);
+            } catch (Error e) {     // a body that does not fit in memory, say: the caller must not wait forever
+                result.completeExceptionally(e);
             }
         }
     }
@@ -449,42 +451,44 @@ public final class HistoryStore implements AutoCloseable {
     }
 
     private void drainOps() {
-        try {
-            while (true) {
-                Object op;
-                while ((op = ops.poll()) != null) {
-                    if (op instanceof PendingAdd first) {
-                        List<PendingAdd> batch = new ArrayList<>();
-                        batch.add(first);
-                        long bytes = first.entry().heldBytes();
-                        while (batch.size() < MAX_BATCH_SIZE && bytes < MAX_BATCH_BYTES && ops.peek() instanceof PendingAdd) {
-                            Object next = ops.poll();
-                            if (next instanceof PendingAdd pa) {
-                                batch.add(pa);
-                                bytes += pa.entry().heldBytes();
-                            }
-                        }
-                        insertBatch(batch);
-                    } else if (op instanceof ClearOp clear) {
-                        try { beforeClear.run(); executeClear(); clear.result().complete(null); }
-                        catch (Exception ex) { clear.result().completeExceptionally(ex); }
-
-                    } else if (op instanceof LoadAllOp loadOp) {
-                        executeLoadAll(loadOp.result());
-                    } else if (op instanceof ReadOp<?> readOp) {
-                        readOp.run(db);
-                    } else if (op instanceof MigrateOp) {
-                        migrate();
-                    }
-                }
-                drainScheduled.set(false);
-                if (ops.isEmpty() || !drainScheduled.compareAndSet(false, true)) {
-                    return;
+        while (true) {
+            Object op;
+            while ((op = ops.poll()) != null) {
+                try {
+                    run(op);
+                } catch (Throwable t) {     // the operations behind it still have to run
+                    LOGGER.error("HistoryStore: a background operation failed", t);
                 }
             }
-        } catch (Throwable t) {
             drainScheduled.set(false);
-            LOGGER.error("HistoryStore: background drain failed", t);
+            if (ops.isEmpty() || !drainScheduled.compareAndSet(false, true)) {
+                return;
+            }
+        }
+    }
+
+    private void run(Object op) {
+        if (op instanceof PendingAdd first) {
+            List<PendingAdd> batch = new ArrayList<>();
+            batch.add(first);
+            long bytes = first.entry().heldBytes();
+            while (batch.size() < MAX_BATCH_SIZE && bytes < MAX_BATCH_BYTES && ops.peek() instanceof PendingAdd) {
+                Object next = ops.poll();
+                if (next instanceof PendingAdd pa) {
+                    batch.add(pa);
+                    bytes += pa.entry().heldBytes();
+                }
+            }
+            insertBatch(batch);
+        } else if (op instanceof ClearOp clear) {
+            try { beforeClear.run(); executeClear(); clear.result().complete(null); }
+            catch (Exception | Error ex) { clear.result().completeExceptionally(ex); }
+        } else if (op instanceof LoadAllOp loadOp) {
+            executeLoadAll(loadOp.result());
+        } else if (op instanceof ReadOp<?> readOp) {
+            readOp.run(db);
+        } else if (op instanceof MigrateOp) {
+            migrate();
         }
     }
 

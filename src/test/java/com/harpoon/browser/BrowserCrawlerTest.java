@@ -55,6 +55,14 @@ class BrowserCrawlerTest {
         assertFalse(fake.failed.contains("navigation-1"));
         assertTrue(found.stream().anyMatch(d -> d.visited() && d.host().equals("my_app")), found.toString());
     }
+    @Test void redirectsAndFramesDoNotUseUpThePageBudgetButPagesDo() throws Exception {
+        Fake fake = new Fake(); fake.redirectAndFrames = true;
+        fake.links.put("https://lab.test/", List.of("/p1", "/p2", "/p3")); fake.links.put("https://lab.test/p1", List.of());
+        new BrowserCrawler(scope(), null, URI.create("https://lab.test/"), options(2, 1), d -> { }).run(fake, "page");
+        assertEquals(List.of("https://lab.test/", "https://lab.test/p1"), fake.visited, "the budget bounds the pages");
+        for (String id : List.of("navigation-1", "redirect-1", "frame-1", "navigation-2", "redirect-2"))
+            assertFalse(fake.failed.contains(id), id + " " + fake.failed);
+    }
     @Test void fakeTransportExtractsDedupesRespectsScopeDepthAndListsFormsAndXhr() throws Exception {
         Fake fake = new Fake(); List<CrawlerEngine.Discovered> found = new CopyOnWriteArrayList<>();
         new BrowserCrawler(scope(), null, URI.create("https://lab.test/"), options(5, 1), found::add).run(fake, "page");

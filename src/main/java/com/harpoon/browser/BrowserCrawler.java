@@ -55,7 +55,7 @@ public final class BrowserCrawler implements AutoCloseable {
     private final Options options;
     private final Consumer<CrawlerEngine.Discovered> listener;
     private final AtomicBoolean cancelled = new AtomicBoolean();
-    private final AtomicInteger requestCount = new AtomicInteger(), documentCount = new AtomicInteger();
+    private final AtomicInteger requestCount = new AtomicInteger(), pageCount = new AtomicInteger();
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
     private final AtomicInteger paused = new AtomicInteger();
     private final AtomicLong lastActivity = new AtomicLong();
@@ -153,7 +153,7 @@ public final class BrowserCrawler implements AutoCloseable {
         installCookies();
         enqueue(seed, 0, true, false);
         int visited = 0;
-        while (!queue.isEmpty() && visited < options.maxPages()) {
+        while (!queue.isEmpty() && visited < options.maxPages() && pageCount.get() < options.maxPages()) {
             check(); Page page = queue.removeFirst(); depth = page.depth();
             if (!allowed(page.url())) continue;
             observed.clear(); inFlight.clear(); lastActivity.set(System.nanoTime());
@@ -279,12 +279,15 @@ public final class BrowserCrawler implements AutoCloseable {
             Optional<URI> normalized = CrawlUrls.normalize(seed, req.path("url").asText());
             boolean document = p.path("resourceType").asText().equals("Document");
             boolean mainDocument = document && p.path("frameId").asText().equals(mainFrame);
+            // One page of the budget: a redirect hop belongs to the page it started from, a frame to the page around it
+            // (both still count towards the request limit).
+            boolean newPage = mainDocument && !p.has("redirectedRequestId");
             boolean navigationAllowed = !document || (mainDocument
                     ? normalized.isPresent() && (p.has("redirectedRequestId") || sameNavigation(normalized.get()))
                     : depth < options.maxDepth());
             if (normalized.isEmpty() || !allowed(normalized.get()) || !navigationAllowed
                     || com.harpoon.core.scan.ScanProfile.AUTHENTICATED.skipsPath(normalized.get().getPath()) || !List.of("GET", "HEAD").contains(req.path("method").asText())
-                    || (document && documentCount.get() >= options.maxPages()) || requestCount.get() >= Math.min(3000, options.maxPages() * 40)) {
+                    || (newPage && pageCount.get() >= options.maxPages()) || requestCount.get() >= Math.min(3000, options.maxPages() * 40)) {
                 command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return;
             }
             URI uri = normalized.get();
@@ -297,7 +300,7 @@ public final class BrowserCrawler implements AutoCloseable {
             if (gen != generation.get()) { failStale(id); return; }
             if (!allowed(uri)) { command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return; }
             lastHostSend.put(CrawlUrls.host(uri), System.nanoTime()); requestCount.incrementAndGet();
-            if (document) documentCount.incrementAndGet();
+            if (newPage) pageCount.incrementAndGet();
             command(session, "Fetch.continueRequest", Map.of("requestId", id));
         } catch (Exception ex) {
             // Keep the first reason: check() rethrows an earlier fatal, which must stay visible to the user.

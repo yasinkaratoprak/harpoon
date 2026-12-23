@@ -187,7 +187,7 @@ Harpoon organizes its 37 top-level tools into five color-coded groups, plus on-d
 ### 3. Recon (Green)
 
 - **Site Map**: Hierarchical tree viewer displaying all discovered hosts, directories, and endpoints. Features quick context actions to add to scope, re-scan, fuzz, or export subtrees as HAR.
-- **Crawler**: Scope-aware web crawler that spiders targets within defined scope boundaries and feeds discovered endpoints into the analysis pipeline.
+- **Crawler**: Scope-aware web crawler that spiders targets within defined scope boundaries and feeds discovered endpoints into the analysis pipeline. In-scope redirects are followed; form targets are listed but never submitted.
 - **Notebook**: Central engagement vault for bookmarking interesting transactions with custom titles, markdown notes, and audit references.
 - **Logger**: Complete chronological trace of all proxy and tool activity. Filter by component, highlight with custom colors, and attach analytical notes.
 - **Checklist**: Built-in OWASP Web Security Testing Guide (WSTG v4.2) tracker. Track testing progress per category, link relevant history IDs as evidence, and maintain testing coverage per engagement.

@@ -18,8 +18,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -98,10 +100,66 @@ class CrawlerLinksTest {
         assertFalse(requested.contains("/users"), requested.toString());
     }
 
+    @Test
+    void redirectsAreFollowedInsideTheScopeOnly() throws Exception {
+        redirects.put("/", "/login?next=%2F");
+        redirects.put("/old", "http://elsewhere.invalid/landing");
+        redirects.put("/loop", "/loop");
+        pages.put("/login?next=%2F", "<a href='/old'>old</a><a href='/loop'>loop</a><a href='/help'>help</a>");
+        crawl("/", 1);
+        assertEquals(List.of("/", "/login?next=%2F", "/old", "/loop", "/help"), requested,
+                "the redirect of the start page costs no depth and nothing is requested twice");
+        Discovered outside = discovered.stream().filter(d -> d.host().equals("elsewhere.invalid")).findFirst()
+                .orElseThrow(() -> new AssertionError("the out-of-scope redirect target is listed: " + discovered));
+        assertFalse(outside.visited());
+    }
+
+    @Test
+    void aRedirectToAnAddressTheProfileRefusesIsNotFollowed() throws Exception {
+        redirects.put("/", "/logout");
+        ScanControl polite = ScanControl.politeDelay(0);
+        ScanControl noLogout = new ScanControl() {
+            @Override
+            public <T> CompletableFuture<T> send(String host, Supplier<CompletableFuture<T>> request) {
+                return polite.send(host, request);
+            }
+
+            @Override
+            public void sleep(long millis) {
+                polite.sleep(millis);
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return false;
+            }
+
+            @Override
+            public boolean allows(String method, String path) {
+                return !path.contains("logout");
+            }
+        };
+        crawl("/", 2, noLogout);
+        assertEquals(List.of("/"), requested);
+    }
+
+    @Test
+    void aPageThatIsAlsoAFormTargetIsStillVisitedThroughALink() throws Exception {
+        pages.put("/", "<form action='/search'></form><form action='/buy' method='post'></form><a href='/about'>a</a>");
+        pages.put("/about", "<a href='/search'>search</a>");
+        crawl("/", 2);
+        assertEquals(List.of("/", "/about", "/search"), requested, "/search is linked, /buy is only a form");
+        assertEquals(2, discovered.stream().filter(d -> d.status() == -1).count(), "both forms are listed once");
+    }
+
     private void crawl(String path, int depth) throws Exception {
+        crawl(path, depth, ScanControl.politeDelay(0));
+    }
+
+    private void crawl(String path, int depth, ScanControl control) throws Exception {
         Scope scope = new Scope();
         scope.add("127.0.0.1");
         CrawlerEngine.crawlBlocking(new Upstream(group), scope, "127.0.0.1", port, false, path, new Options(50, depth),
-                ScanControl.politeDelay(0), e -> { }, discovered::add);
+                control, e -> { }, discovered::add);
     }
 }

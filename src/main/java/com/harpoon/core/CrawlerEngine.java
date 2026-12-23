@@ -31,6 +31,8 @@ import com.harpoon.core.scan.ScanControl;
  *       kapsamdaki hostlarda olur.</li>
  *   <li>Otomatik olarak yalnızca GET istekleri takip edilir. Form action'ları (POST hedefi
  *       olabilecek adresler) keşfedilip listelenir ama OTOMATİK GÖNDERİLMEZ.</li>
+ *   <li>Yönlendirmeler (3xx Location) yalnızca aynı kapılardan geçerse (kapsam, profil, sayfa tavanı)
+ *       takip edilir; hedef sayfa yönlendiren sayfanın derinliğini alır.</li>
  *   <li>Sayfa başına nezaket gecikmesi (~250ms), toplam sayfa (istek) sayısı tavanı
  *       (varsayılan 50, maks 300) ve maksimum derinlik tavanı (varsayılan 3, maks 3) zorunludur;
  *       {@link Options} bu tavanları aşan değerleri kırpar.</li>
@@ -277,6 +279,20 @@ public final class CrawlerEngine {
     /** "host" or "host:port" of a name {@link URI} refuses to parse as a host, such as {@code my_app} in Docker. */
     private static final Pattern AUTHORITY = Pattern.compile("(?:[^@]*@)?([A-Za-z0-9._-]+)(?::([0-9]{1,5}))?");
 
+    /** The Location header of a response head, or null. */
+    private static String location(String headerLines) {
+        for (String line : headerLines.split("\n")) {
+            int colon = line.indexOf(':');
+            if (colon > 0 && line.substring(0, colon).strip().equalsIgnoreCase("Location")) {
+                return line.substring(colon + 1).strip();
+            }
+        }
+        return null;
+    }
+
+    /** How the crawler came across an address. */
+    private enum Via { LINK, FORM, REDIRECT }
+
     /** BFS kuyruğundaki tek bir hedef: şema, host, port, yol ve o yolun keşfedildiği derinlik. */
     private record Target(boolean tls, String host, int port, String path, int depth) {
     }
@@ -297,6 +313,8 @@ public final class CrawlerEngine {
         private final ScanControl control;
         private final Deque<Target> queue = new ArrayDeque<>();
         private final Set<String> seen = new HashSet<>();
+        /** Form targets already listed; kept apart from {@link #seen}, because a link may still lead there. */
+        private final Set<String> listedForms = new HashSet<>();
         private int request = 0;
 
         Crawl(RequestSender upstream, Scope scope, Options options, Consumer<Entry> onEntry,
@@ -363,6 +381,12 @@ public final class CrawlerEngine {
             }
             int sep = textValue.indexOf("\n\n");
             String headerLines = sep < 0 ? textValue : textValue.substring(0, sep);
+            int status = RawHttp.responseStatus(resp);
+            String location = status >= 300 && status < 400 ? location(headerLines) : null;
+            if (location != null) {
+                // The page a redirect leads to stands in for the page that redirected: same depth, next in line.
+                processCandidate(location, url(t.tls(), t.host(), t.port(), t.path()), t.depth(), Via.REDIRECT);
+            }
             if (!isHtml(headerLines)) {
                 return; // yalnızca HTML yanıtlardan link çıkarılır
             }
@@ -383,21 +407,21 @@ public final class CrawlerEngine {
             Matcher m = LINK.matcher(body);
             while (m.find() && counter < MAX_LINKS_PER_PAGE) {
                 counter++;
-                processCandidate(decodeEntities(attributeValue(m)), base, childDepth, false);
+                processCandidate(decodeEntities(attributeValue(m)), base, childDepth, Via.LINK);
             }
             Matcher tag = LINK_TAG.matcher(body);
             while (tag.find() && counter < MAX_LINKS_PER_PAGE) {
                 Matcher u = UNQUOTED_LINK.matcher(tag.group());
                 if (u.find()) {
                     counter++;
-                    processCandidate(decodeEntities(u.group(1)), base, childDepth, false);
+                    processCandidate(decodeEntities(u.group(1)), base, childDepth, Via.LINK);
                 }
             }
             // Form action'ları — keşfedilir ve listelenir ama OTOMATİK GÖNDERİLMEZ.
             Matcher f = FORM.matcher(body);
             while (f.find() && counter < MAX_LINKS_PER_PAGE) {
                 counter++;
-                processCandidate(decodeEntities(attributeValue(f)), base, childDepth, true);
+                processCandidate(decodeEntities(attributeValue(f)), base, childDepth, Via.FORM);
             }
         }
 
@@ -406,7 +430,7 @@ public final class CrawlerEngine {
          * ya da derinlik tavanını aşıyorsa listele ama kuyruğa ekleme; aksi halde kuyruğa ekle ve
          * (henüz ziyaret edilmedi olarak) bildir. Aynı adres iki kez işlenmez.
          */
-        private void processCandidate(String raw, String base, int level, boolean form) {
+        private void processCandidate(String raw, String base, int level, Via via) {
             String candidate = raw == null ? "" : raw.strip();
             if (candidate.isEmpty() || candidate.startsWith("#")) {
                 return; // boş ya da yalnızca sayfa-içi çapa
@@ -444,14 +468,15 @@ public final class CrawlerEngine {
                 pathPart = pathPart + "?" + resolved.getRawQuery();
             }
             String fullUrl = url(tls, host, port, pathPart);
+            // 1) Form action: keşfet ve listele; OTOMATİK ZİYARET ETME (status = -1).
+            if (via == Via.FORM) {
+                if (!seen.contains(fullUrl) && listedForms.add(fullUrl)) {
+                    onDiscovered.accept(new Discovered(fullUrl, host, level, -1, false));
+                }
+                return;
+            }
             if (!seen.add(fullUrl)) {
                 return; // aynı adres daha önce işlendi
-            }
-
-            // 1) Form action: keşfet ve listele; OTOMATİK ZİYARET ETME (status = -1).
-            if (form) {
-                onDiscovered.accept(new Discovered(fullUrl, host, level, -1, false));
-                return;
             }
             // 2) Kapsam dışı host: bildir ama kuyruğa EKLEME (gezinme kapsamla sınırlıdır).
             if (!scope.contains(host)) {
@@ -464,7 +489,12 @@ public final class CrawlerEngine {
                 return;
             }
             // 4) Kapsam içi, derinlik uygun, yeni: kuyruğa ekle VE (henüz ziyaret edilmedi) bildir.
-            queue.add(new Target(tls, host, port, pathPart, level));
+            Target next = new Target(tls, host, port, pathPart, level);
+            if (via == Via.REDIRECT) {
+                queue.addFirst(next);
+            } else {
+                queue.add(next);
+            }
             onDiscovered.accept(new Discovered(fullUrl, host, level, 0, false));
         }
     }

@@ -374,10 +374,7 @@ final class RequesterTab extends Tab {
                     });
                     h2Pane.sourceEntryId = sourceEntryId;
                     // "Reload from request": kullanıcı isteyince buradaki düzenlemeler atılıp istekten yeniden doldurulur.
-                    h2Pane.setOnReload(() -> {
-                        String text = request.rawText();
-                        h2Pane.load(text, RawHttp.fromView(text, charset), charset, tls.isSelected());
-                    });
+                    h2Pane.setOnReload(this::reloadH2Pane);
                 }
                 // Görünüm açılırken o anki HTTP/1 isteği HTTP/2 başlık bloğuna çevrilir; istek (metin + TLS) son
                 // yüklemeden beri değişmediyse başlık bloğu ve gövdedeki düzenlemeler korunur.
@@ -500,6 +497,16 @@ final class RequesterTab extends Tab {
         port.setText(item.port());
         tls.setSelected(item.tls());
         request.showHeadAndBody(item.rawRequest(), charset);
+        // The expert views send to the host and port set above, so they must hold this item's request. Unsent edits in
+        // them are dropped like those in the normal editor, also in a view that is closed now: the request text alone
+        // does not tell two hosts apart when the view is opened again.
+        if (h2Pane != null) {
+            reloadH2Pane();
+        }
+        if (rawPane != null) {
+            String text = request.rawText();
+            rawPane.follow(text, RawHttp.fromView(text, charset, false));
+        }
         if (item.errorText() != null) {
             response.showPlain(item.errorText());
         } else if (item.responseBytes() != null) {
@@ -510,6 +517,12 @@ final class RequesterTab extends Tab {
         }
         status.setText(item.statusText());
         updateHistoryButtons();
+    }
+
+    /** Fills the HTTP/2 view from the request in the normal editor; edits made there are lost. */
+    private void reloadH2Pane() {
+        String text = request.rawText();
+        h2Pane.load(text, RawHttp.fromView(text, charset), charset, tls.isSelected());
     }
 
     private void updateHistoryButtons() {

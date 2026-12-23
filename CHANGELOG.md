@@ -58,6 +58,16 @@ All notable changes to Harpoon are listed here. The format follows
 - `harpoon run` exits with 3 after Ctrl+C or SIGTERM and after an out-of-memory error, as documented; `crawl` accepts hosts with an underscore.
 - Actions: nothing runs after the project is closed, and every action has its own `auditId` in `actions.db`.
 - Project archives: export refuses files whose names differ only by case, because such an archive could not be restored.
+- Request bodies keep their CRLF line breaks (multipart, chunked, binary) when a message is opened as text, also after an edit in Requester.
+- A bracketed IPv6 address with a port is refused as a scope rule, proxy client or listen address instead of becoming a different address.
+- Scope rules with a trailing dot, which never matched, are reported as invalid.
+- A one-shot scope override lets exactly one request through, also with concurrent sends.
+- WebSocket: no `Origin` header is added to upgrades sent without one, `client_no_context_takeover` and repeated protocol or extension headers are handled, and frames still waiting are sent before a tunnel closes.
+- Intercept no longer holds a message whose breakpoint check ends after Intercept was switched off.
+- Repeated identical `Content-Length` headers are updated together; conflicting ones are sent as written.
+- Large UTF-8 responses stay readable when the display is cut at 8 MiB.
+- Map Remote keeps the slash after a replaced prefix; mocked 1xx, 204 and 304 responses have no body.
+- HTTPS interception works for IPv6 hosts with a zone, and latency shaping no longer piles up timers.
 - Large HTTPS downloads no longer reach the browser with parts swapped, and a slow client no longer makes the response pile up in memory.
 - HTTP/2 targets may send more than 64 KiB ahead; many parallel downloads no longer fail with 502.
 - Slow uploads and paused downloads are no longer cut off after 60 seconds, and quiet event streams stay open.

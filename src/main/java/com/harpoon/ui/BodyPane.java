@@ -278,7 +278,7 @@ final class BodyPane {
                 if (suppressListener || mode != Mode.RAW) {
                     return;
                 }
-                rawText = now;
+                rawText = com.harpoon.core.EditedText.restore(rawText, now);
                 splitRaw();
                 editedBodyCheck.playFromStart();
                 if (onRawEdited != null) {

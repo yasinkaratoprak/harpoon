@@ -72,6 +72,8 @@ public final class TokenAnalysis {
             entropySum += entropy;
         }
 
+        // Positions look independent even when the server only hands out a few tokens: repeats show how few.
+        entropySum = Math.min(entropySum, collisionBits(tokens));
         double overall = tokenLength == 0 ? 0.0 : entropySum / tokenLength;
         double estimatedTotalBits = overall * tokenLength;
         Verdict verdict = estimatedTotalBits < LOW_THRESHOLD_BITS ? Verdict.LOW
@@ -80,6 +82,20 @@ public final class TokenAnalysis {
 
         return new Result(tokens.size(), tokenLength, perPosition, overall, estimatedTotalBits, verdict,
                 FipsTests.run(tokens));
+    }
+
+    /**
+     * The bits a token can have at most, judged by how often two samples are the same: {@code log2(pairs / equal
+     * pairs)}, the estimate behind the birthday bound. Without a repeat the samples set no limit.
+     */
+    private static double collisionBits(List<String> tokens) {
+        Map<String, Integer> seen = new HashMap<>();
+        long equalPairs = 0;
+        for (String token : tokens) {
+            equalPairs += seen.merge(token, 1, Integer::sum) - 1;
+        }
+        long pairs = (long) tokens.size() * (tokens.size() - 1) / 2;
+        return equalPairs == 0 ? Double.POSITIVE_INFINITY : Math.log((double) pairs / equalPairs) / Math.log(2);
     }
 
     /**

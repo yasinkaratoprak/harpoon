@@ -7,7 +7,6 @@ import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.handler.codec.http.*;
 import io.netty.handler.proxy.ProxyHandler;
-import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.util.ReferenceCountUtil;
 import java.io.IOException;
 import java.util.concurrent.*;
@@ -16,7 +15,7 @@ import java.util.concurrent.*;
 final class StreamingResponse {
     interface Sink { CompletionStage<Void> write(HttpObject object); }
     static CompletableFuture<BodyStore.Stored> send(EventLoopGroup group, ProxyHandler proxy, NetworkControls network, java.util.function.Function<SocketChannel, io.netty.handler.ssl.SslHandler> tlsHandler,
-            String host, int port, boolean tls, byte[] wire, BodyStore.Capture capture, Sink sink) {
+            String host, int port, boolean tls, byte[] wire, int timeoutSeconds, BodyStore.Capture capture, Sink sink) {
         FullHttpRequest request;
         try {
             request = RawHttp.parseRequest(wire);
@@ -47,7 +46,7 @@ final class StreamingResponse {
                         parameters.setApplicationProtocols(new String[]{"http/1.1"}); handler.engine().setSSLParameters(parameters);
                         pipe.addLast(handler);
                     }
-                    pipe.addLast(new ReadTimeoutHandler(60));
+                    pipe.addLast(new AnswerTimeout(timeoutSeconds));
                     InterimFilter interim = new InterimFilter();
                     pipe.addLast(new ChannelInboundHandlerAdapter() {
                         @Override public void channelRead(ChannelHandlerContext ctx, Object value) {

@@ -1,6 +1,7 @@
 package com.harpoon.core;
 
 import io.netty.bootstrap.Bootstrap;
+import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInitializer;
@@ -10,6 +11,9 @@ import io.netty.channel.EventLoopGroup;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
+import io.netty.handler.codec.http.DefaultHttpContent;
+import io.netty.handler.codec.http.DefaultHttpRequest;
+import io.netty.handler.codec.http.DefaultLastHttpContent;
 import io.netty.handler.codec.http.EmptyHttpHeaders;
 import io.netty.handler.codec.http.FullHttpMessage;
 import io.netty.handler.codec.http.FullHttpRequest;
@@ -33,7 +37,6 @@ import io.netty.handler.proxy.ProxyHandler;
 import io.netty.handler.proxy.Socks5ProxyHandler;
 import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler;
-import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.resolver.NoopAddressResolverGroup;
 
 import java.io.IOException;
@@ -222,7 +225,7 @@ public final class Upstream implements RequestSender {
             Thread.ofVirtual().start(() -> { try { capture.close(); } catch (IOException ignored) { } });
             return CompletableFuture.failedFuture(new TlsContexts.IOExceptionForTls(refused));
         }
-        var transport = StreamingResponse.send(group, newProxyHandler(), network, ch -> contexts.handler(ch.alloc(), host, port, true), host, port, tls, request, capture, sink::apply);
+        var transport = StreamingResponse.send(group, newProxyHandler(), network, ch -> contexts.handler(ch.alloc(), host, port, true), host, port, tls, request, readTimeoutSeconds, capture, sink::apply);
         if (!tls) return transport;
         var result = new CompletableFuture<BodyStore.Stored>();
         transport.whenComplete((stored, error) -> {
@@ -460,7 +463,7 @@ public final class Upstream implements RequestSender {
                                       CompletableFuture<byte[]> result) {
         p.addLast(new RawRequestTarget());
         p.addLast(new HttpClientCodec(RawHttp.decoderConfig(8192), false, false));
-        p.addLast(new ReadTimeoutHandler(readTimeoutSeconds));
+        p.addLast(new AnswerTimeout(readTimeoutSeconds));
         p.addLast(new ResponseAggregator(request.method()));
         p.addLast(new Collector(result, false));
     }
@@ -503,7 +506,7 @@ public final class Upstream implements RequestSender {
                 .handler(new ChannelInitializer<Channel>() {
                     @Override protected void initChannel(Channel stream) {
                         var p = stream.pipeline();
-                        p.addLast(new ReadTimeoutHandler(readTimeoutSeconds));
+                        p.addLast(new AnswerTimeout(readTimeoutSeconds));
                         p.addLast(new Http2StreamFrameToHttpObjectCodec(false));
                         p.addLast(new ResponseAggregator(request.method()));
                         p.addLast(new Collector(result, false, retry));
@@ -517,8 +520,28 @@ public final class Upstream implements RequestSender {
                         retryOrFail(result, retry, open.cause());
                         return;
                     }
-                    ((Channel) open.getNow()).writeAndFlush(request);
+                    writeInParts((Channel) open.getNow(), request);
                 });
+    }
+
+    private static final int UPLOAD_PART = 64 * 1024;
+
+    /**
+     * Writes a large upload in parts: a stream reports nothing between the start and the end of one write, so
+     * {@link AnswerTimeout} would take a slow upload written at once for a silent server.
+     */
+    private static void writeInParts(Channel stream, FullHttpRequest request) {
+        ByteBuf body = request.content();
+        if (body.readableBytes() <= UPLOAD_PART) {
+            stream.writeAndFlush(request);
+            return;
+        }
+        stream.write(new DefaultHttpRequest(request.protocolVersion(), request.method(), request.uri(), request.headers()));
+        while (body.readableBytes() > UPLOAD_PART) {
+            stream.write(new DefaultHttpContent(body.readRetainedSlice(UPLOAD_PART)));
+        }
+        stream.writeAndFlush(new DefaultLastHttpContent(body.readRetainedSlice(body.readableBytes())));
+        request.release();
     }
 
     private record H2Key(String host, int port, String proxy, long tlsRevision) {

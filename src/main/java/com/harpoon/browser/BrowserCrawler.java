@@ -295,7 +295,12 @@ public final class BrowserCrawler implements AutoCloseable {
                 command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return;
             }
             long remaining = options.delayMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastHostSend.getOrDefault(CrawlUrls.host(uri), 0L));
-            if (remaining > 0) Thread.sleep(remaining);
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(remaining);
+            // In slices: a page skipped meanwhile must not wait for the rest of the delay to be cleaned up.
+            for (long left = remaining; left > 0 && gen == generation.get(); left = TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime())) {
+                Thread.sleep(Math.min(left, 25));
+                check();
+            }
             check();
             if (gen != generation.get()) { failStale(id); return; }
             if (!allowed(uri)) { command(session, "Fetch.failRequest", Map.of("requestId", id, "errorReason", "BlockedByClient")); return; }

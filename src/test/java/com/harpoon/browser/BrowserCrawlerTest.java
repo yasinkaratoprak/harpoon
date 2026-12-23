@@ -63,6 +63,14 @@ class BrowserCrawlerTest {
         for (String id : List.of("navigation-1", "redirect-1", "frame-1", "navigation-2", "redirect-2"))
             assertFalse(fake.failed.contains(id), id + " " + fake.failed);
     }
+    @Test void aPageSkippedDuringALongPacingDelayDoesNotStopTheCrawl() throws Exception {
+        Fake fake = new Fake(); fake.redirectAndFrames = true;
+        var slow = new BrowserCrawler.Options(1, 1, true, false, 10_000, 250, 3000, "", List.of());
+        var crawl = new BrowserCrawler(scope(), null, URI.create("https://lab.test/"), slow, d -> { });
+        crawl.run(fake, "page");
+        assertEquals(List.of("https://lab.test/"), crawl.timedOutPages());
+        assertTrue(fake.closed);
+    }
     @Test void fakeTransportExtractsDedupesRespectsScopeDepthAndListsFormsAndXhr() throws Exception {
         Fake fake = new Fake(); List<CrawlerEngine.Discovered> found = new CopyOnWriteArrayList<>();
         new BrowserCrawler(scope(), null, URI.create("https://lab.test/"), options(5, 1), found::add).run(fake, "page");

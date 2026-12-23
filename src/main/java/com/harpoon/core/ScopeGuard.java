@@ -13,6 +13,7 @@ import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -96,9 +97,9 @@ public final class ScopeGuard {
     static final int MAX_PENDING_FLOWS = 4096;
 
     /** {@code entryId} / {@code flowId}: 0 when the call has none. */
-    private record Context(Source source, String[] override, long entryId, long flowId) {
+    private record Context(Source source, AtomicReference<String> override, long entryId, long flowId) {
         static Context of(Context prev, Source source) {
-            return new Context(source, prev == null ? new String[1] : prev.override(),
+            return new Context(source, prev == null ? new AtomicReference<>() : prev.override(),
                     prev == null ? 0 : prev.entryId(), prev == null ? 0 : prev.flowId());
         }
     }
@@ -252,11 +253,8 @@ public final class ScopeGuard {
     /** {@link #check} with the source (and a pending override) of the current call; used by the senders. */
     public Decision checkCurrent(String host, int port) {
         Context c = CONTEXT.get();
-        String override = null;
-        if (c != null && c.override()[0] != null) {
-            override = c.override()[0];
-            c.override()[0] = null; // tek seferlik: bu çağrıdaki ilk istek tüketir
-        }
+        // One-shot, also when the context is carried to several threads: exactly one request takes it.
+        String override = c == null ? null : c.override().getAndSet(null);
         return check(c == null ? Source.OTHER : c.source(), host, port, override,
                 c == null ? 0 : c.entryId(), c == null ? 0 : c.flowId());
     }
@@ -296,7 +294,7 @@ public final class ScopeGuard {
         }
         Context prev = CONTEXT.get();
         CONTEXT.set(new Context(prev == null ? Source.OTHER : prev.source(),
-                prev == null ? new String[1] : prev.override(), entryId, prev == null ? 0 : prev.flowId()));
+                prev == null ? new AtomicReference<>() : prev.override(), entryId, prev == null ? 0 : prev.flowId()));
         try {
             return call.get();
         } finally {
@@ -308,7 +306,7 @@ public final class ScopeGuard {
     public static <T> T withFlow(long flowId, Supplier<T> call) {
         Context prev = CONTEXT.get();
         CONTEXT.set(new Context(prev == null ? Source.OTHER : prev.source(),
-                prev == null ? new String[1] : prev.override(), prev == null ? 0 : prev.entryId(), flowId));
+                prev == null ? new AtomicReference<>() : prev.override(), prev == null ? 0 : prev.entryId(), flowId));
         try {
             return call.get();
         } finally {
@@ -329,7 +327,7 @@ public final class ScopeGuard {
             throw new IllegalArgumentException("An override needs a reason.");
         }
         Context prev = CONTEXT.get();
-        CONTEXT.set(new Context(prev == null ? Source.OTHER : prev.source(), new String[]{reason},
+        CONTEXT.set(new Context(prev == null ? Source.OTHER : prev.source(), new AtomicReference<>(reason),
                 prev == null ? 0 : prev.entryId(), prev == null ? 0 : prev.flowId()));
         try {
             return call.get();
@@ -351,7 +349,7 @@ public final class ScopeGuard {
 
         /** True when a one-shot override is waiting to be used by the next out-of-scope request. */
         public boolean hasOverride() {
-            return context != null && context.override()[0] != null;
+            return context != null && context.override().get() != null;
         }
 
         /** Runs {@code call} with the carried context, its source replaced by {@code source}. */
@@ -362,7 +360,7 @@ public final class ScopeGuard {
         /** The same, with the flow id replaced by {@code flowId} as well. */
         public <T> T run(Source source, long flowId, Supplier<T> call) {
             Context prev = CONTEXT.get();
-            CONTEXT.set(new Context(source, context == null ? new String[1] : context.override(),
+            CONTEXT.set(new Context(source, context == null ? new AtomicReference<>() : context.override(),
                     context == null ? 0 : context.entryId(), flowId));
             try {
                 return call.get();

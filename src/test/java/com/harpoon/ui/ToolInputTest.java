@@ -263,6 +263,35 @@ class ToolInputTest {
 
     // ---- search in a message ----
 
+    @Test
+    void lettersBeforeAMatchDoNotShiftIt() throws Exception {
+        assertEquals("needle", fx(() -> {
+            BodyPane pane = new BodyPane(true);
+            pane.showHeadAndBody("GET / HTTP/1.1\n\nİİİ needle", StandardCharsets.UTF_8);
+            ((TextField) field(pane, "searchField")).setText("needle");
+            return pane.area().getSelectedText();
+        }));
+    }
+
+    @Test
+    void nextFindsTheMatchAfterTheTextWasEdited() throws Exception {
+        Method step = BodyPane.class.getDeclaredMethod("stepMatch", int.class);
+        step.setAccessible(true);
+        fx(() -> {
+            BodyPane pane = new BodyPane(true);
+            pane.showHeadAndBody("GET / HTTP/1.1\n\nneedle 1 needle 2", StandardCharsets.UTF_8);
+            ((TextField) field(pane, "searchField")).setText("needle");
+            pane.area().insertText(0, "X-Inserted: 1\n");
+            step.invoke(pane, 1);
+            assertEquals("needle", pane.area().getSelectedText());
+            assertEquals("1/2", ((Label) field(pane, "searchStatus")).getText());
+            step.invoke(pane, 1);
+            assertEquals("needle", pane.area().getSelectedText());
+            assertEquals("2/2", ((Label) field(pane, "searchStatus")).getText());
+            return null;
+        });
+    }
+
     private static Node find(Node root, Predicate<Node> what) {
         if (what.test(root)) {
             return root;

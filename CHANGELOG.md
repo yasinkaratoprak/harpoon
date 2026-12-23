@@ -44,11 +44,20 @@ All notable changes to Harpoon are listed here. The format follows
 - The Crawler lists the pages of crawls that finish quickly.
 - The JSON editor is available for a body typed into the request.
 - Hints, the Fuzzer result filter and Access Control's Remove buttons are readable in small windows.
+- HAR import accepts archives as Chrome and Firefox write them: HTTP/2 and HTTP/3 entries become requests that can be sent again, and WebSocket entries, unescaped URL characters and odd sizes no longer reject the file.
+- HAR export no longer stops at a br, zstd, damaged or empty compressed body, or at a URL with payload characters.
+- Pasted curl commands may contain empty headers (`Name;`), empty bodies and unescaped URL characters.
+- Requester collections and tags are no longer overwritten when their database is locked, and are saved again after a corrupt one is moved aside.
+- A damaged environments file is kept aside instead of being overwritten.
+- Project files are replaced in one step, so a crash cannot truncate them, and failed saves are logged. These files are now readable by their owner only.
+- One message that cannot be stored no longer drops the other History entries written with it.
+- `body:` and `header:` queries find non-ASCII text such as Turkish letters, in any case.
+- Diagnostics logs and AI previews mask credentials in JSON, nested JSON and XML elements.
+- CLI: `crawl` keeps the query of its start URL, and NDJSON output is ASCII-safe in any locale.
 
 ### Changed
 - CI: the Windows job now fails the build like Linux and macOS.
 - Active scan: a reflected parameter is MEDIUM only when markup characters work where they land; encoded, non-HTML and header-only reflections are LOW.
-
 
 ## [0.1.0] - 2026-12-14
 

@@ -865,4 +865,28 @@ class ExtensionApiV2Test {
             assertTrue(info.manifestStatus().contains("not a number"), info.manifestStatus());
         }
     }
+
+    @Test
+    void reloadingAFileThatNowHasAnotherNameReplacesTheOldVersion(@TempDir Path dir) throws Exception {
+        Path src = dir.resolve("Renamed.java");
+        String code = """
+                import com.harpoon.core.ExtensionContext;
+                import com.harpoon.core.HarpoonExtensionV2;
+                public class Renamed implements HarpoonExtensionV2 {
+                    public String name() { return "NAME"; }
+                    public byte[] onRequest(byte[] w, ExtensionContext ctx) {
+                        return (new String(w, java.nio.charset.StandardCharsets.ISO_8859_1) + "NAME;")
+                                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+                    }
+                }
+                """;
+        try (ExtensionManager m = new ExtensionManager()) {
+            Files.writeString(src, code.replace("NAME", "v1"));
+            m.load(src);
+            Files.writeString(src, code.replace("NAME", "v2"));
+            m.load(src);
+            assertEquals(List.of("v2"), m.loaded().stream().map(ExtensionManager.Loaded::name).toList());
+            assertEquals("xv2;", s(m.applyRequest("x".getBytes(StandardCharsets.ISO_8859_1))));
+        }
+    }
 }

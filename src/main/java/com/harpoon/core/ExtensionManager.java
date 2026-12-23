@@ -299,7 +299,7 @@ public final class ExtensionManager implements AutoCloseable {
 
     /**
      * Verilen .java dosyasını derleyip yükler ve ETKİN olarak listeye ekler (kullanıcının "Load" eylemi). Aynı
-     * isimde yüklü bir eklenti varsa onu kapatıp yenisiyle değiştirir; yeni eklentinin hata kaydı sıfırdan başlar.
+     * isimde ya da aynı dosyadan yüklü bir eklenti varsa onu kapatıp yenisiyle değiştirir; yeni eklentinin hata kaydı sıfırdan başlar.
      * İstenen yetenekler, aynı dosyanın aynı içeriği daha önce onaylanmadıysa reddedilmiş olarak başlar.
      *
      * @throws Exception derleme/yükleme hatası; çağıran (ExtensionsTab) bunu yakalayıp gösterir
@@ -768,7 +768,9 @@ public final class ExtensionManager implements AutoCloseable {
 
     private void install(Slot slot) {
         for (Slot old : slots) {
-            if (old.name.equals(slot.name)) {
+            // The same file under a new name() is still the same extension: two versions must not run side by side.
+            boolean sameFile = old.source != null && slot.source != null && key(old.source).equals(key(slot.source));
+            if (old.name.equals(slot.name) || sameFile) {
                 slots.remove(old);
                 shutdown(old);
             }

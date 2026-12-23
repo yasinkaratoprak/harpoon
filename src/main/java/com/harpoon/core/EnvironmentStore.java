@@ -478,15 +478,19 @@ public final class EnvironmentStore {
         }
     }
 
-    /** Renames a file that could not be read, because the next change writes a new one in its place. */
+    /**
+     * Renames a file that could not be read, because the next change writes a new one in its place. Only the kind of
+     * error is logged, so the log cannot depend on what a secrets file contains.
+     */
     private static void keepAside(Path file, Exception problem) {
-        Path aside = file.resolveSibling(file.getFileName() + ".corrupt-" + System.currentTimeMillis());
+        String suffix = ".corrupt-" + System.currentTimeMillis();
+        String kind = problem.getClass().getSimpleName();
         try {
-            Files.move(file, aside);
-            LOGGER.warn("{} could not be read ({}); it was moved to {}", file, problem.getMessage(), aside.getFileName());
+            Files.move(file, file.resolveSibling(file.getFileName() + suffix));
+            LOGGER.warn("An environments file could not be read ({}); it was kept with the suffix {}", kind, suffix);
         } catch (IOException moveFailed) {
-            problem.addSuppressed(moveFailed);
-            LOGGER.warn("{} could not be read", file, problem);
+            LOGGER.warn("An environments file could not be read ({}) or moved aside ({})", kind,
+                    moveFailed.getClass().getSimpleName());
         }
     }
 }

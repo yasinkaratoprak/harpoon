@@ -360,4 +360,34 @@ class EnvironmentStoreTest {
         assertFalse(store.rename("a", "B"), "a name taken by another environment");
         assertFalse(store.delete("zzz"));
     }
+
+    @Test
+    void aDamagedSecretsFileIsNotQuotedInTheLog(@TempDir Path dir) throws Exception {
+        java.nio.file.Files.writeString(dir.resolve(EnvironmentStore.JSON_FILE), "{\"version\":1,\"environments\":[]}");
+        java.nio.file.Files.writeString(dir.resolve(EnvironmentStore.SECRETS_FILE), "hunter2secret");
+        var logged = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord r) {
+                logged.add(r.getMessage() + " " + java.util.Arrays.toString(r.getParameters()) + " " + r.getThrown());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        var logger = java.util.logging.Logger.getLogger(EnvironmentStore.class.getName());
+        logger.addHandler(handler);
+        try {
+            EnvironmentStore.open(dir);
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertTrue(!logged.isEmpty(), "the damaged file is reported");
+        assertTrue(logged.stream().noneMatch(l -> l.contains("hunter2")), () -> "file content in the log: " + logged);
+    }
 }

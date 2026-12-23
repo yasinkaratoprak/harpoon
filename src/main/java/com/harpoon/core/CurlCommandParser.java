@@ -136,7 +136,7 @@ public final class CurlCommandParser {
             if (token.startsWith("--")) {
                 int eq = token.indexOf('=');
                 String flag = eq > 0 ? token.substring(0, eq) : token;
-                String value = eq > 0 ? requireTokenValue(flag, token.substring(eq + 1)) : null;
+                String value = eq > 0 ? token.substring(eq + 1) : null;
                 if (value == null && TAKES_VALUE.contains(flag)) {
                     value = argument(tokens, i++, flag);
                 }
@@ -190,7 +190,11 @@ public final class CurlCommandParser {
                     hasData = true;
                 }
                 case "-u", "--user" -> user = requireTokenValue(flag, value);
-                case "-b", "--cookie" -> addOrAppendHeader(headers, "Cookie", value);
+                case "-b", "--cookie" -> {
+                    if (!value.isEmpty()) {
+                        addOrAppendHeader(headers, "Cookie", value);
+                    }
+                }
                 case "-A", "--user-agent" -> agent = value;
                 case "-e", "--referer" -> referer = value.endsWith(";auto") ? value.substring(0, value.length() - 5) : value;
                 case "--url" -> url = addUrl(url, value);
@@ -219,13 +223,7 @@ public final class CurlCommandParser {
             }
             boolean tls = "https".equalsIgnoreCase(uri.getScheme());
             int port = uri.getPort() >= 0 ? uri.getPort() : (tls ? 443 : 80);
-            String path = uri.getRawPath();
-            if (path == null || path.isEmpty()) {
-                path = "/";
-            }
-            if (uri.getRawQuery() != null) {
-                path += "?" + uri.getRawQuery();
-            }
+            String path = pathAndQuery(url);
             if (get && hasData) {
                 // -G: the data goes into the query string of a GET, joined with '&' as curl does.
                 path += (path.indexOf('?') >= 0 ? "&" : "?") + String.join("&", data);
@@ -240,10 +238,10 @@ public final class CurlCommandParser {
                 setHeader(headers, "Authorization", "Basic " + Base64.getEncoder().encodeToString(
                         user.getBytes(StandardCharsets.UTF_8)));
             }
-            if (agent != null && !hasHeader(headers, "User-Agent")) {
+            if (agent != null && !agent.isEmpty() && !hasHeader(headers, "User-Agent")) {
                 headers.add(new Header("User-Agent", agent));
             }
-            if (referer != null && !hasHeader(headers, "Referer")) {
+            if (referer != null && !referer.isEmpty() && !hasHeader(headers, "Referer")) {
                 headers.add(new Header("Referer", referer));
             }
             if (hasFormData && !get && !hasHeader(headers, "Content-Type")) {
@@ -252,7 +250,7 @@ public final class CurlCommandParser {
             if (compressed && !hasHeader(headers, "Accept-Encoding")) {
                 headers.add(new Header("Accept-Encoding", "gzip"));
             }
-            if (body.length > 0 && !hasHeader(headers, "Content-Length")) {
+            if ((body.length > 0 || hasData && !get) && !hasHeader(headers, "Content-Length")) {
                 headers.add(new Header("Content-Length", Integer.toString(body.length)));
             }
 
@@ -297,7 +295,13 @@ public final class CurlCommandParser {
 
     private static URI parseHttpUri(String value) {
         try {
-            URI uri = URI.create(value);
+            // Only scheme and authority go through URI: it refuses characters that browsers leave unescaped in a
+            // path or query, such as | { } ^ and a bare %.
+            int pathStart = pathStart(value);
+            if (value.chars().anyMatch(c -> c <= ' ' || c == 0x7F)) {
+                throw new IllegalArgumentException("Whitespace in URL");
+            }
+            URI uri = URI.create(value.substring(0, pathStart));
             if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
                 throw new IllegalArgumentException("Only http:// and https:// URLs are supported");
             }
@@ -311,6 +315,23 @@ public final class CurlCommandParser {
             }
             throw new IllegalArgumentException("Malformed URL: " + value, e);
         }
+    }
+
+    /** Where the path, query or fragment begins: the first '/', '?' or '#' after "scheme://". */
+    private static int pathStart(String url) {
+        int scheme = url.indexOf("://");
+        int i = scheme < 0 ? 0 : scheme + 3;
+        while (i < url.length() && "/?#".indexOf(url.charAt(i)) < 0) {
+            i++;
+        }
+        return i;
+    }
+
+    /** The request target exactly as typed, without the fragment. */
+    private static String pathAndQuery(String url) {
+        int fragment = url.indexOf('#');
+        String target = url.substring(pathStart(url), fragment < 0 ? url.length() : fragment);
+        return target.startsWith("/") ? target : "/" + target;
     }
 
     private static String authorityHost(URI uri) {
@@ -344,6 +365,9 @@ public final class CurlCommandParser {
 
     private static Header parseHeader(String value) {
         int colon = value == null ? -1 : value.indexOf(':');
+        if (colon < 0 && value != null && value.length() > 1 && value.endsWith(";")) {
+            return new Header(value.substring(0, value.length() - 1).trim(), "");   // curl's form for an empty value
+        }
         if (colon <= 0) {
             throw new IllegalArgumentException("Malformed header (expected Name: value): " + value);
         }
@@ -379,12 +403,12 @@ public final class CurlCommandParser {
         return value;
     }
 
-    /** The argument after the option at {@code index}. */
+    /** The argument after the option at {@code index}; it may be empty, as in {@code --data-raw ''}. */
     private static String argument(List<Token> tokens, int index, String flag) {
         if (index + 1 >= tokens.size()) {
             throw new IllegalArgumentException("Missing value for " + flag);
         }
-        return requireTokenValue(flag, tokens.get(index + 1).value());
+        return tokens.get(index + 1).value();
     }
 
     private static boolean isCurlCommand(String value) {

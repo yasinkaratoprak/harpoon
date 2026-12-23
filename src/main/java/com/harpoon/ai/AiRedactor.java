@@ -36,6 +36,10 @@ public final class AiRedactor {
             // Well-known token shapes.
             Pattern.compile("\\b(?:AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{10,}"
                     + "|github_pat_[A-Za-z0-9_]{22,}|npm_[A-Za-z0-9]{36}|ya29\\.[A-Za-z0-9_-]{20,}|SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}|ASIA[A-Z0-9]{16})"));
+    /** Every credential name above, up to the opening quote of its value. */
+    private static final Pattern BEFORE_QUOTED = Pattern.compile("(?i)(?:(?:secret|passw|pwd|token|api[_-]?key|access[_-]?key|private[_-]?key"
+            + "|auth[_-]?key|credential|session|sessid)[A-Za-z0-9_.-]{0,40}|(?<![A-Za-z0-9_.-])(?:pass|auth|csrf|xsrf|signature|sig|otp|pin|sid|connect\\.sid|code))"
+            + "[\"']?\\s{0,20}[:=]\\s{0,20}\"");
     private final List<Pattern> patterns = new ArrayList<>(BUILTIN);
     public AiRedactor(List<String> regexes) { this(regexes, ""); }
     public AiRedactor(List<String> regexes, String credential) {
@@ -52,6 +56,7 @@ public final class AiRedactor {
         String text = input;
         int count = 0;
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+        text = com.harpoon.core.LongQuotedValues.mask(new BoundedSequence(text, deadline), BEFORE_QUOTED, "[REDACTED]");
         for (Pattern pattern : patterns) {
             var matcher = pattern.matcher(new BoundedSequence(text, deadline));
             var out = new StringBuilder();

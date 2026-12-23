@@ -276,4 +276,10 @@ class DiagnosticsLoggerTest {
         assertTrue(tail.get(0).startsWith("Line 38001 "));
         assertTrue(tail.get(tail.size() - 1).startsWith("Line 40000 "));
     }
+
+    @Test
+    void redactsLongHeavilyEscapedJsonValues() {
+        String line = "{\"password\":\"" + "a\\\" b".repeat(5000) + " LEAK\"}";
+        assertFalse(com.harpoon.core.DiagnosticsRedactor.redact(line).contains("LEAK"));
+    }
 }

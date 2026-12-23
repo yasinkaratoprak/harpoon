@@ -83,6 +83,45 @@ class OobServerTest {
         assertEquals("q399", tokEvents.get(255).detail(), "en yeni olay korunmalı");
     }
 
+    @Test
+    void aConnectionThatNeverFinishesItsRequestDoesNotBlockOtherCallbacks() throws Exception {
+        try (OobServer oob = new OobServer("oob.test.local", freeUdpPort(), freeTcpPort(), "127.0.0.1", "127.0.0.1")) {
+            oob.start();
+            try (java.net.Socket silent = new java.net.Socket("127.0.0.1", oob.httpPort())) {
+                // A port scanner or a target's raw TCP probe: bytes arrive, the request never ends.
+                silent.getOutputStream().write("GET /oob/half".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                silent.getOutputStream().flush();
+
+                String token = oob.newToken();
+                HttpURLConnection conn = (HttpURLConnection) URI.create(oob.httpUrl("127.0.0.1", token)).toURL().openConnection();
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(3000);
+                assertEquals(200, conn.getResponseCode());
+                conn.disconnect();
+                assertEquals(1, waitForEvents(oob, token, 1, 3000).size());
+            }
+        }
+    }
+
+    /** Sends an A query for {@code name} and returns the answer. */
+    private static byte[] dns(int port, String name) throws Exception {
+        var query = new java.io.ByteArrayOutputStream();
+        query.writeBytes(new byte[]{1, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0});
+        for (String label : name.split("\\.")) {
+            query.write(label.length());
+            query.writeBytes(label.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        query.writeBytes(new byte[]{0, 0, 1, 0, 1});
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.setSoTimeout(3000);
+            socket.send(new java.net.DatagramPacket(query.toByteArray(), query.size(),
+                    java.net.InetAddress.getLoopbackAddress(), port));
+            var answer = new java.net.DatagramPacket(new byte[512], 512);
+            socket.receive(answer);
+            return java.util.Arrays.copyOf(answer.getData(), answer.getLength());
+        }
+    }
+
     private static List<OobEvent> waitForEvents(OobServer oob, String token, int min, long timeoutMs) throws InterruptedException {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {

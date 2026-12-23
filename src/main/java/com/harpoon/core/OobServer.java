@@ -21,6 +21,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Küçük bir "bant dışı etkileşim" (out-of-band) dinleyicisi: token başına gelen DNS sorgularını
@@ -62,6 +64,8 @@ public final class OobServer implements OobBackend, Closeable {
     private Thread dnsThread;
     private HttpServer httpServer;
     private HttpsServer apiServer;
+    /** One virtual thread per connection: a client that never finishes its request holds up nobody else. */
+    private ExecutorService httpExecutor;
     private volatile boolean running;
     private volatile String remoteApiKey;
     /** When set, {@code /api/*} is served only over HTTPS on {@link #apiTlsPort} (SR-02). */
@@ -176,7 +180,9 @@ public final class OobServer implements OobBackend, Closeable {
             if (remoteApiKey != null && apiTlsContext == null) {
                 httpServer.createContext(API_CONTEXT, this::handleApi);
             }
-            httpServer.setExecutor(null);
+            httpExecutor = Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("harpoon-oob-http-", 0).factory());
+            httpServer.setExecutor(httpExecutor);
             if (remoteApiKey != null && apiTlsContext != null) {
                 InetSocketAddress apiBind = bindAddr == null
                         ? new InetSocketAddress(apiTlsPort)
@@ -184,7 +190,7 @@ public final class OobServer implements OobBackend, Closeable {
                 apiServer = HttpsServer.create(apiBind, 0);
                 apiServer.setHttpsConfigurator(new HttpsConfigurator(apiTlsContext));
                 apiServer.createContext(API_CONTEXT, this::handleApi);
-                apiServer.setExecutor(null);
+                apiServer.setExecutor(httpExecutor);
             }
             httpServer.start();
             if (apiServer != null) {
@@ -209,6 +215,7 @@ public final class OobServer implements OobBackend, Closeable {
                     e.addSuppressed(stopFailure);
                 }
             }
+            stopHttpExecutor();
             dnsSocket = null;
             dnsThread = null;
             httpServer = null;
@@ -296,10 +303,18 @@ public final class OobServer implements OobBackend, Closeable {
         if (apiServer != null) {
             apiServer.stop(0);
         }
+        stopHttpExecutor();
         dnsSocket = null;
         dnsThread = null;
         httpServer = null;
         apiServer = null;
+    }
+
+    private void stopHttpExecutor() {
+        if (httpExecutor != null) {
+            httpExecutor.shutdownNow();
+            httpExecutor = null;
+        }
     }
 
     @Override

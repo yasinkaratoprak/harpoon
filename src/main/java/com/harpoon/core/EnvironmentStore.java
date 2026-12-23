@@ -96,6 +96,8 @@ public final class EnvironmentStore {
     private final Map<String, Environment> envs = new LinkedHashMap<>();
     private final List<Runnable> hooks = new CopyOnWriteArrayList<>();
     private final Path jsonFile;
+    /** Set when a file could not be read although it may be intact: saving would replace what it holds. */
+    private boolean savingSuspended;
     private final Path secretsFile;
     private final ExecutorService writer = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "harpoon-environments-save");
@@ -367,7 +369,7 @@ public final class EnvironmentStore {
     }
 
     private synchronized void scheduleSave() {
-        if (jsonFile == null) {
+        if (jsonFile == null || savingSuspended) {
             return;
         }
         Snapshot snap = snapshot();
@@ -460,8 +462,8 @@ public final class EnvironmentStore {
                 envs.put(name.toLowerCase(Locale.ROOT), new Environment(name, vars));
             }
         } catch (IOException | RuntimeException e) {
-            envs.clear();   // damaged file: start empty rather than failing the project open
-            keepAside(jsonFile, e);
+            envs.clear();   // unreadable file: start empty rather than failing the project open
+            unreadable(jsonFile, e);
         }
     }
 
@@ -473,8 +475,18 @@ public final class EnvironmentStore {
         try {
             return Json.parse(Files.readAllBytes(secretsFile));
         } catch (IOException | RuntimeException e) {
-            keepAside(secretsFile, e);
+            unreadable(secretsFile, e);
             return null;
+        }
+    }
+
+    private void unreadable(Path file, Exception problem) {
+        if (problem instanceof IOException) {   // no access right now; damaged content is a RuntimeException
+            savingSuspended = true;
+            LOGGER.warn("An environments file could not be opened ({}); environment changes are not saved until the "
+                    + "project is opened again", problem.getClass().getSimpleName());
+        } else {
+            keepAside(file, problem);
         }
     }
 

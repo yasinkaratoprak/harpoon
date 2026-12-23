@@ -390,4 +390,25 @@ class EnvironmentStoreTest {
         assertTrue(!logged.isEmpty(), "the damaged file is reported");
         assertTrue(logged.stream().noneMatch(l -> l.contains("hunter2")), () -> "file content in the log: " + logged);
     }
+
+    @Test
+    void anUnreadableSecretsFileStaysInPlaceAndIsNotOverwritten() throws Exception {
+        EnvironmentStore store = EnvironmentStore.open(dir);
+        store.put(env("dev", new Variable("token", "S3CR3T", true)));
+        store.flush();
+        Path secrets = dir.resolve(EnvironmentStore.SECRETS_FILE);
+        org.junit.jupiter.api.Assumptions.assumeTrue(secrets.toFile().setReadable(false) && !Files.isReadable(secrets),
+                "needs a file system and a user for which a file can be made unreadable");
+        try {
+            EnvironmentStore blocked = EnvironmentStore.open(dir);
+            blocked.put(env("other", new Variable("token", "x", true)));
+            blocked.flush();
+            assertTrue(Files.exists(secrets), "the file must not be moved aside: its content is not damaged");
+        } finally {
+            secrets.toFile().setReadable(true);
+        }
+        EnvironmentStore reopened = EnvironmentStore.open(dir);
+        assertEquals(List.of("dev"), reopened.names());
+        assertEquals("S3CR3T", reopened.get("dev").variables().get(0).value());
+    }
 }

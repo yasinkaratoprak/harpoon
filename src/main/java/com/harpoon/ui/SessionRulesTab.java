@@ -103,6 +103,7 @@ final class SessionRulesTab extends Tab {
     // ---- Macro bölümü ----
 
     private Node buildMacrosSection() {
+        macroList.setPlaceholder(Ui.placeholder("No macros yet. Click Add new macro."));
         macroList.setCellFactory(lv -> macroCell());
         macroList.getSelectionModel().selectedItemProperty().addListener((o, old, m) -> showMacro(m));
 
@@ -342,7 +343,7 @@ final class SessionRulesTab extends Tab {
         ruleTable.getColumns().add(column("Injection", 200, SessionRulesTab::injectLabel));
         ruleTable.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         ruleTable.setTableMenuButtonVisible(true);
-        ruleTable.setPlaceholder(Ui.placeholder("No session handling rules defined yet."));
+        ruleTable.setPlaceholder(Ui.placeholder("No session handling rules defined yet. Fill in the form below and click Add new rule."));
 
         CheckBox enabled = new CheckBox("Enabled");
         enabled.setSelected(true);
@@ -364,6 +365,7 @@ final class SessionRulesTab extends Tab {
         injectName.setPromptText("e.g. Authorization  or  session");
         TextField varName = new TextField();
         varName.setPromptText("macro variable, e.g. token");
+        ruleMacroPicker.setPlaceholder(Ui.placeholder("No macros yet. Create one in the Macros tab first."));
         ruleMacroPicker.setPrefHeight(90);
         ruleMacroPicker.setCellFactory(lv -> new ListCell<>() {
             @Override
@@ -483,6 +485,7 @@ final class SessionRulesTab extends Tab {
         Label status = new Label();
         status.setWrapText(true);
 
+        oauthList.setPlaceholder(Ui.placeholder("No profiles yet. Fill in the form and click Save profile."));
         oauthList.setCellFactory(lv -> new ListCell<>() {
             @Override
             protected void updateItem(OAuth2TokenAcquirer a, boolean empty) {

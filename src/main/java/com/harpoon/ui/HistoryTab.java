@@ -157,7 +157,8 @@ final class HistoryTab extends Tab {
         table.getColumns().add(column("Tags", 160, e -> String.join(", ", engine.tags.tagsOf(com.harpoon.core.TagStore.history(e.id())))));
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
-        table.setPlaceholder(Ui.placeholder("No HTTP traffic recorded yet. Configure your browser proxy to 127.0.0.1:8080."));
+        table.setPlaceholder(Ui.filteredPlaceholder(all, "No HTTP traffic recorded yet. Send your browser through the "
+                + "proxy: its address is in Settings, or launch a prepared browser from the Browser tab."));
         SortedList<Entry> sorted = new SortedList<>(shown);
         sorted.comparatorProperty().bind(table.comparatorProperty());
         table.setItems(sorted);

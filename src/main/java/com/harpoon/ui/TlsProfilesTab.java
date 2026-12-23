@@ -15,6 +15,7 @@ final class TlsProfilesTab extends Tab {
         super("TLS profiles");
         var items = FXCollections.observableArrayList(engine.upstream.tlsContexts().profiles());
         ListView<TlsProfile> list = new ListView<>(items);
+        list.setPlaceholder(Ui.placeholder("No TLS profiles yet. Fill in the form below and click Save profile."));
         list.setPrefHeight(120);
         list.setCellFactory(v -> new ListCell<>() {
             @Override protected void updateItem(TlsProfile item, boolean empty) {

@@ -28,6 +28,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
 import java.util.List;
@@ -157,8 +158,9 @@ final class CollectionsTab extends Tab {
 
         Label hint = Ui.hint("Save a request here from a Requester tab (Collection menu). Double-click a request to open it. "
                 + "Runs only send to hosts in scope; saved requests are sent exactly as stored.");
-        VBox left = new VBox(6, notSaved, hint, tree, manage);
-        VBox.setVgrow(tree, Priority.ALWAYS);
+        StackPane saved = Ui.withPlaceholder(tree, "No collections yet. Click New collection, or save a request from Requester.");
+        VBox left = new VBox(6, notSaved, hint, saved, manage);
+        VBox.setVgrow(saved, Priority.ALWAYS);
         left.setPadding(new Insets(6));
         VBox right = new VBox(6, runBar, resultTable);
         VBox.setVgrow(resultTable, Priority.ALWAYS);

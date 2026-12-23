@@ -82,7 +82,7 @@ final class WebSocketTab extends Tab {
         Ui.sortable(table, frames);
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
-        table.setPlaceholder(Ui.placeholder("No WebSocket frames captured yet."));
+        table.setPlaceholder(Ui.placeholder("No WebSocket frames captured yet. Open a page that uses WebSockets through the proxy, or click New replay workspace."));
         table.getSelectionModel().selectedItemProperty().addListener((o, old, f) -> show(f));
 
         connId.setPromptText("Connection ID");

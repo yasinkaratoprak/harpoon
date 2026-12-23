@@ -216,6 +216,42 @@ class TabStateTest {
 
     // ---- empty tables and trees ----
 
+    @Test
+    void anEmptyTreeSaysWhatToDo() throws Exception {
+        CollectionsTab tab = fx(() -> new CollectionsTab(engine, e -> { }));
+        Stage stage = fx(() -> UiTestSupport.show(tab));
+        try {
+            Predicate<Node> hint = n -> n instanceof Label l && l.getText() != null && l.getText().startsWith("No collections yet.");
+            Node label = fx(() -> find(tab.getContent(), hint));
+            assertNotNull(label, "the empty tree has a text");
+            await("the text to show", label::isVisible);
+            fx(() -> {
+                engine.requesterCollections.addCollection("one");
+                return null;
+            });
+            await("the text to go", () -> !label.isVisible());
+        } finally {
+            fx(() -> {
+                stage.hide();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void anEmptyTableTellsAFilterFromNoTraffic() throws Exception {
+        LoggerTab tab = fx(() -> new LoggerTab(Annotations.loadOrCreate(tmp.resolve("a.txt")), e -> { }, e -> { }));
+        TableView<Entry> table = field(tab, "table");
+        String empty = fx(() -> ((Label) table.getPlaceholder()).getText());
+        assertTrue(empty.startsWith("No traffic logged yet."), empty);
+        fx(() -> {
+            tab.addAll(List.of(UiTestSupport.entry(1, 10)));
+            return null;
+        });
+        String filtered = fx(() -> ((Label) table.getPlaceholder()).getText());
+        assertTrue(filtered.startsWith("Nothing matches the filter."), filtered);
+    }
+
     private static Node find(Node root, Predicate<Node> what) {
         if (what.test(root)) {
             return root;

@@ -573,6 +573,23 @@ final class Ui {
         return l;
     }
 
+    /** {@code tree} (its root hidden) with {@code text} over it while it is empty; TreeView has no placeholder of its own. */
+    static javafx.scene.layout.StackPane withPlaceholder(javafx.scene.control.TreeView<?> tree, String text) {
+        Label label = placeholder(text);
+        label.setMouseTransparent(true);
+        label.visibleProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+                () -> tree.getRoot() == null || tree.getExpandedItemCount() == 0, tree.rootProperty(), tree.expandedItemCountProperty()));
+        return new javafx.scene.layout.StackPane(tree, label);
+    }
+
+    /** The placeholder of a filtered table: {@code none} while there is nothing at all, else that the filter hides it all. */
+    static Label filteredPlaceholder(javafx.collections.ObservableList<?> all, String none) {
+        Label label = placeholder(none);
+        label.textProperty().bind(javafx.beans.binding.Bindings.when(javafx.beans.binding.Bindings.isEmpty(all))
+                .then(none).otherwise("Nothing matches the filter. Change or clear it to see the rest."));
+        return label;
+    }
+
     /**
      * Etiket + denetim çifti. {@link javafx.scene.layout.FlowPane} içinde çift birlikte sarılır: etiket,
      * alanından ayrılıp önceki satırın sonunda yalnız kalmaz.

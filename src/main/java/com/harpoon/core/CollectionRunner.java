@@ -108,6 +108,9 @@ public final class CollectionRunner {
                 synchronized (handle.inFlight) {
                     handle.inFlight.add(f);
                 }
+                if (handle.isCancelled()) {
+                    f.cancel(true);   // cancel() may have copied the list before this request was in it
+                }
                 f.whenComplete((res, err) -> {
                     slots.release();
                     synchronized (handle.inFlight) {

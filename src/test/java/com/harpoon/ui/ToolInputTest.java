@@ -140,6 +140,29 @@ class ToolInputTest {
 
     // ---- Local/Mock ----
 
+    @Test
+    void aRuleSwitchedOffAndOnAgainIsOnAndCanBeRemoved() throws Exception {
+        MapRulesTab tab = fx(() -> new MapRulesTab(engine.mapRules));
+        TableView<MapRules.Rule> table = field(tab, "table");
+        fx(() -> {
+            ((TextField) field(tab, "name")).setText("mock");
+            ((TextField) field(tab, "host")).setText("example.test");
+            tab.save();
+            table.getSelectionModel().select(0);
+            ((TextField) field(tab, "path")).setText("/typed");
+            setEnabled(table, false);
+            assertFalse(engine.mapRules.rules().getFirst().enabled());
+            assertEquals("/typed", ((TextField) field(tab, "path")).getText(), "the form keeps what was typed");
+            setEnabled(table, true);
+            assertTrue(engine.mapRules.rules().getFirst().enabled(), "the box is ticked, so the rule has to be on");
+            table.getSelectionModel().select(0);
+            setEnabled(table, false);
+            ((Button) find(tab.getContent(), n -> n instanceof Button b && !b.isDisabled() && "Remove".equals(b.getText()))).fire();
+            assertEquals(List.of(), engine.mapRules.rules());
+            return null;
+        });
+    }
+
     /** What a click on the row's Enabled box does. */
     @SuppressWarnings("unchecked")
     private static void setEnabled(TableView<MapRules.Rule> table, boolean on) {

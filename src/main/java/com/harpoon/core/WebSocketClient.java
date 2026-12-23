@@ -142,10 +142,12 @@ public final class WebSocketClient implements AutoCloseable {
             default -> throw new IllegalArgumentException("Unsupported opcode");
         };
         CompletableFuture<Void> result = new CompletableFuture<>(); Channel out = channel;
-        out.writeAndFlush(frame).addListener(sent -> {
+        // Written on the event loop: added from here, the listener could run after the answer has been read, which then
+        // looked like a close by the server and was answered with a second close frame.
+        out.eventLoop().execute(() -> out.writeAndFlush(frame).addListener(sent -> {
             if (sent.isSuccess()) { if (message.opcode().equals("CLOSE")) out.attr(CLOSE_SEEN).set(Boolean.TRUE); emit("C2S",message.opcode(),message.payload());result.complete(null); }
             else result.completeExceptionally(new IOException("WebSocket frame send failed"));
-        });
+        }));
         return result.orTimeout(15,TimeUnit.SECONDS);
     }
     public synchronized CompletableFuture<Void> sequence(List<WsSession.Message> messages) {

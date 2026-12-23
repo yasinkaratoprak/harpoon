@@ -74,6 +74,7 @@ All notable changes to Harpoon are listed here. The format follows
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
 - The command palette opens more than once per session.
+- WebSocket replay never sends a second close frame, also when the server answers the first one at once.
 - Checklist: changing the status or the linked entries keeps a note that is not saved yet, and the filter works in Turkish.
 - Findings: the same CWE or OWASP category can be given to several findings in a row.
 - Browser state: "Clear area" clears only the origin named in the question, a late answer is not shown for another tab, and selecting a row no longer reveals a masked value.

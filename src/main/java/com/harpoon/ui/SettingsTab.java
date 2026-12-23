@@ -156,12 +156,13 @@ final class SettingsTab extends Tab {
                 proxyStatus.setText(listeningText(bind, targetPort));
                 browserLauncher.proxyChanged();
             } catch (Exception e) {
+                String reason = e instanceof NumberFormatException ? "enter a port between 1 and 65535" : Ui.message(e);
                 int active = engine.listeningPort();
                 if (active > 0) {
-                    proxyStatus.setText("Failed to apply (" + Ui.message(e) + "). Unchanged: "
+                    proxyStatus.setText("Failed to apply (" + reason + "). Unchanged: "
                             + listeningText(engine.listenAddress(), active));
                 } else {
-                    proxyStatus.setText("Failed to start: " + Ui.message(e));
+                    proxyStatus.setText("Failed to start: " + reason);
                 }
             }
             refreshExposure(engine);
@@ -281,7 +282,9 @@ final class SettingsTab extends Tab {
             String portText = upstreamPort.getText().trim();
             String user = upstreamUser.getText().trim();
             String pass = upstreamPass.getText();
-            applyUpstreamProxy(engine, mode, host, portText, user, pass, upstreamStatus);
+            if (!applyUpstreamProxy(engine, mode, host, portText, user, pass, upstreamStatus)) {
+                return;     // saved, it would leave the next start without the proxy that is in use now
+            }
 
             try {
                 PREFS.put(UPSTREAM_MODE_KEY, mode.name());
@@ -484,30 +487,31 @@ final class SettingsTab extends Tab {
         });
     }
 
-    /** Alandaki metinleri doğrular, Engine'e uygular ve durumu etikette gösterir. */
-    private static void applyUpstreamProxy(Engine engine, UpstreamProxyConfig.Mode mode, String host,
+    /** Alandaki metinleri doğrular, Engine'e uygular ve durumu etikette gösterir; {@code false}: geçersiz, uygulanmadı. */
+    private static boolean applyUpstreamProxy(Engine engine, UpstreamProxyConfig.Mode mode, String host,
                                             String portText, String user, String pass, Label status) {
         if (mode == null || mode == UpstreamProxyConfig.Mode.NONE) {
             engine.setUpstreamProxy(UpstreamProxyConfig.none());
             status.setText("Upstream proxy: disabled (direct connection).");
-            return;
+            return true;
         }
         if (host.isEmpty()) {
-            status.setText("Upstream proxy: host is required.");
-            return;
+            status.setText("Upstream proxy not changed: host is required.");
+            return false;
         }
         int port;
         try {
-            port = Integer.parseInt(portText);
+            port = Ui.port(portText);
         } catch (NumberFormatException e) {
-            status.setText("Upstream proxy: invalid port.");
-            return;
+            status.setText("Upstream proxy not changed: enter a port between 1 and 65535.");
+            return false;
         }
         UpstreamProxyConfig config = mode == UpstreamProxyConfig.Mode.HTTP
                 ? UpstreamProxyConfig.http(host, port, user, pass)
                 : UpstreamProxyConfig.socks5(host, port, user, pass);
         engine.setUpstreamProxy(config);
         status.setText("Upstream proxy: " + mode + " " + host + ":" + port + " (applies to new outbound requests).");
+        return true;
     }
 
     private static ListCell<Theme> themeCell() {

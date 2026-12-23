@@ -138,6 +138,41 @@ class ToolInputTest {
 
     // ---- Settings ----
 
+    /** The Preferences node of the isolated test home. */
+    @Test
+    void anUpstreamProxyWithAnImpossiblePortIsRefusedAndNotSaved() throws Exception {
+        Preferences prefs = Preferences.userRoot().node("com/harpoon");
+        String modeBefore = prefs.get("upstreamProxyMode", null);
+        String portBefore = prefs.get("upstreamProxyPort", null);
+        SettingsTab tab = fx(() -> new SettingsTab(engine, 8080, Theme.DARK, tmp, t -> { }));
+        try {
+            fx(() -> {
+                ComboBox<?> type = (ComboBox<?>) find(tab.getContent(), n -> n instanceof ComboBox<?> c
+                        && c.getItems().contains(com.harpoon.core.UpstreamProxyConfig.Mode.SOCKS5));
+                type.getSelectionModel().select(1);
+                Parent row = type.getParent();
+                ((TextField) find(row, n -> n instanceof TextField f && "Host".equals(f.getPromptText()))).setText("127.0.0.1");
+                ((TextField) find(row, n -> n instanceof TextField f && "Port".equals(f.getPromptText()))).setText("99999");
+                List<Node> section = row.getParent().getChildrenUnmodifiable();
+                List<Node> below = section.subList(section.indexOf(row), section.size());
+                ((Button) below.stream().map(node -> find(node, n -> n instanceof Button b && "Apply".equals(b.getText())))
+                        .filter(Objects::nonNull).findFirst().orElseThrow()).fire();
+                return null;
+            });
+            assertTrue(fx(() -> find(tab.getContent(), n -> n instanceof Label l && l.getText() != null
+                    && l.getText().startsWith("Upstream proxy not changed")) != null), "says that nothing was applied");
+            assertFalse(engine.upstreamProxy().isEnabled());
+            assertEquals(Objects.toString(portBefore), Objects.toString(prefs.get("upstreamProxyPort", null)));
+        } finally {
+            fx(() -> {
+                tab.shutdown();
+                return null;
+            });
+            restore(prefs, "upstreamProxyMode", modeBefore);
+            restore(prefs, "upstreamProxyPort", portBefore);
+        }
+    }
+
     private static void restore(Preferences prefs, String key, String value) {
         if (value == null) {
             prefs.remove(key);

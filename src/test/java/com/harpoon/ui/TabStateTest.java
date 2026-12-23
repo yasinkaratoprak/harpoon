@@ -199,6 +199,21 @@ class TabStateTest {
 
     // ---- light theme ----
 
+    @Test
+    void theWarningAboutAnUnknownVariableUsesTheColourOfTheTheme() throws Exception {
+        EnvironmentStore store = EnvironmentStore.inMemory();
+        EnvironmentPicker picker = fx(() -> new EnvironmentPicker(store));
+        Label indicator = field(picker, "indicator");
+        fx(() -> {
+            picker.show(new EnvironmentStore.Applied(new byte[0], "", List.of(), List.of("token")));
+            assertTrue(indicator.getStyleClass().contains("status-warn"));
+            assertEquals("", indicator.getStyle());
+            picker.show(null);
+            assertFalse(indicator.getStyleClass().contains("status-warn"));
+            return null;
+        });
+    }
+
     // ---- empty tables and trees ----
 
     private static Node find(Node root, Predicate<Node> what) {

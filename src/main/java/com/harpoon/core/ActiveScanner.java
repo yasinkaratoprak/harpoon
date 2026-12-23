@@ -49,7 +49,7 @@ import java.util.regex.Pattern;
  * <p><b>İstek bütçesi (belgelenmiş).</b> Taban çizgisi bir kez gönderilir ve tüm kontrollerce paylaşılır.
  * Her farksal kontrol en fazla {@value DifferentialProbe#DEFAULT_ROUNDS} karışık sıralı kontrol/mutasyon turu
  * çalıştırır, ama ilk turda sinyal yoksa orada durur: sinyalsiz (olağan) durumda kontrol başına 2 istek, sinyal
- * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2, zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 6–11
+ * her turda tekrarlanıyorsa 6 istek. Parametre başına: yansıma 2–7 (yansıma varsa bir istek de işaretleme karakterleri için), hata 1–2 (iz görülürse doğrulama için 2 daha), zamanlama 6–10 (sayısal değerlerde 12–16; bkz. {@link #TIME_PAYLOADS}), dizin gezinme 6–11
  * (yalnız dosya/yol benzeri parametreler), açık yönlendirme 2–6 (yalnız URL benzeri parametreler), OOB 1 istek;
  * kayıt başına ayrıca CORS 2–6 ve Host 2–6 istek. Toplam, {@link ScanSafety} tarafından kayıt başına
  * {@value #MAX_REQUESTS_PER_ENTRY} istekte sabitlenir; tavana ulaşılırsa o kayıt için tarama durur.
@@ -95,7 +95,9 @@ public final class ActiveScanner {
             "pg_query(): query failed", "odbc sql server driver", "warning: mysql", "sqlexception",
             "syntax error at or near", "unterminated quoted string", "quoted string not properly terminated",
             "incorrect syntax near", "microsoft ole db provider for sql server", "sqlite_error", "pdoexception",
-            "ora-00933", "ora-00921", "db2 sql error", "you have an error in your sql syntax");
+            "ora-00933", "ora-00921", "db2 sql error", "you have an error in your sql syntax",
+            "unrecognized token:", "sqlite3.operationalerror", "sqlsyntaxerrorexception", "sqlgrammarexception",
+            "syntax error in sql statement", "in query expression");
 
     /** Parametrenin dosya/yol gibi dizin gezinmeye açık bir role işaret eden ad/değer ipuçları. */
     private static final String[] TRAVERSAL_HINTS = {
@@ -491,6 +493,9 @@ public final class ActiveScanner {
                 String lower = safeResponseText(o.response()).toLowerCase(Locale.ROOT);
                 for (String signature : ERROR_SIGNATURES) {
                     if (lower.contains(signature) && !c.baseLower().contains(signature)) {
+                        if (!errorFollowsTheQuote(c, probe, original, trigger, signature, lower)) {
+                            return;
+                        }
                         String what = trigger.equals("'") ? "a single quote" : "a double quote";
                         issues.add(newIssue(Severity.HIGH, "Error-based injection indicator: " + paramName,
                                 "A database error trace ('" + signature + "') appeared after adding " + what
@@ -504,6 +509,42 @@ public final class ActiveScanner {
                 // this trigger could not be sent; try the next one
             }
         }
+    }
+
+    /**
+     * Whether the trace is really caused by the quote: it must come back when the same request is sent again (a page
+     * that changes on its own may show it once), and a plain value that is merely unknown must not lead to the same
+     * text (a "not found" page that links to an article about SQL syntax). For a number that value is {@code 1-0}: no
+     * number to the application, yet valid inside a statement.
+     */
+    private boolean errorFollowsTheQuote(Ctx c, Probe probe, String original, String trigger, String signature,
+                                         String errorPage) {
+        boolean numeric = !original.isEmpty() && original.chars().allMatch(Character::isDigit);
+        String unknown = original + (numeric ? "-0" : "x");
+        try {
+            byte[] again = probe.with(original + trigger);
+            if (!safeResponseText(sendOnce(c.safety(), c.entry(), again).response()).toLowerCase(Locale.ROOT)
+                    .contains(signature)) {
+                return false;
+            }
+            byte[] plain = probe.with(unknown);
+            String page = plain == null ? "" : safeResponseText(sendOnce(c.safety(), c.entry(), plain).response())
+                    .toLowerCase(Locale.ROOT);
+            // A real error may show for the plain value as well ("undefined column"), but not with the same words.
+            return !page.contains(signature) || !around(page, unknown, signature)
+                    .equals(around(errorPage, original + trigger, signature));
+        } catch (CancellationException stop) {
+            throw stop;
+        } catch (RuntimeException e) {
+            return true;        // not comparable: the trace itself was seen
+        }
+    }
+
+    /** The words next to a signature, without the value that was sent (a page may repeat it, encoded or not). */
+    private static String around(String page, String sent, String signature) {
+        int at = page.indexOf(signature);
+        return page.substring(Math.max(0, at - 40), Math.min(page.length(), at + signature.length() + 40))
+                .replace(sent.toLowerCase(Locale.ROOT), "").replaceAll("[^\\p{L} ]", "");
     }
 
     // ---- (c) Timing: differential + robust statistics (WAF delays and unstable measurements are discarded) ----

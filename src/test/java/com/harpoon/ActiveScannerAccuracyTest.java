@@ -129,6 +129,41 @@ class ActiveScannerAccuracyTest {
 
     // ---- database errors ----
 
+    @Test
+    void databaseErrorsOfMoreEnginesAreRecognised() throws Exception {
+        List<String> errors = List.of(
+                "sqlite3.OperationalError: unrecognized token: \"1'\"",
+                "java.sql.SQLSyntaxErrorException: ORA-00907: missing right parenthesis",
+                "org.h2.jdbc.JdbcSQLSyntaxErrorException: Syntax error in SQL statement",
+                "[Microsoft][ODBC Microsoft Access Driver] Syntax error in string in query expression 'id=1''",
+                "org.hibernate.exception.SQLGrammarException: could not extract ResultSet");
+        for (int i = 0; i < errors.size(); i++) {
+            String error = errors.get(i);
+            page("/sql" + i, "text/html", q -> q.contains("'") ? escape(error) : "item");
+            List<Issue> issues = scan("/sql" + i + "?q=1");
+            assertTrue(issues.stream().anyMatch(ActiveScannerAccuracyTest::sqlError), error + ": " + issues);
+        }
+    }
+
+    @Test
+    void aPageThatOnlyMentionsSqlIsNotADatabaseError() throws Exception {
+        page("/help", "text/html", q -> q.equals("1") ? "item" : "Not found. Popular: <a href=\"/docs\">SQL syntax guide</a>");
+        assertTrue(scan("/help?q=1").stream().noneMatch(ActiveScannerAccuracyTest::sqlError),
+                "every unknown value shows that link");
+        AtomicInteger views = new AtomicInteger();
+        page("/news", "text/html", q -> views.incrementAndGet() % 2 == 0 ? "How to fix 'incorrect syntax near'" : "Hats");
+        assertTrue(scan("/news?q=1").stream().noneMatch(ActiveScannerAccuracyTest::sqlError),
+                "the headline changes on every view");
+    }
+
+    @Test
+    void aSortColumnThatFailsDifferentlyForAnyUnknownNameIsStillReported() throws Exception {
+        page("/sorted", "text/html", q -> q.equals("name") ? "list" : q.contains("'")
+                ? "SQLSTATE[42601]: Syntax error: 7 ERROR: unterminated quoted string" : "SQLSTATE[42703]: Undefined column: " + q);
+        List<Issue> issues = scan("/sorted?q=name");
+        assertTrue(issues.stream().anyMatch(ActiveScannerAccuracyTest::sqlError), issues.toString());
+    }
+
     // ---- directory traversal ----
 
     @Test

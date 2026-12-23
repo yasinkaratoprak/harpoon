@@ -14,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.LoggerFactory;
 
 /**
  * Projeye özel, adlandırılmış History filtre metinleri (ad -> filtre metni). Annotations ile aynı düz-metin
@@ -169,7 +170,7 @@ public final class SavedFilters {
         return s;
     }
 
-    /** Kayıtları dosyaya yazar (en-iyi-çaba; hata sessizce yutulur). */
+    /** Kayıtları dosyaya yazar (en-iyi-çaba; hata yalnızca loglanır). */
     public synchronized void save(Path file) {
         try {
             if (file.getParent() != null) {
@@ -180,7 +181,8 @@ public final class SavedFilters {
                     .toList();
             TextLines.write(file, lines);
         } catch (IOException e) {
-            // kalıcılık kritik değil
+            // the in-memory state stays authoritative
+            LoggerFactory.getLogger(SavedFilters.class).warn("Could not save {}", file, e);
         }
     }
 

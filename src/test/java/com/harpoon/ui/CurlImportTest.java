@@ -224,6 +224,35 @@ class CurlImportTest {
                 new String(imported.request(), StandardCharsets.UTF_8));
     }
 
+    @Test
+    void devToolsCommandsWithEmptyValuesAreAccepted() {
+        // Chrome writes an empty header as 'Name;' and an empty POST body as --data-raw ''
+        CurlCommandParser.Parsed parsed = CurlCommandParser.parse(
+                "curl 'https://app.test/logout' -X 'POST' -H 'X-Empty;' -b '' -A '' --data-raw ''");
+        assertEquals("POST", parsed.method());
+        assertEquals("", header(parsed, "X-Empty"));
+        assertEquals("0", header(parsed, "Content-Length"));
+        assertEquals(0, parsed.body().length);
+        assertTrue(parsed.headers().stream().noneMatch(h -> List.of("Cookie", "User-Agent").contains(h.name())));
+        // an empty body alone still makes it a POST, as in curl
+        assertEquals("POST", CurlCommandParser.parse("curl -d '' http://app.test/").method());
+        for (String bad : List.of("curl -X '' http://app.test/", "curl -u '' http://app.test/", "curl ''", "curl -H ';' http://app.test/")) {
+            assertThrows(IllegalArgumentException.class, () -> CurlCommandParser.parse(bad), bad);
+        }
+    }
+
+    @Test
+    void urlCharactersBrowsersDoNotEscapeAreKept() {
+        CurlCommandParser.Parsed parsed = CurlCommandParser.parse(
+                "curl 'https://fonts.test:8443/css?family=A|B&q={id}^`&p=100%#frag'");
+        assertEquals("/css?family=A|B&q={id}^`&p=100%", parsed.path());
+        assertEquals("fonts.test", parsed.host());
+        assertEquals(8443, parsed.port());
+        assertEquals("GET /css?family=A|B&q={id}^`&p=100% HTTP/1.1", firstLine(parsed.request()));
+        assertEquals("/?a|b", CurlCommandParser.parse("curl 'http://app.test?a|b'").path());
+        assertThrows(IllegalArgumentException.class, () -> CurlCommandParser.parse("curl 'http://app.test/a b'"));
+    }
+
     private static String firstLine(byte[] request) {
         return new String(request, StandardCharsets.ISO_8859_1).split("\\r\\n", 2)[0];
     }

@@ -225,4 +225,39 @@ class HistoryStoreTest {
             assertTrue(loaded.stream().allMatch(e -> "after.test".equals(e.host())));
         }
     }
+
+    /** One entry that cannot be stored must not take the up to 499 others of its transaction with it. */
+    @Test
+    void oneBadEntryDoesNotDropTheRestOfItsBatch(@TempDir Path dir) throws Exception {
+        try (HistoryStore store = new HistoryStore(dir.resolve("history.db"))) {
+            store.bodies.configure(64 * 1024, 64 * 1024);
+            CountDownLatch queued = new CountDownLatch(1);
+            CountDownLatch called = new CountDownLatch(4);
+            // holds the writer thread until everything below is queued, so it becomes one batch
+            store.add(simple("first", bytes("HTTP/1.1 200 OK\r\n\r\n")), e -> {
+                called.countDown();
+                try {
+                    queued.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            store.add(simple("before", bytes("HTTP/1.1 200 OK\r\n\r\n")), e -> called.countDown());
+            byte[] big = java.util.Arrays.copyOf(bytes("HTTP/1.1 200 OK\r\n\r\n"), 200 * 1024);   // over the disk limit
+            store.add(simple("big", big), e -> called.countDown());
+            store.add(simple(null, null), e -> { });   // violates NOT NULL
+            store.add(simple("after", bytes("HTTP/1.1 200 OK\r\n\r\n")), e -> called.countDown());
+            queued.countDown();
+
+            List<Entry> loaded = store.loadAll();
+            assertEquals(List.of("first", "before", "big", "after"), loaded.stream().map(Entry::host).toList());
+            assertTrue(called.await(10, TimeUnit.SECONDS), "every stored entry must be announced");
+            String kept = new String(loaded.get(2).response(), java.nio.charset.StandardCharsets.ISO_8859_1);
+            assertTrue(kept.startsWith("HTTP/1.1 200 OK\r\n" + com.harpoon.core.BodyStore.INCOMPLETE_HEADER), kept.substring(0, 200));
+        }
+    }
+
+    private static Entry simple(String host, byte[] response) {
+        return new Entry(0, 1, false, host, 80, "GET", "/", 200, bytes("GET / HTTP/1.1\r\n\r\n"), response, 1L);
+    }
 }

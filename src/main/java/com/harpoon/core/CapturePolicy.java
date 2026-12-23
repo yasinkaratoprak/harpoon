@@ -111,9 +111,10 @@ public final class CapturePolicy {
             if (file.getParent() != null) {
                 Files.createDirectories(file.getParent());
             }
-            Files.writeString(file, KEY + mode.name() + "\n", StandardCharsets.UTF_8);
+            TextLines.write(file, List.of(KEY + mode.name()));
         } catch (IOException e) {
-            // kalıcılık kritik değil
+            // the in-memory state stays authoritative
+            org.slf4j.LoggerFactory.getLogger(CapturePolicy.class).warn("Could not save {}", file, e);
         }
     }
 }

@@ -313,6 +313,37 @@ class EnvironmentStoreTest {
         assertTrue(EnvironmentStore.open(dir).names().isEmpty());
     }
 
+    @Test
+    void aDamagedFileIsKeptAsideBeforeTheNextSaveReplacesIt() throws Exception {
+        Files.writeString(dir.resolve(EnvironmentStore.JSON_FILE), "{ \"environments\": [ {\"name\":\"prod\" oops");
+        EnvironmentStore store = EnvironmentStore.open(dir);
+        store.put(env("dev", new Variable("a", "1", false)));
+        store.flush();
+        assertEquals(List.of("dev"), EnvironmentStore.open(dir).names());
+        assertTrue(damagedCopy(EnvironmentStore.JSON_FILE).contains("prod"));
+    }
+
+    @Test
+    void aDamagedSecretsFileDoesNotTakeTheEnvironmentsWithIt() throws Exception {
+        EnvironmentStore store = EnvironmentStore.open(dir);
+        store.put(env("dev", new Variable("host", "app.test", false), new Variable("token", "S3CR3T", true)));
+        store.flush();
+        Files.writeString(dir.resolve(EnvironmentStore.SECRETS_FILE), "{\"dev\":{\"token\":\"S3CR");
+
+        EnvironmentStore reopened = EnvironmentStore.open(dir);
+        assertEquals(List.of("dev"), reopened.names());
+        assertEquals("app.test", reopened.get("dev").variables().get(0).value());
+        assertEquals("", reopened.get("dev").variables().get(1).value());
+        assertTrue(damagedCopy(EnvironmentStore.SECRETS_FILE).contains("S3CR"));
+    }
+
+    private String damagedCopy(String name) throws Exception {
+        try (var files = Files.list(dir)) {
+            return Files.readString(files.filter(f -> f.getFileName().toString().startsWith(name + ".corrupt-"))
+                    .findFirst().orElseThrow());
+        }
+    }
+
     // ---- validation ----
 
     @Test
@@ -328,5 +359,35 @@ class EnvironmentStoreTest {
         store.put(env("b"));
         assertFalse(store.rename("a", "B"), "a name taken by another environment");
         assertFalse(store.delete("zzz"));
+    }
+
+    @Test
+    void aDamagedSecretsFileIsNotQuotedInTheLog(@TempDir Path dir) throws Exception {
+        java.nio.file.Files.writeString(dir.resolve(EnvironmentStore.JSON_FILE), "{\"version\":1,\"environments\":[]}");
+        java.nio.file.Files.writeString(dir.resolve(EnvironmentStore.SECRETS_FILE), "hunter2secret");
+        var logged = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord r) {
+                logged.add(r.getMessage() + " " + java.util.Arrays.toString(r.getParameters()) + " " + r.getThrown());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        var logger = java.util.logging.Logger.getLogger(EnvironmentStore.class.getName());
+        logger.addHandler(handler);
+        try {
+            EnvironmentStore.open(dir);
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertTrue(!logged.isEmpty(), "the damaged file is reported");
+        assertTrue(logged.stream().noneMatch(l -> l.contains("hunter2")), () -> "file content in the log: " + logged);
     }
 }

@@ -2,6 +2,7 @@ package com.harpoon.interop;
 
 import com.harpoon.core.Entry;
 import com.harpoon.core.Json;
+import com.harpoon.core.RawHttp;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
@@ -79,10 +80,13 @@ public final class HarExporter {
             response.put("cookies", res.cookies(true, redact));
             response.put("redirectURL", redact ? "" : res.header("Location", ""));
             response.put("headersSize", -1); response.put("bodySize", redact ? 0 : res.body.length);
-            byte[] decoded = redact ? new byte[0] : res.decodedBody();
-            response.put("content", Map.of("size", decoded.length,
-                    "mimeType", res.header("Content-Type", "application/octet-stream"),
-                    "encoding", "base64", "text", Base64.getEncoder().encodeToString(decoded)));
+            Decoded decoded = redact ? new Decoded(new byte[0], null) : res.decodedBody();
+            Map<String, Object> content = new LinkedHashMap<>();
+            content.put("size", decoded.body().length);
+            content.put("mimeType", res.header("Content-Type", "application/octet-stream"));
+            content.put("encoding", "base64"); content.put("text", Base64.getEncoder().encodeToString(decoded.body()));
+            if (decoded.note() != null) content.put("comment", decoded.note());
+            response.put("content", content);
             if (!redact) response.put("_harpoonWireBodyBase64", Base64.getEncoder().encodeToString(res.body));
             long duration = Math.max(0, e.durationMillis());
             return Map.of("startedDateTime", Instant.ofEpochMilli(e.timeMillis()).toString(), "time", duration,
@@ -93,9 +97,10 @@ public final class HarExporter {
 
     private static List<Map<String, String>> query(String url) {
         List<Map<String, String>> values = new ArrayList<>();
-        String query;
-        try { query = java.net.URI.create(url).getRawQuery(); }
-        catch (IllegalArgumentException ex) { throw new IllegalArgumentException("Cannot export an entry with an invalid HTTP URL"); }
+        // split by hand: java.net.URI refuses payload URLs such as /?q=<script> or {{7*7}}
+        int fragment = url.indexOf('#'), mark = url.indexOf('?');
+        String query = mark < 0 || fragment >= 0 && fragment < mark ? null
+                : url.substring(mark + 1, fragment < 0 ? url.length() : fragment);
         if (query != null) for (String pair : query.split("&")) {
             String[] p = pair.split("=", 2);
             values.add(Map.of("name", decode(p[0]), "value", p.length == 2 ? decode(p[1]) : ""));
@@ -123,6 +128,8 @@ public final class HarExporter {
         }
         return new Message(lines[0], headers, end < 0 ? new byte[0] : Arrays.copyOfRange(bytes, end + 4, bytes.length));
     }
+    /** @param note what was decoded, or why not; {@code null} when there was nothing to decode */
+    private record Decoded(byte[] body, String note) { }
     private record Message(String line, List<Map<String, String>> fields, byte[] body) {
         String version(boolean response) {
             String[] p = line.split(" ");
@@ -137,37 +144,38 @@ public final class HarExporter {
                     || h.get("name").equalsIgnoreCase("Referer"))
                     ? Map.of("name", h.get("name"), "value", "[REDACTED]") : h).toList();
         }
-        byte[] decodedBody() {
-            byte[] decoded = body;
-            try {
-                if (header("Transfer-Encoding", "").equalsIgnoreCase("chunked")) {
-                    var chunks = new java.io.ByteArrayOutputStream();
-                    int offset = 0;
-                    while (true) {
-                        int end = offset;
-                        while (end + 1 < decoded.length && !(decoded[end] == 13 && decoded[end + 1] == 10)) end++;
-                        if (end + 1 >= decoded.length) throw new IllegalArgumentException();
-                        String size = new String(decoded, offset, end - offset, StandardCharsets.US_ASCII).split(";", 2)[0];
-                        int count = Integer.parseInt(size.strip(), 16); offset = end + 2;
-                        if (count == 0) break;
-                        if (count < 0 || count > decoded.length - offset - 2 || decoded[offset + count] != 13 || decoded[offset + count + 1] != 10) throw new IllegalArgumentException();
-                        chunks.write(decoded, offset, count); offset += count + 2;
-                    }
-                    decoded = chunks.toByteArray();
-                }
-                String coding = header("Content-Encoding", "").toLowerCase(Locale.ROOT);
-                if (!coding.isEmpty() && !coding.equals("identity")) {
-                    java.io.InputStream input = switch (coding) {
-                        case "gzip", "x-gzip" -> new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(decoded));
-                        case "deflate" -> new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(decoded));
-                        default -> throw new IllegalArgumentException();
-                    };
-                    try (input) { decoded = input.readNBytes(Json.MAX_BYTES + 1); }
-                    if (decoded.length > Json.MAX_BYTES) throw new IllegalArgumentException();
-                }
-                return decoded;
-            } catch (java.io.IOException | IllegalArgumentException ex) {
-                throw new IllegalArgumentException("Cannot export undecodable response content as HAR");
+        /**
+         * The body for the standard {@code content.text}: without chunked framing and with its Content-Encoding undone
+         * where possible. Bytes that cannot be decoded stay as received, so one odd response never stops an export.
+         */
+        Decoded decodedBody() {
+            byte[] content = header("Transfer-Encoding", "").equalsIgnoreCase("chunked") ? dechunk(body) : body;
+            StringBuilder head = new StringBuilder("HTTP/1.1 200 OK");
+            for (var h : fields) if (h.get("name").equalsIgnoreCase("Content-Encoding")) {
+                head.append("\r\nContent-Encoding: ").append(h.get("value"));
+            }
+            if (header("Content-Encoding", null) == null) return new Decoded(content, null);
+            byte[] prefix = head.append("\r\n\r\n").toString().getBytes(StandardCharsets.ISO_8859_1);
+            byte[] wire = Arrays.copyOf(prefix, prefix.length + content.length);
+            System.arraycopy(content, 0, wire, prefix.length, content.length);
+            RawHttp.View view = RawHttp.toView(wire, true);
+            // nothing to decode (identity): the display limit of toView must not shorten it
+            return view.decoding() == null ? new Decoded(content, null) : new Decoded(view.bodyBytes(), view.decoding());
+        }
+        /** The payload of a chunked body, or the body itself when its framing is damaged. */
+        private static byte[] dechunk(byte[] body) {
+            var chunks = new java.io.ByteArrayOutputStream();
+            int offset = 0;
+            while (true) {
+                int end = offset;
+                while (end + 1 < body.length && !(body[end] == 13 && body[end + 1] == 10)) end++;
+                if (end + 1 >= body.length) return body;
+                String size = new String(body, offset, end - offset, StandardCharsets.US_ASCII).split(";", 2)[0].strip();
+                if (!size.matches("0*[0-9A-Fa-f]{1,7}")) return body;
+                int count = Integer.parseInt(size, 16); offset = end + 2;
+                if (count == 0) return chunks.toByteArray();
+                if (count > body.length - offset - 2 || body[offset + count] != 13 || body[offset + count + 1] != 10) return body;
+                chunks.write(body, offset, count); offset += count + 2;
             }
         }
         List<Map<String, String>> cookies(boolean response, boolean redact) {

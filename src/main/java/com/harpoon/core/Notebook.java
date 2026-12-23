@@ -16,6 +16,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import org.slf4j.LoggerFactory;
 
 /**
  * Kullanıcının elle "kaydet" dediği, notlu istek/yanıt listesi. 
@@ -163,7 +164,7 @@ public final class Notebook {
         return o;
     }
 
-    /** Kayıtları dosyaya yazar (en-iyi-çaba; hata sessizce yutulur). */
+    /** Kayıtları dosyaya yazar (en-iyi-çaba; hata yalnızca loglanır). */
     public synchronized void save(Path file) {
         try {
             if (file.getParent() != null) {
@@ -194,7 +195,8 @@ public final class Notebook {
             }
             TextLines.write(file, lines);
         } catch (IOException e) {
-            // kalıcılık kritik değil
+            // the in-memory state stays authoritative
+            LoggerFactory.getLogger(Notebook.class).warn("Could not save {}", file, e);
         }
     }
 

@@ -667,21 +667,8 @@ public final class FindingStore {
      */
     private void unreadable(Exception e) {
         Path file = projectDir.resolve(DB_FILE);
-        int code = e instanceof SQLException s ? s.getErrorCode() & 0xff : 0;
-        boolean corrupt = code == 11 /* SQLITE_CORRUPT */ || code == 26 /* SQLITE_NOTADB */;
-        if (corrupt) {
-            Path aside = projectDir.resolve(DB_FILE + ".corrupt-" + System.currentTimeMillis());
-            try {
-                Files.move(file, aside);
-                for (String suffix : List.of("-wal", "-shm")) {
-                    Files.deleteIfExists(projectDir.resolve(DB_FILE + suffix));
-                }
-                LOGGER.warn("{} is not a readable SQLite database ({}); it was moved to {} and a new one is started",
-                        file, e.getMessage(), aside.getFileName());
-                return;
-            } catch (IOException moveFailed) {
-                e.addSuppressed(moveFailed);
-            }
+        if (SqlConnections.moveAsideIfCorrupt(file, e, LOGGER)) {
+            return;
         }
         storageProblem = "The findings database could not be read (" + e.getMessage() + "). It was left untouched; "
                 + "findings of this session are NOT saved.";

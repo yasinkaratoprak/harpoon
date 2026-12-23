@@ -33,6 +33,8 @@ import java.util.regex.Pattern;
  */
 public final class EnvironmentStore {
 
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(EnvironmentStore.class);
+
     public static final String JSON_FILE = "environments.json";
     public static final String SECRETS_FILE = "environments.secrets";
     /** What every view shows instead of a secret value. */
@@ -419,7 +421,7 @@ public final class EnvironmentStore {
             Map<String, Object> doc = new LinkedHashMap<>();
             doc.put("version", 1);
             doc.put("environments", list);
-            Files.writeString(jsonFile, Json.writePretty(doc), StandardCharsets.UTF_8);
+            Json.writePretty(jsonFile, doc);
             if (secrets.isEmpty()) {
                 Files.deleteIfExists(secretsFile);
             } else {
@@ -427,6 +429,7 @@ public final class EnvironmentStore {
             }
         } catch (IOException | RuntimeException e) {
             // persistence must never break the UI; the in-memory state stays authoritative
+            LOGGER.warn("Could not save {}", jsonFile, e);
         }
     }
 
@@ -435,10 +438,7 @@ public final class EnvironmentStore {
             return;
         }
         try {
-            JsonNode secretsRoot = null;
-            if (Files.isRegularFile(secretsFile)) {
-                secretsRoot = Json.parse(Files.readAllBytes(secretsFile));
-            }
+            JsonNode secretsRoot = loadSecrets();
             JsonNode root = Json.parse(Files.readAllBytes(jsonFile));
             for (JsonNode e : root.path("environments")) {
                 String name = normalizeName(e.path("name").asText(null));
@@ -461,6 +461,36 @@ public final class EnvironmentStore {
             }
         } catch (IOException | RuntimeException e) {
             envs.clear();   // damaged file: start empty rather than failing the project open
+            keepAside(jsonFile, e);
+        }
+    }
+
+    /** The secret values, or {@code null} without a readable file: the environments then load with empty secrets. */
+    private JsonNode loadSecrets() {
+        if (!Files.isRegularFile(secretsFile)) {
+            return null;
+        }
+        try {
+            return Json.parse(Files.readAllBytes(secretsFile));
+        } catch (IOException | RuntimeException e) {
+            keepAside(secretsFile, e);
+            return null;
+        }
+    }
+
+    /**
+     * Renames a file that could not be read, because the next change writes a new one in its place. Only the kind of
+     * error is logged, so the log cannot depend on what a secrets file contains.
+     */
+    private static void keepAside(Path file, Exception problem) {
+        String suffix = ".corrupt-" + System.currentTimeMillis();
+        String kind = problem.getClass().getSimpleName();
+        try {
+            Files.move(file, file.resolveSibling(file.getFileName() + suffix));
+            LOGGER.warn("An environments file could not be read ({}); it was kept with the suffix {}", kind, suffix);
+        } catch (IOException moveFailed) {
+            LOGGER.warn("An environments file could not be read ({}) or moved aside ({})", kind,
+                    moveFailed.getClass().getSimpleName());
         }
     }
 }

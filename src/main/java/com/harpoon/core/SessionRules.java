@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.slf4j.LoggerFactory;
 
 /**
  * Oturum yönetimi durumu: kayıtlı macro'lar ve bunları tetikleyen {@link SessionRule} listesi.
@@ -276,7 +277,7 @@ public final class SessionRules {
         return out;
     }
 
-    /** Macro ve kuralları proje klasöründeki dosyaya yazar (en-iyi-çaba; hata sessizce yutulur). */
+    /** Macro ve kuralları proje klasöründeki dosyaya yazar (en-iyi-çaba; hata yalnızca loglanır). */
     public void save(Path file) {
         try {
             if (file.getParent() != null) {
@@ -329,7 +330,8 @@ public final class SessionRules {
                 CertAuthority.writePrivate(secretsFile, Json.write(secrets).getBytes(StandardCharsets.UTF_8));
             }
         } catch (IOException e) {
-            // kalıcılık kritik değil
+            // the in-memory state stays authoritative
+            LoggerFactory.getLogger(SessionRules.class).warn("Could not save {}", file, e);
         }
     }
 

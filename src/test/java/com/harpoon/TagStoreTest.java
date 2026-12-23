@@ -122,4 +122,39 @@ class TagStoreTest {
         assertTrue(store.isLoaded());
         assertTrue(store.tags().isEmpty());
     }
+
+    // ---- unreadable database ----
+
+    @Test
+    void aLockedDatabaseIsNotOverwrittenWithTheEmptySession() throws Exception {
+        Path file = dir.resolve("tags.db");
+        TagStore store = TagStore.open(file);
+        store.setBookmarked(TagStore.history(7), true);
+        store.flush();
+
+        TagStore session;
+        try (java.sql.Connection other = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file);
+             java.sql.Statement s = other.createStatement()) {
+            s.execute("PRAGMA locking_mode=EXCLUSIVE");
+            s.execute("BEGIN EXCLUSIVE");
+            session = TagStore.open(file);
+            assertFalse(session.isBookmarked(TagStore.history(7)));
+            s.execute("ROLLBACK");
+        }
+        session.setBookmarked(TagStore.history(8), true);
+        session.flush();
+        TagStore again = TagStore.open(file);
+        assertTrue(again.isBookmarked(TagStore.history(7)));
+        assertFalse(again.isBookmarked(TagStore.history(8)));
+    }
+
+    @Test
+    void aCorruptDatabaseIsMovedAsideSoTheSessionIsSaved() throws Exception {
+        Path file = dir.resolve("tags.db");
+        java.nio.file.Files.writeString(file, "nope");
+        TagStore store = TagStore.open(file);
+        store.setBookmarked(TagStore.history(1), true);
+        store.flush();
+        assertTrue(TagStore.open(file).isBookmarked(TagStore.history(1)));
+    }
 }

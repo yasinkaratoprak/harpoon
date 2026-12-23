@@ -562,6 +562,11 @@ final class QueryParser {
         if (regex) {
             Pattern p = compile(value);
             test = part -> part.length() > 0 && find(p, new String(part.bytes(), part.from(), part.length(), StandardCharsets.UTF_8));
+        } else if (value.chars().anyMatch(c -> c > 0x7F)) {
+            // the byte search below folds ASCII letters only, so other text is decoded and folded like the value
+            String needle = foldCase(value);
+            test = part -> part.length() > 0
+                    && foldCase(new String(part.bytes(), part.from(), part.length(), StandardCharsets.UTF_8)).contains(needle);
         } else {
             byte[] needle = value.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8);
             test = part -> indexOfIgnoreCase(part.bytes(), part.from(), part.to(), needle) >= 0;
@@ -572,6 +577,11 @@ final class QueryParser {
             }
             return side != Side.REQUEST && test.test(part(e.response(), body));
         };
+    }
+
+    /** Lower case in any locale; the dot that Unicode leaves over from a Turkish capital I with dot is dropped. */
+    private static String foldCase(String s) {
+        return s.toLowerCase(Locale.ROOT).replace("i\u0307", "i");
     }
 
     private record Part(byte[] bytes, int from, int to) {

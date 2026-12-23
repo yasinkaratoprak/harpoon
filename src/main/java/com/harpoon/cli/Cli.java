@@ -547,6 +547,9 @@ public final class Cli {
             }
             int port = uri.getPort() > 0 ? uri.getPort() : (tls ? 443 : 80);
             String path = uri.getRawPath() == null || uri.getRawPath().isBlank() ? "/" : uri.getRawPath();
+            if (uri.getRawQuery() != null) {
+                path += "?" + uri.getRawQuery();
+            }
             RequestSender sender = engine.senderFor(ScopeGuard.Source.CRAWLER);
             int[] pages = {0};
             CrawlerEngine.crawlBlocking(sender, engine.scope, host, port, tls, path,
@@ -831,7 +834,18 @@ public final class Cli {
     }
 
     private static void emit(PrintStream out, Map<String, Object> event) {
-        out.println(Json.write(event));
+        // ASCII only: with LC_ALL=C (common in CI) the stream would turn other characters in a path or message into '?'
+        String json = Json.write(event);
+        StringBuilder line = new StringBuilder(json.length());
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c < 0x7F) {
+                line.append(c);
+            } else {
+                line.append(String.format("\\u%04x", (int) c));
+            }
+        }
+        out.println(line);
     }
 
     /** Parsed command line. */

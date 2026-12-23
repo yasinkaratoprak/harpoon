@@ -171,6 +171,6 @@ public final class Json {
         if (file.getParent() != null) {
             Files.createDirectories(file.getParent());
         }
-        MAPPER.writerWithDefaultPrettyPrinter().writeValue(file.toFile(), value);
+        PrivateFiles.replace(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(value));
     }
 }

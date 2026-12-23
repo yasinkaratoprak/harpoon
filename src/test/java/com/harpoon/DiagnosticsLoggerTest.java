@@ -130,6 +130,22 @@ class DiagnosticsLoggerTest {
     }
 
     @Test
+    void redactJsonCredentials() {
+        for (String msg : java.util.List.of("body {\"password\":\"LEAK1\"}", "{\"access_token\" : \"LEAK1\",\"x\":1}",
+                "{\"refresh_token\":\"LEAK1\"}", "{\"token\":\"LEAK1\"}", "{\"db_password\":\"a\\\"LEAK1 LEAK2\"}",
+                "\"{\\\"client_secret\\\":\\\"LEAK1\\\"}\"", "password='LEAK1 LEAK2'")) {
+            String redacted = DiagnosticsRedactor.redact(msg);
+            assertFalse(redacted.contains("LEAK"), redacted);
+            assertTrue(redacted.contains("[REDACTED]"), redacted);
+        }
+        // the WebSocket session store uses it on JSON payloads, which must stay valid
+        assertEquals("{\"token\":\"[REDACTED]\",\"password\":\"[REDACTED]\",\"secret\":null,\"user\":\"bob\"}",
+                DiagnosticsRedactor.redact("{\"token\":\"a b\",\"password\":1234,\"secret\":null,\"user\":\"bob\"}"));
+        String parser = "Unexpected token: } at line 3";
+        assertEquals(parser, DiagnosticsRedactor.redact(parser));
+    }
+
+    @Test
     void redactLeavesHarmlessMessagesIntact() {
         String msg = "Proxy listening on 127.0.0.1:8080 (normal operation)";
         assertEquals(msg, DiagnosticsRedactor.redact(msg));

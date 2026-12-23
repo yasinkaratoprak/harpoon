@@ -375,4 +375,16 @@ class HttpQueryTest {
         assertFalse(evil.test(e));
         assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000, "regex must be abandoned quickly");
     }
+
+    @Test
+    void nonAsciiTextIsFoundInAnyCase() {
+        Entry e = entry(1, "GET", "h", "/", 200, false, 80, NOW, 1, "GET / HTTP/1.1\r\nX-Ad: I\u015f\u0131k\r\n\r\n",
+                "HTTP/1.1 200 OK\r\n\r\n{\"alan\":\"\u015eifre\",\"durum\":\"\u00d6DEME\",\"\u015fehir\":\"\u0130zmir\"}");
+        for (String found : List.of("body:\u015eifre", "body:\u015fifre", "body:\u015e\u0130FRE", "body:\u015eIFRE", "body:\u00f6deme",
+                "body:\"\u00d6deme\"", "res.body:\u0130zmir", "req.header:I\u015f\u0131k")) {
+            assertTrue(q(found).test(e), found);
+        }
+        assertFalse(q("body:\u015eifreli").test(e));
+        assertFalse(q("req.body:\u015eifre").test(e));
+    }
 }

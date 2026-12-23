@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.slf4j.LoggerFactory;
 
 /**
  * Proxy'den geçen istek/yanıt wire metnine uygulanan "Rewrite Rules" kural listesi.
@@ -62,7 +63,7 @@ public final class RewriteRules {
         return rr;
     }
 
-    /** Kuralları proje klasöründeki dosyaya yazar (en-iyi-çaba; hata sessizce yutulur). */
+    /** Kuralları proje klasöründeki dosyaya yazar (en-iyi-çaba; hata yalnızca loglanır). */
     public void save(Path file) {
         try {
             if (file.getParent() != null) {
@@ -75,7 +76,8 @@ public final class RewriteRules {
             }
             TextLines.write(file, lines);
         } catch (IOException e) {
-            // kalıcılık kritik değil
+            // the in-memory state stays authoritative
+            LoggerFactory.getLogger(RewriteRules.class).warn("Could not save {}", file, e);
         }
     }
 

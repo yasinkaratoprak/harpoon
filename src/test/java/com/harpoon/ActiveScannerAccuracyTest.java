@@ -194,6 +194,27 @@ class ActiveScannerAccuracyTest {
         assertTrue(issues.stream().anyMatch(i -> i.title().startsWith("Possible directory traversal")), issues.toString());
     }
 
+    @Test
+    void aBlockPageForDotDotIsNotTraversal() throws Exception {
+        page("/waf", "text/html", q -> q.contains("../") ? "Your request was stopped by the firewall. ".repeat(5)
+                : q.equals("report.pdf") ? "the report" : "none");
+        List<Issue> issues = scan("/waf?q=report.pdf");
+        assertTrue(issues.stream().noneMatch(i -> i.title().contains("irectory traversal")), issues.toString());
+    }
+
+    @Test
+    void traversalIsFoundBehindCommonFilters() throws Exception {
+        String passwd = "root:x:0:0:root:/root:/bin/sh\n";
+        page("/absolute", "text/plain", q -> q.equals("/etc/passwd") ? passwd : "none");
+        page("/stripped", "text/plain", q -> q.replace("../", "").matches("(\\.\\./){4,}etc/passwd") ? passwd : "none");
+        page("/prefix", "text/plain", q -> q.matches("images/(\\.\\./){4,}etc/passwd") ? passwd : "none");
+        page("/bsd", "text/plain", q -> q.matches("(\\.\\./){4,}etc/passwd") ? "root:*:0:0:System Administrator:" : "none");
+        for (String target : List.of("/absolute?q=a.txt", "/stripped?q=a.txt", "/prefix?q=images/a.png", "/bsd?q=a.txt")) {
+            List<Issue> issues = scan(target);
+            assertTrue(issues.stream().anyMatch(i -> i.title().equals("Directory traversal indicator: q")), target + ": " + issues);
+        }
+    }
+
     // ---- open redirect ----
 
     // ---- which parameter is probed ----

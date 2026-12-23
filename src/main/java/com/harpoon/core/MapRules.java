@@ -220,6 +220,10 @@ public final class MapRules {
             head.append(new String(line.strip().getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1)).append("\r\n");
         }
         if (!hasType && !contentType.isEmpty()) head.append("Content-Type: ").append(contentType).append("\r\n");
+        if (status < 200 || status == 204 || status == 304) {
+            // These never have a body (RFC 9112, 6.3): its bytes would be read as the start of the next response.
+            return head.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1);
+        }
         head.append("Content-Length: ").append(body.length).append("\r\n\r\n");
         byte[] h = head.toString().getBytes(StandardCharsets.ISO_8859_1);
         byte[] out = java.util.Arrays.copyOf(h, h.length + body.length);

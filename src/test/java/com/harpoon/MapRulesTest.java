@@ -222,4 +222,14 @@ class MapRulesTest {
             assertTrue(text(out).startsWith("GET " + c[3] + " HTTP/1.1"), String.join(" ", c) + ": " + text(out));
         }
     }
+
+    @Test
+    void responsesThatCannotHaveABodyAreMockedWithoutOne() {
+        for (int status : new int[] {101, 204, 304}) {
+            String out = text(MapRules.mock(mock("", true, "*", "", status, "X-A: 1", "ok")));
+            assertTrue(out.endsWith("X-A: 1\r\n\r\n") || out.endsWith("\r\n\r\n") && out.contains("X-A: 1"), out);
+            assertFalse(out.contains("Content-Length"), out);
+        }
+        assertTrue(text(MapRules.mock(mock("", true, "*", "", 200, "", ""))).contains("Content-Length: 0"));
+    }
 }

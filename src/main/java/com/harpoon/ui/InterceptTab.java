@@ -1,5 +1,6 @@
 package com.harpoon.ui;
 
+import com.harpoon.core.EditedText;
 import com.harpoon.core.Engine;
 import com.harpoon.core.InterceptManager;
 import com.harpoon.core.InterceptManager.Held;
@@ -67,6 +68,9 @@ final class InterceptTab extends Tab {
     private final Map<Long, String> drafts = new HashMap<>();
     private Held current;
     private Charset charset;
+    /** The text of the current message as received, and with its edits: both keep what the editor drops (CR, control characters). */
+    private String received = "";
+    private String edited = "";
     private boolean loadingText;
 
     InterceptTab(Engine engine, Consumer<String> sendToDecoder) {
@@ -76,7 +80,13 @@ final class InterceptTab extends Tab {
         Ui.attachDecoderMenu(editor, sendToDecoder);
         editor.textProperty().addListener((obs, oldVal, newVal) -> {
             if (!loadingText && current != null) {
-                drafts.put(current.id, newVal);
+                if (EditedText.restore(received, newVal).equals(received)) {
+                    edited = received;
+                    drafts.remove(current.id);  // the edit was undone: the message goes out as it was received
+                } else {
+                    edited = EditedText.restore(edited, newVal);
+                    drafts.put(current.id, edited);
+                }
             }
         });
 
@@ -221,8 +231,9 @@ final class InterceptTab extends Tab {
             if (has) {
                 var view = RawHttp.toView(h.wire, false);
                 charset = view.bodyCharset();
-                String draft = drafts.get(h.id);
-                editor.setText(draft != null ? draft : view.text());
+                received = view.text();
+                edited = drafts.getOrDefault(h.id, received);
+                editor.setText(edited);
             } else {
                 editor.clear();
             }

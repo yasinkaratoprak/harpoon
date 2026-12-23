@@ -313,4 +313,42 @@ class RequesterCollectionsTest {
         assertTrue(CollectionRunner.run(List.of(), Mode.SEQUENTIAL, 1, t -> sender, h -> true, r -> { })
                 .done().isDone());
     }
+
+    // ---- unreadable database ----
+
+    @Test
+    void aLockedDatabaseIsNotOverwrittenWithTheEmptySession() throws Exception {
+        Path file = dir.resolve("requester.db");
+        RequesterCollections store = RequesterCollections.open(file);
+        store.addCollection("Weeks of work");
+        store.flush();
+
+        RequesterCollections session;
+        try (java.sql.Connection other = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file);
+             java.sql.Statement s = other.createStatement()) {
+            s.execute("PRAGMA locking_mode=EXCLUSIVE");
+            s.execute("BEGIN EXCLUSIVE");
+            session = RequesterCollections.open(file);
+            assertTrue(session.isLoaded());
+            assertTrue(session.collections().isEmpty());
+            s.execute("ROLLBACK");
+        }
+        session.addCollection("new");
+        session.flush();
+        assertEquals(List.of("Weeks of work"), RequesterCollections.open(file).collections().stream()
+                .map(RequesterCollections.Collection::name).toList());
+    }
+
+    @Test
+    void aCorruptDatabaseIsMovedAsideSoTheSessionIsSaved() throws Exception {
+        Path file = dir.resolve("requester.db");
+        Files.writeString(file, "nope");
+        RequesterCollections store = RequesterCollections.open(file);
+        store.addCollection("fresh");
+        store.flush();
+        assertEquals(1, RequesterCollections.open(file).collections().size());
+        try (var files = Files.list(dir)) {
+            assertTrue(files.anyMatch(f -> f.getFileName().toString().startsWith("requester.db.corrupt-")));
+        }
+    }
 }

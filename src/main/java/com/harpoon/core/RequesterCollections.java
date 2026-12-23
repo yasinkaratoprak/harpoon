@@ -28,6 +28,8 @@ import java.util.concurrent.Future;
  */
 public final class RequesterCollections {
 
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(RequesterCollections.class);
+
     /** Pinned responses kept per saved tab. */
     public static final int MAX_PINNED = 5;
     /** A pinned response larger than this is not stored (the request still is). */
@@ -102,6 +104,8 @@ public final class RequesterCollections {
         return t;
     });
     private boolean loaded;
+    /** The stored data could not be read: saving would replace it with what this session holds. */
+    private volatile boolean unreadable;
     private Future<?> pendingSave;
     private long saveGeneration;
 
@@ -302,7 +306,7 @@ public final class RequesterCollections {
     private void writeNow(long gen) {
         List<Collection> snapshot;
         synchronized (this) {
-            if (file == null || !loaded || (gen >= 0 && gen != saveGeneration)) {
+            if (file == null || !loaded || unreadable || (gen >= 0 && gen != saveGeneration)) {
                 return;
             }
             snapshot = collections();
@@ -351,7 +355,8 @@ public final class RequesterCollections {
             }
             db.commit();
         } catch (SQLException | IOException e) {
-            // persistence must not break the UI; the in-memory model stays authoritative
+            // the in-memory model stays authoritative
+            LOGGER.warn("Could not save {}", file, e);
         }
     }
 
@@ -408,7 +413,13 @@ public final class RequesterCollections {
                 }
             } catch (SQLException | IOException e) {
                 loadedNames.clear();
-                loadedTabs.clear();   // unreadable file: start empty, never fail the project open
+                loadedTabs.clear();
+                // start empty, never fail the project open
+                unreadable = !SqlConnections.moveAsideIfCorrupt(file, e, LOGGER);
+                if (unreadable) {
+                    LOGGER.warn("{} could not be read and was left untouched; "
+                            + "collections of this session are NOT saved", file, e);
+                }
             }
         }
         synchronized (this) {

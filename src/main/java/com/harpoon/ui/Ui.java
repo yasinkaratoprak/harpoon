@@ -59,8 +59,11 @@ final class Ui {
     }
 
     static TextArea mono(boolean editable) {
+        return mono(new TextArea(), editable);
+    }
+
+    static TextArea mono(TextArea t, boolean editable) {
         Theme.ensureFontsLoaded();
-        TextArea t = new TextArea();
         t.setEditable(editable);
         t.setWrapText(false);
         t.setFont(Font.font(Theme.monoFont(), Theme.fontSize()));

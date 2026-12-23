@@ -41,6 +41,29 @@ class OpenApiImporterTest {
         String text=new String(request.wire(),StandardCharsets.ISO_8859_1);assertTrue(text.contains("Cookie: session=test-cookie"));assertTrue(text.contains("X-Trace: inert"));
         assertThrows(IllegalArgumentException.class,()->OpenApiResolver.resolve(account,"https://example.test",Map.of("header:X-Trace","ok\r\nInjected: yes"),null,null));
     }
+    private static OpenApiImporter.Operation operation(String json) {
+        String doc="{\"openapi\":\"3.1.0\",\"paths\":{\"/x\":{\"post\":"+json+"}}}";
+        return OpenApiImporter.parse(doc.getBytes(StandardCharsets.UTF_8)).operations().getFirst();
+    }
+    @Test void deepObjectParametersDoNotNeedAnExplicitExplode() {
+        var operation=operation("{\"parameters\":[{\"name\":\"filter\",\"in\":\"query\",\"style\":\"deepObject\","
+                +"\"schema\":{\"type\":\"object\"},\"example\":{\"role\":\"admin\",\"age\":5}}]}");
+        var request=OpenApiResolver.resolve(operation,"https://example.test",Map.of(),null,null);
+        assertEquals("/x?filter%5Brole%5D=admin&filter%5Bage%5D=5",request.path());
+        assertEquals(java.util.List.of(),request.warnings());
+    }
+    @Test void openApi31TypeListsAcceptTypedArrayValues() {
+        var operation=operation("{\"parameters\":[{\"name\":\"id\",\"in\":\"query\",\"schema\":{\"type\":[\"array\",\"null\"]}},"
+                +"{\"name\":\"q\",\"in\":\"query\",\"schema\":{\"type\":[\"string\",\"null\"]}}]}");
+        var request=OpenApiResolver.resolve(operation,"https://example.test",Map.of("query:id","[1,2]","query:q","[a"),null,null);
+        assertEquals("/x?id=1&id=2&q=%5Ba",request.path());
+    }
+    @Test void arraysInFormBodiesRepeatTheField() {
+        var operation=operation("{\"requestBody\":{\"content\":{\"application/x-www-form-urlencoded\":{\"example\":"
+                +"{\"name\":\"a b\",\"tags\":[\"cat\",\"dog\"]}}}}}");
+        var request=OpenApiResolver.resolve(operation,"https://example.test",Map.of(),operation.bodies().getFirst(),null);
+        assertTrue(new String(request.wire(),StandardCharsets.UTF_8).endsWith("\r\n\r\nname=a%20b&tags=cat&tags=dog"));
+    }
     @Test void referencesAndYamlCannotExecuteOrFetchAnything()throws Exception {
         assertThrows(IllegalArgumentException.class,()->OpenApiImporter.parse("!!java.net.URL ['https://example.test']".getBytes()));
         assertThrows(IllegalArgumentException.class,()->OpenApiImporter.parse("openapi: 3.1.0\nopenapi: 3.0.0\npaths: {}".getBytes()));

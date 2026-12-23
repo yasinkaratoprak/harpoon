@@ -209,18 +209,25 @@ public final class HistoryStore implements AutoCloseable {
      * newest). {@code withBodies} also reads the request/response bytes (the History window needs them).
      */
     public CompletableFuture<List<Entry>> pageNewest(long beforeId, int limit, Filter filter, boolean withBodies) {
-        return pageNewestPreview(beforeId, limit, filter, withBodies).thenCompose(items -> withBodies
-                ? read(db -> items.stream().map(this::materialize).toList()) : CompletableFuture.completedFuture(items));
+        return pageNewest(beforeId, limit, filter, withBodies, withBodies);
     }
 
     /** Bounded previews and body references for the History window. */
     public CompletableFuture<List<Entry>> pageNewestPreview(long beforeId, int limit, Filter filter, boolean withBodies) {
+        return pageNewest(beforeId, limit, filter, withBodies, false);
+    }
+
+    /** One read, so that a clear queued behind it cannot delete the bodies between the row and its files. */
+    private CompletableFuture<List<Entry>> pageNewest(long beforeId, int limit, Filter filter, boolean withBodies, boolean complete) {
         Filter f = filter == null ? Filter.ALL : filter;
         String sql = withBodies
                 ? "SELECT " + META_COLUMNS + ",p.request,p.response,p.request_ref,p.response_ref FROM meta m JOIN messages p ON p.id = m.id WHERE m.id < ?"
                 : "SELECT " + META_COLUMNS + " FROM meta m WHERE m.id < ?";
-        return read(db -> query(db, sql + (f.active() ? " AND " + FILTER_SQL : "") + " ORDER BY m.id DESC LIMIT ?",
-                beforeId, limit, f, withBodies));
+        return read(db -> {
+            List<Entry> items = query(db, sql + (f.active() ? " AND " + FILTER_SQL : "") + " ORDER BY m.id DESC LIMIT ?",
+                    beforeId, limit, f, withBodies);
+            return complete ? items.stream().map(this::materialize).toList() : items;
+        });
     }
 
     private static final String BODY_SELECT = "SELECT " + META_COLUMNS
@@ -300,13 +307,15 @@ public final class HistoryStore implements AutoCloseable {
     }
 
     /** One entry with its bodies, or {@code null}. */
-    public CompletableFuture<Entry> get(long id) { return getPreview(id).thenCompose(e -> read(db -> materialize(e))); }
+    public CompletableFuture<Entry> get(long id) { return get(id, true); }
 
-    public CompletableFuture<Entry> getPreview(long id) {
+    public CompletableFuture<Entry> getPreview(long id) { return get(id, false); }
+
+    private CompletableFuture<Entry> get(long id, boolean complete) {
         return read(db -> {
             List<Entry> one = query(db, "SELECT " + META_COLUMNS + ",p.request,p.response,p.request_ref,p.response_ref FROM meta m JOIN messages p"
                     + " ON p.id = m.id WHERE m.id = ? AND 1 = 1 ORDER BY m.id LIMIT ?", id, 1, Filter.ALL, true);
-            return one.isEmpty() ? null : one.get(0);
+            return one.isEmpty() ? null : complete ? materialize(one.get(0)) : one.get(0);
         });
     }
 
@@ -624,7 +633,7 @@ public final class HistoryStore implements AutoCloseable {
                         reference(r.getString("request_ref")), reference(r.getString("response_ref")))));
             }
             result.complete(out);
-        } catch (SQLException ex) {
+        } catch (SQLException | RuntimeException | Error ex) {     // a missing body file too: the caller waits for an answer
             result.completeExceptionally(ex);
         }
     }

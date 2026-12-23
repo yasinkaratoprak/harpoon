@@ -74,7 +74,7 @@ public final class RemoteOobClient implements OobBackend {
     public RemoteOobClient(String baseDomain, String apiBaseUrl, String apiKey,
                            String pinnedFingerprint, boolean allowPlainHttp) {
         this.baseDomain = Objects.requireNonNull(baseDomain, "baseDomain");
-        this.apiBase = URI.create(stripTrailingSlash(Objects.requireNonNull(apiBaseUrl, "apiBaseUrl")));
+        this.apiBase = URI.create(stripTrailingSlashes(Objects.requireNonNull(apiBaseUrl, "apiBaseUrl")) + "/");
         this.apiKey = Objects.requireNonNull(apiKey, "apiKey");
         this.allowPlainHttp = allowPlainHttp;
         String scheme = apiBase.getScheme() == null ? "" : apiBase.getScheme().toLowerCase(java.util.Locale.ROOT);
@@ -194,7 +194,7 @@ public final class RemoteOobClient implements OobBackend {
         if (p != -1) {
             return p;
         }
-        return "https".equals(apiBase.getScheme()) ? 443 : 80;
+        return "https".equalsIgnoreCase(apiBase.getScheme()) ? 443 : 80;
     }
 
     @Override
@@ -211,7 +211,7 @@ public final class RemoteOobClient implements OobBackend {
     @Override
     public String httpUrl(String bindHost, String token) {
         // Callbacks on a port the collector reported are plain HTTP; otherwise they share the API URL's scheme.
-        String scheme = reportedHttpPort > 0 ? "http" : ("https".equals(apiBase.getScheme()) ? "https" : "http");
+        String scheme = reportedHttpPort > 0 ? "http" : ("https".equalsIgnoreCase(apiBase.getScheme()) ? "https" : "http");
         int port = httpPort();
         boolean defaultPort = ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
         String hostPart = dnsHost(token) + (defaultPort ? "" : ":" + port);
@@ -275,7 +275,7 @@ public final class RemoteOobClient implements OobBackend {
     }
 
     private HttpResponse<String> send(String method, String pathAndQuery) throws IOException, InterruptedException {
-        HttpRequest req = HttpRequest.newBuilder(apiBase.resolve(pathAndQuery))
+        HttpRequest req = HttpRequest.newBuilder(apiBase.resolve(pathAndQuery.substring(1)))   // relative: the collector may live under a path
                 .timeout(TIMEOUT)
                 .header("Authorization", "Bearer " + apiKey)
                 .method(method, HttpRequest.BodyPublishers.noBody())
@@ -283,7 +283,7 @@ public final class RemoteOobClient implements OobBackend {
         return http.send(req, HttpResponse.BodyHandlers.ofString());
     }
 
-    private static String stripTrailingSlash(String s) {
-        return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+    private static String stripTrailingSlashes(String s) {
+        return s.replaceFirst("/+$", "");
     }
 }

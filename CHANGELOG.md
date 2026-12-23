@@ -74,6 +74,9 @@ All notable changes to Harpoon are listed here. The format follows
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
 - The diagnostics log works in folders with `%` in their name.
+- Clear history removes the stored bodies on Windows also while one of them is open, and reading an entry just before it no longer fails.
+- Opening a project whose body files are missing reports an error instead of waiting forever, and a full disk no longer leaves partial body files behind.
+- Remote OOB collectors under a path (`https://host/oob`) are reached there, also with an upper-case scheme.
 - A request edited in Intercept is recorded in History with its new method, path and content, also when it fails, and Map Local, Map Remote and Mock rules look at the edited request.
 - A tunnel (`CONNECT`) or WebSocket opened right behind another request on the same connection no longer hangs.
 - HTTP/2 targets: a failed request is repeated once at most, not twice, and a request that finds its connection closed uses a new one.

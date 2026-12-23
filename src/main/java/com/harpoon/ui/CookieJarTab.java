@@ -25,10 +25,13 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -49,6 +52,10 @@ final class CookieJarTab extends Tab {
     private final CheckBox hostOnly = new CheckBox("Host-only"), secure = new CheckBox("Secure"), httpOnly = new CheckBox("HttpOnly");
     private final ComboBox<CookieJar.SameSite> sameSite = new ComboBox<>();
     private final AtomicBoolean pending = new AtomicBoolean();
+    /** Set while {@link #refresh} rebuilds the tree: the selection it restores is not a choice of the user. */
+    private boolean refreshing;
+    /** The form as {@link #edit} filled it, to tell whether the user has changed it since. */
+    private List<Object> loadedForm = List.of();
 
     CookieJarTab(CookieJar jar) {
         super("Cookie jar");
@@ -70,7 +77,9 @@ final class CookieJarTab extends Tab {
         tree.setShowRoot(false);
         tree.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         tree.setPlaceholder(Ui.placeholder("No cookies yet. Set-Cookie headers of recorded responses appear here."));
-        tree.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> edit(b == null ? null : b.getValue()));
+        tree.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
+            if (!refreshing) edit(b == null ? null : b.getValue());
+        });
 
         search.setPromptText("Filter by domain or name…");
         search.setPrefColumnCount(18);
@@ -124,7 +133,20 @@ final class CookieJarTab extends Tab {
         return col;
     }
 
+    /** Runs for every Set-Cookie that is recorded, so it leaves selection, collapsed domains and the form alone. */
     void refresh() {
+        TreeItem<CookieJar.Cookie> focused = tree.getSelectionModel().getSelectedItem();
+        CookieJar.Cookie edited = focused == null ? null : focused.getValue();
+        Set<Object> selected = new HashSet<>();
+        for (var item : tree.getSelectionModel().getSelectedItems()) {
+            if (item != null) selected.add(id(item));
+        }
+        Set<Object> collapsed = new HashSet<>();
+        if (tree.getRoot() != null) {
+            for (var group : tree.getRoot().getChildren()) {
+                if (!group.isExpanded()) collapsed.add(id(group));
+            }
+        }
         String q = search.getText() == null ? "" : search.getText().strip().toLowerCase(Locale.ROOT);
         Map<String, TreeItem<CookieJar.Cookie>> groups = new LinkedHashMap<>();
         int shown = 0;
@@ -132,7 +154,7 @@ final class CookieJarTab extends Tab {
             if (!q.isEmpty() && !c.domain().contains(q) && !c.name().toLowerCase(Locale.ROOT).contains(q)) continue;
             TreeItem<CookieJar.Cookie> group = groups.computeIfAbsent(c.domain(), d -> {
                 TreeItem<CookieJar.Cookie> g = new TreeItem<>(null, new Label(d));
-                g.setExpanded(true);
+                g.setExpanded(!collapsed.contains(d));
                 return g;
             });
             group.getChildren().add(new TreeItem<>(c));
@@ -141,8 +163,36 @@ final class CookieJarTab extends Tab {
         groups.forEach((d, g) -> ((Label) g.getGraphic()).setText(d + "  (" + g.getChildren().size() + ")"));
         TreeItem<CookieJar.Cookie> root = new TreeItem<>();
         root.getChildren().addAll(groups.values());
-        tree.setRoot(root);
+        TreeItem<CookieJar.Cookie> focusedNow = null;
+        refreshing = true;
+        try {
+            tree.setRoot(root);
+            tree.getSelectionModel().clearSelection();
+            for (var group : root.getChildren()) {
+                if (selected.contains(id(group))) tree.getSelectionModel().select(group);
+                for (var item : group.getChildren()) {
+                    if (!group.isExpanded() || !selected.contains(id(item))) continue;
+                    if (edited != null && id(item).equals(edited.key())) focusedNow = item;
+                    else tree.getSelectionModel().select(item);
+                }
+            }
+            if (focusedNow != null) tree.getSelectionModel().select(focusedNow);
+        } finally {
+            refreshing = false;
+        }
+        if (edited != null && focusedNow == null) edit(null);
+        else if (focusedNow != null && loadedForm.equals(form())) edit(focusedNow.getValue());
         status.setText(shown + " cookie(s) in " + groups.size() + " domain(s).");
+    }
+
+    /** What stays the same when the tree is rebuilt: the key of a cookie, the domain of a group. */
+    private static Object id(TreeItem<CookieJar.Cookie> item) {
+        return item.getValue() != null ? item.getValue().key() : item.getChildren().getFirst().getValue().domain();
+    }
+
+    private List<Object> form() {
+        return Arrays.asList(name.getText(), value.getText(), domain.getText(), path.getText(), expires.getText(),
+                hostOnly.isSelected(), secure.isSelected(), httpOnly.isSelected(), sameSite.getValue());
     }
 
     private void edit(CookieJar.Cookie c) {
@@ -155,6 +205,7 @@ final class CookieJarTab extends Tab {
         secure.setSelected(c != null && c.secure());
         httpOnly.setSelected(c != null && c.httpOnly());
         sameSite.setValue(c == null ? CookieJar.SameSite.DEFAULT : c.sameSite());
+        loadedForm = form();
     }
 
     void saveForm() {

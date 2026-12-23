@@ -1,0 +1,161 @@
+package com.harpoon.ui;
+
+import com.harpoon.core.Annotations;
+import com.harpoon.core.CookieJar;
+import com.harpoon.core.Engine;
+import com.harpoon.core.Entry;
+import com.harpoon.core.EnvironmentStore;
+import com.harpoon.core.scan.ScanJob;
+import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.Parent;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.DialogPane;
+import javafx.scene.control.Label;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.TreeItem;
+import javafx.scene.control.TreeTableView;
+import javafx.stage.Stage;
+import javafx.stage.Window;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+
+import static com.harpoon.ui.UiTestSupport.await;
+import static com.harpoon.ui.UiTestSupport.field;
+import static com.harpoon.ui.UiTestSupport.fx;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** What a tab shows and keeps while traffic, scans and other tabs go on around it. */
+@Tag("ui")
+class TabStateTest {
+
+    @TempDir
+    Path tmp;
+
+    private Engine engine;
+
+    @BeforeAll
+    static void toolkit() throws Exception {
+        UiTestSupport.startToolkit();
+    }
+
+    @BeforeEach
+    void open() throws Exception {
+        engine = new Engine(tmp.resolve("global"), tmp.resolve("project"), e -> { });
+    }
+
+    @AfterEach
+    void close() throws Exception {
+        engine.close();
+    }
+
+    // ---- Cookie jar ----
+
+    @Test
+    void aCookieOfOtherTrafficLeavesTheFormSelectionAndTreeAlone() throws Exception {
+        CookieJar jar = CookieJar.inMemory();
+        jar.put(cookie("sid", "1", "a.test"));
+        jar.put(cookie("other", "1", "b.test"));
+        CookieJarTab tab = fx(() -> new CookieJarTab(jar));
+        TreeTableView<CookieJar.Cookie> tree = field(tab, "tree");
+        TextField value = field(tab, "value");
+        fx(() -> {
+            tree.getRoot().getChildren().get(1).setExpanded(false);
+            tree.getSelectionModel().select(tree.getRoot().getChildren().get(0).getChildren().getFirst());
+            assertEquals("1", value.getText());
+            value.setText("typing");
+            return null;
+        });
+        jar.put(cookie("new", "1", "c.test"));
+        await("the new cookie", () -> tree.getRoot().getChildren().size() == 3);
+        fx(() -> {
+            assertEquals("typing", value.getText());
+            assertEquals("sid", tree.getSelectionModel().getSelectedItem().getValue().name());
+            assertEquals(List.of(true, false, true), tree.getRoot().getChildren().stream().map(TreeItem::isExpanded).toList());
+            return null;
+        });
+    }
+
+    @Test
+    void anUntouchedFormFollowsTheCookieItShows() throws Exception {
+        CookieJar jar = CookieJar.inMemory();
+        jar.put(cookie("sid", "old", "a.test"));
+        CookieJarTab tab = fx(() -> new CookieJarTab(jar));
+        TreeTableView<CookieJar.Cookie> tree = field(tab, "tree");
+        fx(() -> {
+            tree.getSelectionModel().select(tree.getRoot().getChildren().getFirst().getChildren().getFirst());
+            return null;
+        });
+        jar.put(cookie("sid", "fresh", "a.test"));
+        await("the new value in the form", () -> "fresh".equals(((TextField) field(tab, "value")).getText()));
+    }
+
+    private static CookieJar.Cookie cookie(String name, String value, String domain) {
+        return new CookieJar.Cookie(name, value, domain, true, "/", Long.MAX_VALUE, false, false, false,
+                CookieJar.SameSite.DEFAULT, 1);
+    }
+
+    // ---- WebSocket ----
+
+    private void assertFrameEditIsForwarded(String control) throws Exception {
+        WebSocketTab tab = fx(() -> new WebSocketTab(engine));
+        TextArea editor = field(tab, "interceptEditor");
+        fx(() -> {
+            ((ToggleButton) field(tab, "interceptToggle")).fire();
+            return null;
+        });
+        var first = engine.wsIntercept.submit(1, "C2S", "TEXT", "first".getBytes(StandardCharsets.UTF_8));
+        var second = engine.wsIntercept.submit(1, "C2S", "TEXT", "second".getBytes(StandardCharsets.UTF_8));
+        await("both frames", () -> tab.getText().equals("WebSocket (2)"));
+        fx(() -> {
+            assertEquals("first", editor.getText());
+            editor.setText("edited");
+            ((javafx.scene.control.ButtonBase) find(tab.getContent(),
+                    n -> n instanceof javafx.scene.control.ButtonBase b && control.equals(b.getText()))).fire();
+            return null;
+        });
+        assertEquals("edited", new String(first.get(10, TimeUnit.SECONDS), StandardCharsets.UTF_8));
+        assertEquals("second", new String(second.get(10, TimeUnit.SECONDS), StandardCharsets.UTF_8));
+    }
+
+    // ---- Scans ----
+
+    // ---- light theme ----
+
+    // ---- empty tables and trees ----
+
+    private static Node find(Node root, Predicate<Node> what) {
+        if (what.test(root)) {
+            return root;
+        }
+        List<Node> children = root instanceof javafx.scene.control.SplitPane s ? s.getItems()
+                : root instanceof Parent p ? p.getChildrenUnmodifiable() : List.of();
+        for (Node child : children) {
+            Node found = find(child, what);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+}

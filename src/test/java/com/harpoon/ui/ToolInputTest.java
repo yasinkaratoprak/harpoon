@@ -198,6 +198,20 @@ class ToolInputTest {
 
     // ---- JWT ----
 
+    @Test
+    void decodingShowsTheHeaderAsItIsInTheToken() throws Exception {
+        String header = "{\"alg\":\"EdDSA\",\"kid\":\"1\"}";
+        JwtTab tab = fx(() -> new JwtTab(s -> { }));
+        String shown = fx(() -> {
+            ComboBox<String> algorithm = field(tab, "algCombo");
+            algorithm.setValue("RS256");
+            ((TextField) field(tab, "tokenField")).setText(segment(header) + "." + segment("{}") + ".AAAA");
+            ((Button) field(tab, "decodeButton")).fire();
+            return ((TextArea) field(tab, "headerArea")).getText();
+        });
+        assertEquals(header, shown.replaceAll("\\s", ""));
+    }
+
     private static String segment(String json) {
         return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
     }

@@ -76,6 +76,14 @@ class ToolInputTest {
         });
     }
 
+    @Test
+    void aLongRequestReachesTheFuzzerComplete() throws Exception {
+        String body = "x".repeat(450_000) + "END";
+        FuzzerTab tab = fuzzer("POST / HTTP/1.1\r\nHost: example.test\r\nContent-Length: " + body.length() + "\r\n\r\n" + body, 80);
+        String text = fx(() -> ((TextArea) field(tab, "requestArea")).getText());
+        assertTrue(text.endsWith("xEND"), () -> "ends with: " + text.substring(text.length() - 60));
+    }
+
     private FuzzerTab fuzzer(String request, int port) throws Exception {
         Entry source = new Entry(0, 0, false, "127.0.0.1", port, "GET", "/", 0, request.getBytes(StandardCharsets.UTF_8), null, 0);
         FuzzerTab tab = fx(() -> new FuzzerTab(engine, "1", source, s -> { }, e -> { }));

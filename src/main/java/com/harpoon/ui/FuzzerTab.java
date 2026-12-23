@@ -126,7 +126,7 @@ final class FuzzerTab extends Tab {
 
         var view = RawHttp.toView(source.request(), false);
         this.charset = view.bodyCharset();
-        requestArea.setText(Ui.clip(view.text()));
+        requestArea.setText(view.text());      // never clipped: this text is what the attack sends
         host.setText(source.host());
         port.setText(Integer.toString(source.port()));
         tls.setSelected(source.tls());

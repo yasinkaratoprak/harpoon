@@ -284,6 +284,26 @@ class ScanSchedulerTest {
         }
     }
 
+    /** A target that does not answer was reported like a clean one: DONE, no issues, no errors. */
+    @Test
+    void aTargetThatDoesNotAnswerIsCountedAsAnErrorAndTheOthersAreStillScanned() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        ScanScheduler s = new ScanScheduler(ScanJobStore.inMemory(), scope(), (host, p, tls, wire) ->
+                new String(wire, StandardCharsets.ISO_8859_1).startsWith("GET /test?dead")
+                        ? java.util.concurrent.CompletableFuture.failedFuture(new java.io.IOException("connection refused"))
+                        : upstream.send(host, p, tls, wire).whenComplete((v, e) -> calls.incrementAndGet()), 1);
+        open.add(s);
+        ScanJob j = s.submitScan("dead", ScanProfile.SAFE_ACTIVE.withRate(50, 100), List.of(entry("dead=1"), entry("a=b")), false)
+                .get(5, TimeUnit.SECONDS);
+        await(() -> state(s, j.id()).terminal(), 20_000, "the job to finish");
+        ScanJob done = s.job(j.id()).orElseThrow();
+        assertEquals(ScanJob.State.DONE, done.state());
+        assertEquals(1, done.errors());
+        assertTrue(done.message().contains("1 target(s) not scanned"), done.message());
+        assertTrue(done.message().contains("connection refused"), done.message());
+        assertTrue(calls.get() > 1, "the second target is scanned");
+    }
+
     @Test
     void outOfScopeTargetsAreRefusedBeforeAnyJobExists() {
         ScanScheduler s = scheduler(ScanJobStore.inMemory(), new Scope());

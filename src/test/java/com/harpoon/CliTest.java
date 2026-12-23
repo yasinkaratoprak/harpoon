@@ -129,6 +129,45 @@ class CliTest {
         }
     }
 
+    /** The app never requests logout URLs under this profile; the CLI used to, which ends the session it scans with. */
+    @Test
+    void theAuthenticatedProfileSkipsLogoutAndADeadTargetIsReported(@TempDir Path dir) throws Exception {
+        List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", ex -> {
+            seen.add(ex.getRequestURI().getPath());
+            if (ex.getRequestURI().getPath().equals("/dead")) {
+                ex.close();     // hangs up without an answer
+                return;
+            }
+            respond(ex, "<html>ok</html>");
+        });
+        server.start();
+        int port = server.getAddress().getPort();
+        try {
+            List<Entry> entries = new java.util.ArrayList<>();
+            for (String path : List.of("/dead", "/logout", "/home")) {
+                entries.add(new Entry(1, 0, false, "127.0.0.1", port, "GET", path, 200,
+                        ("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\n\r\n")
+                                .getBytes(StandardCharsets.ISO_8859_1),
+                        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), 1));
+            }
+            Path har = dir.resolve("traffic.har");
+            Files.writeString(har, HarExporter.export(entries, false));
+            Path plan = writePlan(dir, """
+                    { "steps": [ { "type":"scope", "rules":["127.0.0.1"] },
+                        { "type":"import", "format":"har", "file":"%s" },
+                        { "type":"active-scan", "profile":"authenticated" } ] }
+                    """.formatted(har.toString().replace("\\", "\\\\")));
+            assertEquals(0, run("run", "--plan", plan.toString(), "--temp-project"));
+            assertFalse(seen.contains("/logout"), seen.toString());
+            assertTrue(seen.contains("/home"), "a dead target does not end the step: " + seen);
+            assertTrue(stdout().contains("1 request(s) not scanned"), stdout());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     // ---- a termination signal still writes partial artifacts (item 1) ----
 
     @Test

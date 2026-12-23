@@ -26,6 +26,7 @@ import com.harpoon.core.action.Actor;
 import com.harpoon.core.action.HeadlessApprovalGate;
 import com.harpoon.core.action.NoteAction;
 import com.harpoon.core.scan.ScanProfile;
+import com.harpoon.core.scan.ScanScheduler;
 import com.harpoon.interop.HarImporter;
 import com.harpoon.interop.OpenApiImporter;
 import com.harpoon.interop.OpenApiResolver;
@@ -568,6 +569,8 @@ public final class Cli {
             ScanProfile profile = ScanProfile.byId(s.profile());
             int before = engine.findings.all().size();
             RequestSender sender = engine.senderFor(ScopeGuard.Source.SCANNER);
+            int skipped = 0;
+            int failed = 0;
             ActiveScanner scanner = new ActiveScanner(sender, engine.scope)
                     .withExtendedInsertionPoints(profile.extendedInsertionPoints());
             for (Entry entry : List.copyOf(collected)) {
@@ -577,12 +580,23 @@ public final class Cli {
                 if (engine.scope.isEmpty() || !engine.scope.contains(entry.host())) {
                     continue;   // out of scope: the scanner would refuse anyway
                 }
-                List<Issue> issues = scanner.scanBlocking(entry, budget, profile.methods(), profile.oobWaitMillis());
-                ingest(engine, issues, entry);
+                String skip = ScanScheduler.skipReason(profile, entry.path(), entry.request());
+                if (skip != null) {
+                    skipped++;      // for example a logout URL under the authenticated profile
+                    continue;
+                }
+                try {
+                    ingest(engine, scanner.scanBlocking(entry, budget, profile.methods(), profile.oobWaitMillis()), entry);
+                } catch (IllegalStateException e) {
+                    failed++;
+                    err.println("  not scanned: " + entry.method() + " " + entry.url() + ": " + e.getMessage());
+                }
             }
             engine.findings.flush();
             return "active scan (" + profile.name() + ") added " + (engine.findings.all().size() - before)
-                    + " finding(s)";
+                    + " finding(s)"
+                    + (skipped > 0 ? "; " + skipped + " request(s) skipped by the profile" : "")
+                    + (failed > 0 ? "; " + failed + " request(s) not scanned (no answer or out of scope)" : "");
         }
 
         private String runExport(Engine engine, Plan.Export s) {

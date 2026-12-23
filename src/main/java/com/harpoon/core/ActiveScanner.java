@@ -170,6 +170,8 @@ public final class ActiveScanner {
      * Tarama kuyruğunun (ScanScheduler) giriş noktası: aynı kapılar ve aynı kontroller, ama çağıranın iş
      * parçacığında bloklayıcı çalışır ve profilin {@link ScanControl}'ünü kullanır. OOB beklemesi artık geri-çekilmeli
      * (backoff) toplam üst sınırdır (0 = OOB kontrolü yapılmaz).
+     *
+     * @throws IllegalStateException the target is out of scope or did not answer, so nothing was tested
      */
     public List<Issue> scanBlocking(Entry entry, ScanControl control, List<String> methods, long oobWaitMs) {
         if (scope.isEmpty() || !scope.contains(entry.host())) {
@@ -219,7 +221,10 @@ public final class ActiveScanner {
         } catch (CancellationException stop) {
             return issues;             // bütçe/iptal: hiçbir şey gönderemeden dur
         } catch (RuntimeException e) {
-            return issues;             // taban alınamadı: karşılaştırma anlamsız
+            // Nothing was tested, so this must not look like a clean result.
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            throw new IllegalStateException("The baseline request got no answer (" + (cause.getMessage() == null
+                    ? cause.getClass().getSimpleName() : cause.getMessage()) + ")", e);
         }
         DifferentialProbe.Sample baseSample = DifferentialProbe.baselineSample(entry.request(), base.response(), base.millis());
         Issue.Evidence baseEv = new Issue.Evidence("baseline", entry.request(), base.response(), base.millis());

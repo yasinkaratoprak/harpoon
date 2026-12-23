@@ -475,6 +475,8 @@ public final class ScanScheduler implements AutoCloseable {
 
     private String runScan(Job j) {
         ActiveScanner scanner = j.profile.sendsTraffic() ? scannerFactory.apply(j.profile) : null;
+        int notScanned = 0;
+        String lastError = "";
         for (ScanJob.Target t : j.pendingTargets()) {
             j.awaitRunning();       // a paused job stops between targets too (the Passive profile never sends)
             if (j.cancelRequested || j.budgetHit || closed) {
@@ -502,6 +504,8 @@ public final class ScanScheduler implements AutoCloseable {
                     synchronized (j) {
                         j.errors++;
                     }
+                    notScanned++;
+                    lastError = ex.getMessage();
                 }
             }
             if (!found.isEmpty()) {
@@ -520,7 +524,14 @@ public final class ScanScheduler implements AutoCloseable {
         synchronized (j) {
             skipped = j.skipped;
         }
-        return skipped == 0 ? "" : skipped + " target(s) skipped by the " + j.profile.name() + " profile";
+        List<String> notes = new ArrayList<>();
+        if (skipped > 0) {
+            notes.add(skipped + " target(s) skipped by the " + j.profile.name() + " profile");
+        }
+        if (notScanned > 0) {
+            notes.add(notScanned + " target(s) not scanned: " + lastError);
+        }
+        return String.join("; ", notes);
     }
 
     private String runCrawl(Job j) {
@@ -550,16 +561,22 @@ public final class ScanScheduler implements AutoCloseable {
     }
 
     static String skipReason(ScanProfile p, ScanJob.Target t) {
-        if (p.skipsPath(t.path())) {
-            return "skip pattern";
-        }
-        if (bodyLength(t.request()) > p.maxBodyBytes()) {
-            return "body too large";
+        String limit = skipReason(p, t.path(), t.request());
+        if (limit != null) {
+            return limit;
         }
         if (!p.sendsTraffic() && t.response() == null) {
             return "no response to check";
         }
         return null;
+    }
+
+    /** Why the profile's skip pattern or body limit keeps a request from being scanned at all, or null. */
+    public static String skipReason(ScanProfile p, String path, byte[] request) {
+        if (p.skipsPath(path)) {
+            return "skip pattern";
+        }
+        return bodyLength(request) > p.maxBodyBytes() ? "body too large" : null;
     }
 
     static int bodyLength(byte[] raw) {

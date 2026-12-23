@@ -192,7 +192,7 @@ public final class Notebook {
                     lines.add("responseBase64=" + Base64.getEncoder().encodeToString(entry.response()));
                 }
             }
-            Files.write(file, lines, StandardCharsets.UTF_8);
+            TextLines.write(file, lines);
         } catch (IOException e) {
             // kalıcılık kritik değil
         }

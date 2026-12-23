@@ -447,11 +447,16 @@ public final class FindingStore {
     private Connection connect() throws SQLException, IOException {
         Files.createDirectories(projectDir);
         Connection db = DriverManager.getConnection("jdbc:sqlite:" + projectDir.resolve(DB_FILE));
-        try (Statement s = db.createStatement()) {
-            s.execute("PRAGMA journal_mode=WAL");
-            s.execute("PRAGMA synchronous=NORMAL");
+        try {
+            try (Statement s = db.createStatement()) {
+                s.execute("PRAGMA journal_mode=WAL");
+                s.execute("PRAGMA synchronous=NORMAL");
+            }
+            migrate(db);
+        } catch (SQLException | RuntimeException e) {
+            SqlConnections.closeAfterFailure(db, e);
+            throw e;
         }
-        migrate(db);
         return db;
     }
 

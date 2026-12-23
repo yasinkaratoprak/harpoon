@@ -47,6 +47,10 @@ public final class DiagnosticsLogger {
     private static FileHandler fileHandler;
     private static final AtomicBoolean initialized = new AtomicBoolean(false);
     private static final AtomicBoolean uncaughtHandlerInstalled = new AtomicBoolean(false);
+    /** Bumped each time the log moves to a new folder; a release for an older folder is ignored. */
+    private static long generation;
+    /** Engines currently writing to the open log folder. */
+    private static int holders;
 
     private DiagnosticsLogger() {
     }
@@ -55,15 +59,23 @@ public final class DiagnosticsLogger {
         init(Engine.defaultDataDir().resolve("logs"));
     }
 
-    public static synchronized void init(Path dir) {
+    /**
+     * Opens (or keeps) the log in {@code dir} and returns a token for {@link #release(long)}. The log file stays open
+     * until every holder of the current folder has released it, so a closed engine does not keep its folder locked
+     * (on Windows an open file cannot be deleted).
+     */
+    public static synchronized long init(Path dir) {
         if (dir == null) {
             dir = Engine.defaultDataDir().resolve("logs");
         }
         if (initialized.get() && dir.equals(logDir)) {
-            return;
+            holders++;
+            return generation;
         }
 
         close();
+        generation++;
+        holders = 1;
         logDir = dir;
         primaryLogFile = dir.resolve("harpoon.log");
 
@@ -123,6 +135,17 @@ public final class DiagnosticsLogger {
         } catch (IOException e) {
             System.err.println("[DiagnosticsLogger] Could not start the log manager: " + e.getMessage());
         }
+        return generation;
+    }
+
+    /** Gives back a token from {@link #init(Path)}; the last holder of the current folder closes the log file. */
+    public static synchronized void release(long token) {
+        if (token != generation || !initialized.get()) {
+            return;
+        }
+        if (--holders <= 0) {
+            close();
+        }
     }
 
     public static synchronized void close() {
@@ -135,6 +158,7 @@ public final class DiagnosticsLogger {
             }
             fileHandler = null;
         }
+        holders = 0;
         initialized.set(false);
     }
 

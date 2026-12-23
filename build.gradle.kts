@@ -46,6 +46,16 @@ tasks.withType<JavaCompile> {
 // --sun-misc-unsafe-memory-access=allow silences JDK 25's JEP 498 warning from io.airlift:aircompressor-v3 (ZstdFrameDecompressor).
 val jdk25JvmArgs = listOf("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow")
 
+// Full stack traces for failed tests, so a CI log shows the cause (for example which file a temp folder still holds).
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showCauses = true
+        showStackTraces = true
+    }
+}
+
 tasks.test {
     // Headless JavaFX smoke tests (uiTest), performance tests (perfTest) and the 1 GiB streaming
     // test (streamingTest) run in their own tasks.

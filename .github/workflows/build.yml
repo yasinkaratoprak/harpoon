@@ -26,9 +26,6 @@ jobs:
     name: Build and test (${{ matrix.os }}, JDK 25)
     needs: wrapper-validation
     runs-on: ${{ matrix.os }}
-    # Windows is informational until the test suite runs there: about 100 tests fail because
-    # files under @TempDir are still open when JUnit deletes them. See CONTRIBUTING.md.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:

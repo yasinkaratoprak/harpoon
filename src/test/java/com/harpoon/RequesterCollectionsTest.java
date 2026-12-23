@@ -293,6 +293,24 @@ class RequesterCollectionsTest {
     }
 
     @Test
+    void aRequestHandedOverWhileCancelIsPressedIsCancelledToo() throws Exception {
+        CompletableFuture<CollectionRunner.Handle> handle = new CompletableFuture<>();
+        CompletableFuture<byte[]> sent = new CompletableFuture<>();
+        List<Result> results = Collections.synchronizedList(new ArrayList<>());
+        // Cancel lands after the runner's own check and before it has the future of the request.
+        com.harpoon.core.RequestSender sender = (host, port, tls, request) -> {
+            handle.join().cancel();
+            return sent;
+        };
+        CollectionRunner.Handle h = CollectionRunner.run(tabs(2, "ok.example"), Mode.SEQUENTIAL, 1, t -> sender,
+                host -> true, results::add);
+        handle.complete(h);
+        h.done().get(10, TimeUnit.SECONDS);
+        assertTrue(sent.isCancelled(), "the request must not go on after Cancel");
+        assertEquals(List.of(State.CANCELLED, State.CANCELLED), results.stream().map(Result::state).toList());
+    }
+
+    @Test
     void outOfScopeTabsAreSkippedAndFailuresAreReportedPerTab() throws Exception {
         SlowSender sender = new SlowSender(10);
         List<Tab> mixed = new ArrayList<>(tabs(2, "ok.example"));

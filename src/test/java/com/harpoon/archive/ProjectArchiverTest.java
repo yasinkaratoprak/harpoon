@@ -3,6 +3,7 @@ package com.harpoon.archive;
 import com.harpoon.core.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import java.io.IOException;
 import java.nio.file.*;
 import java.sql.*;
 import java.util.*;
@@ -82,6 +83,19 @@ class ProjectArchiverTest {
         var refused = assertThrows(java.io.IOException.class, () -> ProjectArchiver.export(project, target, null));
         assertEquals("Project file exceeds archive size limit", refused.getMessage());
         try (var left = Files.list(temp)) { assertEquals(List.of("large"), left.map(p -> p.getFileName().toString()).toList()); }
+    }
+    @Test void namesThatDifferOnlyByCaseAreRefusedWhenExportingNotWhenRestoring() throws Exception {
+        Path project = project("case"); Files.createDirectories(project.resolve("notes"));
+        Files.writeString(project.resolve("notes/Login.txt"), "a");
+        org.junit.jupiter.api.Assumptions.assumeFalse(Files.exists(project.resolve("notes/login.txt")), "needs a case-sensitive file system");
+        Files.writeString(project.resolve("notes/login.txt"), "b");
+        Path archive = temp.resolve("case.harpoonproj");
+        IOException refused = assertThrows(IOException.class, () -> ProjectArchiver.export(project, archive, null));
+        assertTrue(refused.getMessage().contains("notes/Login.txt") && refused.getMessage().contains("notes/login.txt"), refused.getMessage());
+        assertFalse(Files.exists(archive));
+        Files.delete(project.resolve("notes/login.txt"));
+        ProjectArchiver.export(project, archive, null);
+        try (var prepared = ProjectArchiver.prepareRestore(archive, null)) { assertEquals(1, prepared.preview().files().size()); }
     }
     @Test void encryptedArchivesAuthenticatePasswordAndCiphertextBeforeRestore() throws Exception {
         Path project = project("private"); Files.writeString(project.resolve("secret.txt"), "credential-data");

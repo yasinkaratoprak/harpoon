@@ -75,9 +75,10 @@ public final class BrowserStateInspector {
 
     // ---- reading ----
 
+    /** Reads through key()/getItem(): Object.entries leaves out items named like a member of Storage ("key", "length"). */
     static final String READ = "(function(){var r={origin:location.origin,href:location.href};"
-            + "try{r.local=Object.entries(localStorage).slice(0," + MAX_ITEMS + ");"
-            + "r.session=Object.entries(sessionStorage).slice(0," + MAX_ITEMS + ");}"
+            + "function all(s){var out=[];for(var i=0;i<s.length&&i<" + MAX_ITEMS + ";i++){var k=s.key(i);out.push([k,s.getItem(k)]);}return out;}"
+            + "try{r.local=all(localStorage);r.session=all(sessionStorage);}"
             + "catch(e){r.error=String(e&&e.name||e);}return JSON.stringify(r);})()";
 
     public CompletableFuture<State> read() {

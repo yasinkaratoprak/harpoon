@@ -38,6 +38,7 @@ public final class ProjectArchiver {
         char[] secret = password == null ? null : password.clone();
         try {
             List<Path> discovered = discover(project, secret != null && secret.length > 0);
+            refuseCaseOnlyDuplicates(project, discovered);
             Set<Path> databases = new HashSet<>();
             for (Path p : discovered) if (sqlite(p)) databases.add(p);
             discovered.removeIf(p -> sidecar(p, databases));
@@ -114,6 +115,15 @@ public final class ProjectArchiver {
             }
         });
         files.sort(Comparator.comparing(Path::toString)); return files;
+    }
+    /** Restore refuses such names (Windows and macOS would merge the files), so an archive of them would be useless. */
+    private static void refuseCaseOnlyDuplicates(Path project, List<Path> files) throws IOException {
+        Map<String, String> seen = new HashMap<>();
+        for (Path file : files) {
+            String name = project.relativize(file).toString().replace(File.separatorChar, '/');
+            String other = seen.put(name.toLowerCase(Locale.ROOT), name);
+            if (other != null) throw new IOException("Project files differ only in upper/lower case and could not be restored; rename one: " + other + ", " + name);
+        }
     }
     private static boolean sqlite(Path file) throws IOException {
         try (var in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {

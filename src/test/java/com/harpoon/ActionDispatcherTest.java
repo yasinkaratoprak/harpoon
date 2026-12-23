@@ -108,6 +108,74 @@ class ActionDispatcherTest {
         }
     }
 
+    @Test
+    void auditIdsGoOnWhereTheProjectsLogEnded(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("actions.db");
+        ActionDispatcher first = new ActionDispatcher(capsOff(), approveAll(), ActionLog.open(file), new Scope(), null);
+        ActionDispatcher other = new ActionDispatcher(capsOff(), approveAll(), ActionLog.open(file), new Scope(), null);
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        try {   // the desktop app and a CLI run on the same project
+            for (ActionDispatcher d : List.of(first, other, first)) {
+                assertTrue(ids.add(submit(d, Actor.UI, ActionType.ADD_NOTE, null).id()), ids.toString());
+            }
+        } finally {
+            first.close();
+            other.close();
+        }
+        ActionLog log = ActionLog.open(file);
+        ActionDispatcher later = new ActionDispatcher(capsOff(), approveAll(), log, new Scope(), null);
+        try {
+            long id = submit(later, Actor.UI, ActionType.ADD_NOTE, null).id();
+            assertTrue(ids.add(id), id + " was already used: " + ids);
+            List<ActionLog.Row> rows = log.query(50).get(10, TimeUnit.SECONDS);
+            for (long each : ids) {
+                assertEquals(1, rows.stream().filter(r -> r.requestId() == each
+                        && r.phase() == ActionLog.Phase.REQUEST).count(), rows.toString());
+            }
+        } finally {
+            later.close();
+        }
+    }
+
+    // ---- close ----
+
+    @Test
+    void closingDeniesAndAuditsWhatWaitsForApprovalOrIsQueued(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("actions.db");
+        java.util.concurrent.CountDownLatch asked = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch answer = new java.util.concurrent.CountDownLatch(1);
+        ApprovalGate dialog = r -> {
+            asked.countDown();
+            try {
+                answer.await();
+            } catch (InterruptedException e) {
+                return ApprovalGate.Outcome.DENY;   // what the dialog gate does
+            }
+            return ApprovalGate.Outcome.APPROVE;
+        };
+        AtomicInteger ran = new AtomicInteger();
+        ActionDispatcher d = new ActionDispatcher(capsOff(), dialog, ActionLog.open(file), new Scope(), null);
+        d.register(ActionType.ADD_NOTE, r -> "noted " + ran.incrementAndGet());
+        var waiting = d.submit(ActionRequest.of(Actor.UI, ActionType.ADD_NOTE, "one", null, Map.of()));
+        var queued = d.submit(ActionRequest.of(Actor.UI, ActionType.ADD_NOTE, "two", null, Map.of()));
+        assertTrue(asked.await(10, TimeUnit.SECONDS));
+
+        d.close();
+        answer.countDown();   // the user clicks Approve after the project was closed
+        assertEquals(ActionResult.Status.DENIED_APPROVAL, waiting.get(10, TimeUnit.SECONDS).status());
+        assertEquals(ActionResult.Status.DENIED_APPROVAL, queued.get(10, TimeUnit.SECONDS).status());
+        assertEquals(0, ran.get(), "nothing runs once the audit log is closed");
+
+        ActionLog log = ActionLog.open(file);
+        try {
+            List<ActionLog.Row> rows = log.query(50).get(10, TimeUnit.SECONDS);
+            assertEquals(2, rows.stream().filter(r -> r.phase() == ActionLog.Phase.REQUEST).count(), rows.toString());
+            assertEquals(2, rows.stream().filter(r -> r.phase() == ActionLog.Phase.OUTCOME).count(), rows.toString());
+        } finally {
+            log.close();
+        }
+    }
+
     // ---- caps ----
 
     @Test

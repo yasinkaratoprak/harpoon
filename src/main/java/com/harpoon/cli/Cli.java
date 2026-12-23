@@ -1,5 +1,6 @@
 package com.harpoon.cli;
 
+import com.harpoon.browser.CrawlUrls;
 import com.harpoon.core.CrawlerEngine;
 import com.harpoon.core.Engine;
 import com.harpoon.core.Entry;
@@ -91,7 +92,7 @@ public final class Cli {
 
     private static final long POLITE_DELAY_MS = 150;
     /** How long the shutdown hook waits for the run loop to finish its remaining non-traffic steps after a cancel. */
-    private static final long SHUTDOWN_GRACE_MS = 30_000;
+    static final long SHUTDOWN_GRACE_MS = 30_000;
 
     private Cli() {
     }
@@ -234,7 +235,8 @@ public final class Cli {
                         emit(out, event("step.end", "index", i, "type", step.type(), "status",
                                 refused.denied ? "denied" : "error", "detail", refused.getMessage()));
                         err.println("  " + (refused.denied ? "denied: " : "error: ") + refused.getMessage());
-                    } catch (RuntimeException se) {
+                    } catch (RuntimeException | Error se) {
+                        // An Error too (an import that does not fit the heap): it must end as exit 3 with a plan.end, not as 1.
                         runtimeError = true;
                         String msg = se.getMessage() == null ? se.getClass().getSimpleName() : se.getMessage();
                         emit(out, event("step.end", "index", i, "type", step.type(), "status", "error", "detail", msg));
@@ -541,11 +543,11 @@ public final class Cli {
         private String runCrawl(Engine engine, Plan.Crawl s) {
             URI uri = URI.create(s.url());
             boolean tls = "https".equalsIgnoreCase(uri.getScheme());
-            String host = uri.getHost();
+            String host = CrawlUrls.host(uri);
             if (host == null) {
                 throw new RuntimeException("crawl url has no host: " + s.url());
             }
-            int port = uri.getPort() > 0 ? uri.getPort() : (tls ? 443 : 80);
+            int port = CrawlUrls.port(uri);
             String path = uri.getRawPath() == null || uri.getRawPath().isBlank() ? "/" : uri.getRawPath();
             if (uri.getRawQuery() != null) {
                 path += "?" + uri.getRawQuery();

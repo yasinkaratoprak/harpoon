@@ -728,10 +728,14 @@ public final class Http2ExpertSender {
         return out;
     }
 
-    /** The body of an HTTP/1-style request text (everything after the blank line). */
+    /** The body of an HTTP/1-style request text (everything after the blank line, line breaks unchanged). */
     public static String bodyOf(String requestText) {
-        String text = requestText == null ? "" : requestText.replace("\r\n", "\n");
-        int sep = text.indexOf("\n\n");
-        return sep < 0 ? "" : text.substring(sep + 2);
+        String text = requestText == null ? "" : requestText;
+        int lf = text.indexOf("\n\n");
+        int crlf = text.indexOf("\n\r\n");
+        if (crlf >= 0 && (lf < 0 || crlf < lf)) {
+            return text.substring(crlf + 3);
+        }
+        return lf < 0 ? "" : text.substring(lf + 2);
     }
 }

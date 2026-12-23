@@ -73,7 +73,32 @@ All notable changes to Harpoon are listed here. The format follows
 - HAR import: decoded request bodies are no longer sent with the `Content-Encoding`, `Transfer-Encoding` and length of the encoded ones, IPv6 hosts match recorded ones, and `http/1.1` is written as `HTTP/1.1`. URLs of IPv6 hosts are shown and exported with brackets.
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
+- **Open browser** in History and Intercept (also in the command palette): starts a browser with a temporary profile that uses Harpoon's proxy. The browsers Harpoon starts now trust its certificate by themselves (Firefox when `certutil` is installed).
 - The command palette opens more than once per session.
+- Tunnels no longer hang when a client sends its first bytes together with CONNECT or the SOCKS5 connect request.
+- A target's early answer (413, 401) to a large upload reaches the client instead of a 502.
+- Header and body filters search rows that arrive later in full and in the background, so matches beyond the preview are found.
+- Editing a value in the JSON tree no longer changes other numbers in the body.
+- Token Analyzer sends letters such as ş and ğ as UTF-8 instead of `?`.
+- Access Control, Identity Matrix, Token Analyzer and Fuzzer keep CR and control characters of a request body.
+- OpenAPI: selecting an operation keeps the server URL you typed (another document clears it), an outdated edited preview is no longer silently replaced, and searching keeps the current operation and its edits.
+- Intercept and held WebSocket frames: an edit changes only what was edited. CR and control characters stay, and WebSocket payloads that are not UTF-8 are edited as hex.
+- "Copy as cURL" sends the captured request: bodies that start with `@` (curl read a local file), `[]` and `{}` in URLs, dot segments, HEAD and empty headers.
+- Cancelling the name prompt of a scan no longer starts the scan, and cancelling "Import OpenAPI…" no longer causes an error.
+- OOB: switching between the local listener and a remote collector clears the addresses of the old one.
+- Requester: back and forward also update the Raw and HTTP/2 views, so a request no longer goes to the host of another entry, and the Hex tab shows the bytes that will be sent.
+- The error page in the browser says in plain words when a site cannot be reached, its name is unknown, or the request was cancelled.
+- "Clear history" while older rows are still loading no longer brings deleted rows back.
+- Intercept: the auto-forward time is taken on Enter or when the field is left, not after each digit.
+- Fuzzer: a saved attack cannot be loaded into a running one.
+- Checks: one request that cannot be read is skipped and no longer ends the run.
+- GraphQL: all operations of a large schema are listed.
+- Diff: a text shown shortened is read-only, so an edit no longer drops its hidden rest.
+- Environments: a value is masked as soon as it is marked secret, and a double-click asks for it once.
+- The body of the HTTP/2 editor can be changed in Raw only; what was typed in Pretty or Hex was lost.
+- AI prompts and the diagnostics log mask passwords and tokens in nested JSON to their end, also when they contain quotes or backslashes.
+- Notes proposed by the AI assistant keep `*` and backticks.
+- Checks with out-of-band callbacks no longer stop waiting for them when the requests themselves take long.
 - WebSocket replay never sends a second close frame, also when the server answers the first one at once.
 - Checklist: changing the status or the linked entries keeps a note that is not saved yet, and the filter works in Turkish.
 - Findings: the same CWE or OWASP category can be given to several findings in a row.

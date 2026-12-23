@@ -453,25 +453,22 @@ public final class ProxyServer implements AutoCloseable {
             final int portNumber = p;
             ctx.writeAndFlush(new DefaultFullHttpResponse(
                     HttpVersion.HTTP_1_1, new HttpResponseStatus(200, "Connection Established"))
-            ).addListener(f -> {
-                if (!f.isSuccess()) {
-                    ctx.close();
-                    return;
-                }
-                try {
-                    var pipe = ctx.pipeline();
-                    pipe.remove("codec");
-                    pipe.remove("agg");
-                    // Browsers open ws:// through an HTTP proxy with CONNECT too, so the tunnel is not always TLS.
-                    pipe.addLast("sniff", new Socks5Listener.Sniff(
-                            tls -> interceptTls(pipe, hostName, portNumber),
-                            plain -> interceptPlain(pipe, hostName, portNumber)));
-                    pipe.remove(this);
-                    ctx.channel().config().setAutoRead(true);   // paused when the CONNECT waited behind another request
-                } catch (RuntimeException e) {
-                    ctx.close();
-                }
-            });
+            ).addListener(io.netty.channel.ChannelFutureListener.CLOSE_ON_FAILURE);
+            // Now, not when the answer is out: a client may send the tunnel's first bytes together with the CONNECT, and the
+            // codec would take them for the next request.
+            try {
+                var pipe = ctx.pipeline();
+                // Browsers open ws:// through an HTTP proxy with CONNECT too, so the tunnel is not always TLS.
+                pipe.addLast("sniff", new Socks5Listener.Sniff(
+                        tls -> interceptTls(pipe, hostName, portNumber),
+                        plain -> interceptPlain(pipe, hostName, portNumber)));
+                pipe.remove("agg");
+                pipe.remove(this);
+                pipe.remove("codec");   // last: it hands the bytes it has not decoded to the handler behind it
+                ctx.channel().config().setAutoRead(true);   // paused when the CONNECT waited behind another request
+            } catch (RuntimeException e) {
+                ctx.close();
+            }
         }
 
         /**
@@ -962,9 +959,22 @@ public final class ProxyServer implements AutoCloseable {
         return f;
     }
 
-    private static String rootMessage(Throwable t) {
+    /** What the browser page says; the common cases in plain words, everything else with its type. */
+    static String rootMessage(Throwable t) {
         while (t.getCause() != null && (t instanceof java.util.concurrent.CompletionException)) {
             t = t.getCause();
+        }
+        if (t instanceof java.util.concurrent.CancellationException) {
+            return "the request was cancelled in Harpoon (Cancel stream or Clear history) before the site answered. Reload to try again.";
+        }
+        if (t instanceof io.netty.channel.ConnectTimeoutException) {
+            return "the site cannot be reached, it does not answer (" + t.getMessage() + "). It may be down or blocked on this network.";
+        }
+        if (t instanceof java.net.UnknownHostException) {
+            return "the site's name cannot be resolved (" + t.getMessage() + "). Check the address and your DNS or VPN.";
+        }
+        if (t instanceof java.net.ConnectException) {
+            return "the site refused the connection (" + t.getMessage() + ").";
         }
         return t.getClass().getSimpleName() + ": " + t.getMessage();
     }

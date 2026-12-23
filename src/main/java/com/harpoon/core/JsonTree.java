@@ -1,22 +1,31 @@
 package com.harpoon.core;
 
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.NumericNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Structural (tree / JSON-pointer) editing of a JSON document for the body editor's JSON mode. Parsing goes
- * through the shared bounded {@link Json} codec (size, depth, duplicate-key limits), so untrusted bodies are
- * handled safely and invalid input is an {@link IllegalArgumentException}, never a crash.
+ * through the parser of the shared bounded {@link Json} codec (size, depth, duplicate-key limits), so untrusted
+ * bodies are handled safely and invalid input is an {@link IllegalArgumentException}, never a crash.
  *
  * <p>Every edit works on a copy and returns the new root; key order of objects is preserved. A document that is
  * never edited is never re-serialized by the UI, so switching Raw -> JSON -> Raw is byte-identical. After an
  * edit the document is written again by {@link #serialize}: compact when the original had no line breaks,
- * otherwise two-space indented. Insignificant whitespace, number spellings such as {@code 1.50} or {@code 1e3}
+ * otherwise two-space indented. Numbers keep their spelling ({@code 1.50}, {@code 1e3}); insignificant whitespace
  * and escape spellings (for example {@code é}) are not preserved by that rewrite.
  */
 public final class JsonTree {
@@ -50,7 +59,143 @@ public final class JsonTree {
         if (text == null || text.isBlank()) {
             throw new IllegalArgumentException("Empty JSON");
         }
-        return Json.parse(text);
+        try (JsonParser p = Json.streamingParser(text.getBytes(StandardCharsets.UTF_8))) {
+            if (p.nextToken() == null) {
+                throw new IllegalArgumentException("Empty JSON");   // for example only a byte order mark
+            }
+            JsonNode root = read(p);
+            if (p.nextToken() != null) {
+                throw new IllegalArgumentException("Invalid JSON: text after the document");
+            }
+            return root;
+        } catch (IOException e) {
+            // Do not expose target data or credentials through parser exception messages.
+            throw new IllegalArgumentException("Invalid JSON or JSON limit exceeded");
+        }
+    }
+
+    /**
+     * The value at the parser's current token. {@link Json#parse} would bind decimals to {@code double}, so writing
+     * the document after an edit would change numbers nobody touched. Recursion is bounded by the nesting limit.
+     */
+    private static JsonNode read(JsonParser p) throws IOException {
+        JsonNodeFactory f = JsonNodeFactory.instance;
+        return switch (p.currentToken()) {
+            case START_OBJECT -> {
+                ObjectNode o = f.objectNode();
+                while (p.nextToken() != JsonToken.END_OBJECT) {
+                    String key = p.currentName();
+                    p.nextToken();
+                    o.set(key, read(p));
+                }
+                yield o;
+            }
+            case START_ARRAY -> {
+                ArrayNode a = f.arrayNode();
+                while (p.nextToken() != JsonToken.END_ARRAY) {
+                    a.add(read(p));
+                }
+                yield a;
+            }
+            case VALUE_STRING -> f.textNode(p.getText());
+            case VALUE_NUMBER_FLOAT -> new NumberAsWritten(p.getText());
+            case VALUE_NUMBER_INT -> switch (p.getNumberType()) {
+                // -0 is the one integer an int does not write back as it was
+                case INT -> p.getText().equals("-0") ? new NumberAsWritten("-0") : f.numberNode(p.getIntValue());
+                case LONG -> f.numberNode(p.getLongValue());
+                default -> f.numberNode(p.getBigIntegerValue());
+            };
+            case VALUE_TRUE -> f.booleanNode(true);
+            case VALUE_FALSE -> f.booleanNode(false);
+            case VALUE_NULL -> f.nullNode();
+            default -> throw new IOException("Unexpected token");
+        };
+    }
+
+    /**
+     * A number that is shown and written with the characters it was read from. It is not held as a BigDecimal: that
+     * would lose spellings such as {@code 1e3}, and a huge exponent ({@code 1e999999999}) could be expanded to
+     * gigabytes of digits. The tree only needs the text; the numeric accessors give the nearest {@code double}.
+     */
+    private static final class NumberAsWritten extends NumericNode {
+        private static final long serialVersionUID = 1L;
+        private final String text;
+
+        NumberAsWritten(String text) {
+            this.text = text;
+        }
+
+        @Override
+        public String asText() {
+            return text;
+        }
+
+        @Override
+        public void serialize(JsonGenerator g, SerializerProvider provider) throws IOException {
+            g.writeNumber(text);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof NumberAsWritten n && n.text.equals(text);
+        }
+
+        @Override
+        public int hashCode() {
+            return text.hashCode();
+        }
+
+        @Override
+        public JsonToken asToken() {
+            return JsonToken.VALUE_NUMBER_FLOAT;
+        }
+
+        @Override
+        public JsonParser.NumberType numberType() {
+            return JsonParser.NumberType.DOUBLE;
+        }
+
+        @Override
+        public Number numberValue() {
+            return doubleValue();
+        }
+
+        @Override
+        public double doubleValue() {
+            return Double.parseDouble(text);
+        }
+
+        @Override
+        public int intValue() {
+            return (int) doubleValue();
+        }
+
+        @Override
+        public long longValue() {
+            return (long) doubleValue();
+        }
+
+        @Override
+        public BigDecimal decimalValue() {
+            return BigDecimal.valueOf(doubleValue());
+        }
+
+        @Override
+        public BigInteger bigIntegerValue() {
+            return decimalValue().toBigInteger();
+        }
+
+        @Override
+        public boolean canConvertToInt() {
+            double d = doubleValue();
+            return d >= Integer.MIN_VALUE && d <= Integer.MAX_VALUE;
+        }
+
+        @Override
+        public boolean canConvertToLong() {
+            double d = doubleValue();
+            return d >= Long.MIN_VALUE && d <= Long.MAX_VALUE;
+        }
     }
 
     public static boolean isJson(String text) {

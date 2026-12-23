@@ -145,6 +145,39 @@ class CheckEngineTest {
     }
 
     @Test
+    void slowRequestsDoNotUseUpTheTimeForCallbacks() {
+        HCheck check = CheckLoader.parse("""
+                { "format":1, "id":"oob", "name":"oob", "severity":"high", "type":"active", "safe":true,
+                  "rate": { "requestsPerSecond": 10 },
+                  "active": { "mutation":"{{oob}}", "match": { "oob": true } } }
+                """, "oob.hcheck.json");
+        Entry entry = entry("/?a=1&b=2&c=3&d=4", null);
+        java.util.concurrent.atomic.AtomicBoolean lastPoint = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicLong sent = new java.util.concurrent.atomic.AtomicLong();
+        CheckEngine.Oob listener = new CheckEngine.Oob() {
+            private int n;
+            @Override public String newToken() { return "t" + ++n; }
+            @Override public String url(String token) { return "http://oob.test/" + token; }
+            // Only the last point calls back, and not at once.
+            @Override public boolean hit(String token) {
+                return lastPoint.get() && System.nanoTime() - sent.get() > 100_000_000L;
+            }
+        };
+        CheckEngine.Sender slow = wire -> {
+            if (!new String(wire, StandardCharsets.ISO_8859_1).contains("d=4")) lastPoint.set(true);
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            sent.set(System.nanoTime());
+            return upstream.send(entry.host(), entry.port(), entry.tls(), wire);
+        };
+        CheckEngine.ActiveRun run = new CheckEngine(() -> listener, 200, 1000).run(check, entry, slow, false, () -> false);
+        assertEquals(1, run.issues().size(), "the callback of the last point is waited for: " + run);
+    }
+
+    @Test
     void aRunCanBeCancelledMidway() {
         HCheck check = CheckLoader.parse(NEVER, "c.hcheck.json");
         Entry entry = entry("/?a=1&b=2&c=3&d=4", null);

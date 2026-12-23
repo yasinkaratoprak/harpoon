@@ -19,7 +19,6 @@ import javafx.scene.control.SplitPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
-import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
@@ -44,7 +43,7 @@ final class TokenAnalyzerTab extends Tab {
     private final TextField host = new TextField();
     private final TextField port = new TextField("443");
     private final CheckBox tls = new CheckBox("HTTPS");
-    private final TextArea requestArea = Ui.mono(true);
+    private final RequestArea requestArea = new RequestArea();
     private final TextField regexField = new TextField();
     private final TextField sampleCountField = new TextField("100");
     private final Button analyzeButton = new Button("Analyze");
@@ -149,7 +148,7 @@ final class TokenAnalyzerTab extends Tab {
         }
         byte[] wire;
         try {
-            wire = RawHttp.fromView(requestArea.getText(), StandardCharsets.ISO_8859_1);
+            wire = RawHttp.fromView(requestArea.fullText(), StandardCharsets.UTF_8);
         } catch (RuntimeException e) {
             Ui.showAlert(Alert.AlertType.ERROR, "Failed to parse request: " + e.getMessage());
             return;

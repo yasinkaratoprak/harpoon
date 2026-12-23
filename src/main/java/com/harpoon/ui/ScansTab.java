@@ -30,6 +30,7 @@ import javafx.scene.layout.VBox;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -284,9 +285,12 @@ final class ScansTab extends Tab {
         if (profile.requiresConfirmation() && !confirmed) {
             return;
         }
-        String name = askName(entries);
+        Optional<String> name = askName();
+        if (name.isEmpty()) {
+            return;     // cancelled; an empty name with OK is an answer and gets the default name
+        }
         try {
-            scans.submitScan(name, profile, entries, confirmed)
+            scans.submitScan(name.get(), profile, entries, confirmed)
                     .whenComplete((job, err) -> Platform.runLater(() -> {
                         if (err != null) {
                             Throwable c = err.getCause() != null ? err.getCause() : err;
@@ -309,12 +313,12 @@ final class ScansTab extends Tab {
         return a.showAndWait().orElse(ButtonType.NO) == ButtonType.YES;
     }
 
-    private String askName(List<Entry> entries) {
+    private static Optional<String> askName() {
         TextInputDialog d = new TextInputDialog();
         d.setHeaderText(null);
         d.setTitle("Scan job");
         d.setContentText("Name (optional):");
         Ui.styleDialog(d);
-        return d.showAndWait().orElse("");
+        return d.showAndWait();
     }
 }

@@ -55,4 +55,13 @@ class AiSuggestionTest {
         AiSuggestion clean = AiSuggestion.parse("Add a note to entry 12: tab\there\u0007", List.of(12L)).get(0);
         assertFalse(clean.text().chars().anyMatch(Character::isISOControl), clean.text());
     }
+
+    @Test
+    void theNoteKeepsAsterisksAndBackticks() {
+        String text = "Access-Control-Allow-Origin: * and `Origin`, SELECT * FROM t";
+        for (String line : List.of("Add a note to entry 12: " + text, "- **Add a note to entry 12:** " + text,
+                "* **Add a note to entry `12`: " + text + "**", "1. `Add a note to entry 12`: " + text)) {
+            assertEquals(List.of(new AiSuggestion(AiSuggestion.Kind.NOTE, 12, text)), AiSuggestion.parse(line, List.of(12L)), line);
+        }
+    }
 }

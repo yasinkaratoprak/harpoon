@@ -146,7 +146,7 @@ public final class CheckEngine {
             return new ActiveRun(issues, 0, "no out-of-band listener is running");
         }
         ScanSafety safety = safetyFor(check, control);
-        Run run = new Run(spec, entry, sender, safety, listener, System.nanoTime() + oobTotalMs * 1_000_000L);
+        Run run = new Run(spec, entry, sender, safety, listener, oobTotalMs * 1_000_000L);
         String stopped = null;
         try {
             ScanSafety.Timed baseline = send(run, entry.request());
@@ -188,17 +188,18 @@ public final class CheckEngine {
         final Sender sender;
         final ScanSafety safety;
         final Oob oob;
-        final long oobDeadlineNanos;
+        /** What is left of the time this run may wait for callbacks; sending and rate limits do not count. */
+        long oobWaitNanos;
         int baseLen;
         long baseMs;
 
-        Run(HCheck.Active spec, Entry entry, Sender sender, ScanSafety safety, Oob oob, long oobDeadlineNanos) {
+        Run(HCheck.Active spec, Entry entry, Sender sender, ScanSafety safety, Oob oob, long oobWaitNanos) {
             this.spec = spec;
             this.entry = entry;
             this.sender = sender;
             this.safety = safety;
             this.oob = oob;
-            this.oobDeadlineNanos = oobDeadlineNanos;
+            this.oobWaitNanos = oobWaitNanos;
         }
     }
 
@@ -238,12 +239,16 @@ public final class CheckEngine {
      * waiting a whole run does for out-of-band callbacks is bounded no matter how many points it probes.
      */
     private boolean awaitOob(Run run, String token) {
-        long deadline = Math.min(System.nanoTime() + oobProbeMs * 1_000_000L, run.oobDeadlineNanos);
+        long limit = Math.min(oobProbeMs * 1_000_000L, run.oobWaitNanos);
+        long start = System.nanoTime();
+        long before = run.oobWaitNanos;
         while (true) {
+            long waited = System.nanoTime() - start;
+            run.oobWaitNanos = Math.max(0, before - waited);
             if (run.oob.hit(token)) {
                 return true;
             }
-            long leftMs = (deadline - System.nanoTime()) / 1_000_000L;
+            long leftMs = (limit - waited) / 1_000_000L;
             if (leftMs <= 0) {
                 return false;
             }

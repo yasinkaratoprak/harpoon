@@ -111,7 +111,7 @@ final class IdentityMatrixTab extends Tab {
     private final TextField host = new TextField();
     private final TextField port = new TextField("80");
     private final CheckBox tls = new CheckBox("HTTPS");
-    private final TextArea baseline = Ui.mono(true);
+    private final RequestArea baseline = new RequestArea();
     private final VBox identityList = new VBox(6);
     private final List<IdentityRow> rows = new ArrayList<>();
     private final CheckBox dryRun = new CheckBox("Dry run (preview, send nothing)");
@@ -199,7 +199,7 @@ final class IdentityMatrixTab extends Tab {
         sourceEntryId = e.id();
         var view = RawHttp.toView(e.request(), false);
         charset = view.bodyCharset();
-        baseline.setText(view.text());
+        baseline.setFullText(view.text());
         host.setText(e.host());
         port.setText(Integer.toString(e.port()));
         tls.setSelected(e.tls());
@@ -228,7 +228,7 @@ final class IdentityMatrixTab extends Tab {
             status.setText("Host cannot be empty");
             return;
         }
-        byte[] wire = RawHttp.fromView(baseline.getText(), charset);
+        byte[] wire = RawHttp.fromView(baseline.fullText(), charset);
         String[] first = RawHttp.firstLine(wire).split(" ", 3);
         Entry entry = new Entry(0, System.currentTimeMillis(), tls.isSelected(), h, p,
                 first.length > 0 ? first[0] : "", first.length > 1 ? first[1] : "", 0, wire, null, 0);

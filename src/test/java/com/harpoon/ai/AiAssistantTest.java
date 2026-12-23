@@ -251,4 +251,18 @@ class AiAssistantTest {
             assertTrue(r.text().contains("\"ok\":\"kept\""), key);
         }
     }
+
+    /** JSON inside a JSON string: a quote or backslash of the value is escaped twice and does not end it. */
+    @Test void nestedJsonSecretsAreMaskedToTheirEnd() {
+        for (String secret : List.of("abc \"def ghi\" jkl", "abc\\def ghi", "line one\nline two", "plain words here")) {
+            String text = Json.write(java.util.Map.of("payload", Json.write(java.util.Map.of("password", secret)))) + " end";
+            String forModel = new AiRedactor(List.of()).redact(text).text(), forLog = com.harpoon.core.DiagnosticsRedactor.redact(text);
+            for (String word : secret.split("[^a-z]+")) {
+                assertFalse(forModel.replace("payload", "").replace(" end", "").contains(word), forModel);
+                assertFalse(forLog.replace("payload", "").replace("password", "").replace(" end", "").contains(word), forLog);
+            }
+            assertTrue(forModel.endsWith(" end") && forLog.endsWith(" end"), forModel + " / " + forLog);
+            assertDoesNotThrow(() -> Json.parse(Json.parse(forLog.substring(0, forLog.length() - 4)).get("payload").asText()), forLog);
+        }
+    }
 }

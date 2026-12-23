@@ -229,7 +229,14 @@ public final class CustomChecksTab extends Tab {
                 CheckEngine engine = new CheckEngine(oob);
                 outer:
                 for (Entry partial : selected) {
-                    Entry entry = FullEntries.fullNow(partial);   // History rows are previews; checks read the whole exchange
+                    Entry entry;
+                    try {
+                        entry = FullEntries.fullNow(partial);   // History rows are previews; checks read the whole exchange
+                    } catch (RuntimeException e) {
+                        Throwable why = e.getCause() == null ? e : e.getCause();
+                        notes.merge("request skipped, its full message cannot be read (" + why.getMessage() + ")", 1, Integer::sum);
+                        continue;
+                    }
                     for (HCheck check : checks) {
                         if (cancelled.get()) {
                             break outer;

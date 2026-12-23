@@ -476,6 +476,8 @@ public final class MainApp extends Application {
                 engine.senderFor(com.harpoon.core.ScopeGuard.Source.SCANNER), engine.scope,
                 () -> customCheckOob(activeOob.get(), oobBindHostNow.get()));
 
+        history.browserButton().connect(settings::launchIsolatedBrowser);
+        interceptTab.browserButton().connect(settings::launchIsolatedBrowser);
         Tab trafficGroup = groupTab("Traffic", TRAFFIC_COLOR, history, imported, interceptTab, webSocketTab, new LiveStreamsTab(engine), browserTab);
         Tab attackGroup = groupTab("Attack", ATTACK_COLOR, requester, fuzzer, tokenAnalyzerTab, accessControlTab, identityMatrixTab, collectionsTab);
         Tab reconGroup = groupTab("Recon", RECON_COLOR, siteMapTab, crawlerTab, notebookTab, loggerTab, checklistTab);
@@ -521,6 +523,11 @@ public final class MainApp extends Application {
                 () -> !palette.isShowing(),
                 history::selectedEntry, HistoryTab.fullEntry(engine, toRequesterAndSelect),
                 HistoryTab.fullEntry(engine, toFuzzerAndSelect), HistoryTab.fullEntry(engine, onActiveScan)));
+
+        commands.register("browser.open", "Open browser", java.util.List.of("chrome", "firefox", "launch", "proxy", "certificate"), () -> {
+            focus(tabs, history);
+            history.browserButton().open();
+        });
 
         try {
             engine.startProxy("127.0.0.1", DEFAULT_PORT);

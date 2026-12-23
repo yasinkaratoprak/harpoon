@@ -1,5 +1,6 @@
 package com.harpoon.ui;
 
+import com.harpoon.core.EditedText;
 import com.harpoon.core.Engine;
 import com.harpoon.core.InterceptManager;
 import com.harpoon.core.InterceptManager.Held;
@@ -67,6 +68,9 @@ final class InterceptTab extends Tab {
     private final Map<Long, String> drafts = new HashMap<>();
     private Held current;
     private Charset charset;
+    /** The text of the current message as received, and with its edits: both keep what the editor drops (CR, control characters). */
+    private String received = "";
+    private String edited = "";
     private boolean loadingText;
 
     InterceptTab(Engine engine, Consumer<String> sendToDecoder) {
@@ -76,7 +80,13 @@ final class InterceptTab extends Tab {
         Ui.attachDecoderMenu(editor, sendToDecoder);
         editor.textProperty().addListener((obs, oldVal, newVal) -> {
             if (!loadingText && current != null) {
-                drafts.put(current.id, newVal);
+                if (EditedText.restore(received, newVal).equals(received)) {
+                    edited = received;
+                    drafts.remove(current.id);  // the edit was undone: the message goes out as it was received
+                } else {
+                    edited = EditedText.restore(edited, newVal);
+                    drafts.put(current.id, edited);
+                }
             }
         });
 
@@ -144,7 +154,7 @@ final class InterceptTab extends Tab {
         tick.setCycleCount(Timeline.INDEFINITE);
         tick.play();
 
-        FlowPane bar = new FlowPane(8, 6, toggle, forward, drop, forwardAll, holdResponse, keepHolding, info);
+        FlowPane bar = new FlowPane(8, 6, browserButton, toggle, forward, drop, forwardAll, holdResponse, keepHolding, info);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(6));
 
@@ -156,7 +166,7 @@ final class InterceptTab extends Tab {
         breakpoints.setExpanded(false);
 
         BorderPane pane = new BorderPane(split);
-        pane.setTop(bar);
+        pane.setTop(new VBox(4, bar, browserButton.status()));
         pane.setBottom(breakpoints);
         setContent(pane);
         show(null);
@@ -221,8 +231,9 @@ final class InterceptTab extends Tab {
             if (has) {
                 var view = RawHttp.toView(h.wire, false);
                 charset = view.bodyCharset();
-                String draft = drafts.get(h.id);
-                editor.setText(draft != null ? draft : view.text());
+                received = view.text();
+                edited = drafts.getOrDefault(h.id, received);
+                editor.setText(edited);
             } else {
                 editor.clear();
             }
@@ -274,19 +285,35 @@ final class InterceptTab extends Tab {
 
     private final ObservableList<InterceptManager.Rule> ruleRows = FXCollections.observableArrayList();
 
+    private final TextField timeout = new TextField();
+    private final BrowserButton browserButton = new BrowserButton();
+
+    /** "Open browser" in the toolbar. */
+    BrowserButton browserButton() {
+        return browserButton;
+    }
+
     private VBox buildBreakpoints() {
         CheckBox holdAll = new CheckBox("Hold all requests (untick: only requests that match a breakpoint)");
         holdAll.setSelected(intercept.holdAllRequests());
         holdAll.selectedProperty().addListener((o, was, is) -> intercept.setHoldAllRequests(is));
 
-        TextField timeout = new TextField(Long.toString(intercept.timeoutSeconds()));
+        timeout.setText(Long.toString(intercept.timeoutSeconds()));
         timeout.setPrefColumnCount(5);
-        timeout.setTooltip(new Tooltip("Held messages are forwarded unchanged after this many seconds; 0 = never"));
-        timeout.textProperty().addListener((o, was, is) -> {
+        timeout.setTooltip(new Tooltip("Held messages are forwarded unchanged after this many seconds; 0 = never. Press Enter to apply"));
+        // Taken on Enter or when the field is left: "30" on its way to "120" must not forward held messages after 1 s.
+        Runnable commit = () -> {
             try {
-                intercept.setTimeoutSeconds(Long.parseLong(is.strip()));
-            } catch (NumberFormatException ignored) {
-                // geçersiz sayı: önceki ayar kalır
+                intercept.setTimeoutSeconds(Long.parseLong(timeout.getText().strip()));
+            } catch (IllegalArgumentException invalid) {
+                // the setting in force stays and is shown again
+            }
+            timeout.setText(Long.toString(intercept.timeoutSeconds()));
+        };
+        timeout.setOnAction(e -> commit.run());
+        timeout.focusedProperty().addListener((o, was, is) -> {
+            if (!is) {
+                commit.run();
             }
         });
 

@@ -364,7 +364,15 @@ final class OobTab extends Tab {
         PREFS.putInt("oobLocalHttpPort", httpPort);
         PREFS.put("oobLocalAnswerIp", answerIp);
 
+        backendChanged();
+    }
+
+    /** What is on screen came from the replaced backend: a payload copied from it would never reach the new one. */
+    private void backendChanged() {
         rows.clear();
+        tokenField.clear();
+        dnsHostField.clear();
+        httpUrlField.clear();
         refreshStatus();
     }
 
@@ -410,8 +418,7 @@ final class OobTab extends Tab {
                 PREFS.put("oobRemoteFingerprint", remoteFingerprintField.getText().trim());
                 OobApiKeyStore.save(Engine.defaultDataDir(), apiKey);
 
-                rows.clear();
-                refreshStatus();
+                backendChanged();
             });
         });
     }

@@ -28,12 +28,15 @@ final class OpenApiTab extends Tab {
     private OpenApiImporter.Operation current;
     private OpenApiResolver.Request generated;
     private long selectionVersion, inputVersion;
+    /** The server filled in last by the tab itself, and the preview as it was built: anything else is the user's text. */
+    private String automaticServer="",builtPreview="";
+    private boolean rebuilding;
     private void invalidate() { generated = null; inputVersion++; }
     OpenApiTab(Engine engine,Consumer<Entry> requester,Consumer<Entry> fuzzer,Consumer<Entry> siteMap) {
         super("OpenAPI");setClosable(false);
         search.setPromptText("Search method, path, summary…");search.textProperty().addListener((o,old,value)->rebuild());
         tree.setShowRoot(false);tree.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
-        tree.getSelectionModel().selectedItemProperty().addListener((o,old,item)->select(operations.get(item)));
+        tree.getSelectionModel().selectedItemProperty().addListener((o,old,item)->{if(!rebuilding)select(operations.get(item));});
         server.getEditor().textProperty().addListener((o,old,value)->invalidate());
         body.setOnRawEdited(value->invalidate());
         server.setEditable(true);server.setPromptText("Choose or enter an absolute server/base URL");server.setMaxWidth(Double.MAX_VALUE);
@@ -63,27 +66,40 @@ final class OpenApiTab extends Tab {
         status.setWrapText(true);status.setPadding(new javafx.geometry.Insets(6));BorderPane root=new BorderPane(split);root.setTop(bar);root.setBottom(status);setContent(root);
     }
     void load(OpenApiImporter.Document document,URI source) {
-        this.document=document;this.source=source;rebuild();
+        this.document=document;this.source=source;select(null);
+        // Another document is another target: a server typed for the last one must not get its requests.
+        automaticServer="";server.getItems().clear();server.getEditor().setText("");
+        rebuild();
         status.setText("Imported "+document.operations().size()+" operations; not seen in traffic. "+String.join(" ",document.warnings()));
     }
+    /** Lists the matching operations; the current one keeps its edits, and is selected again when it is listed. */
     private void rebuild() {
-        operations.clear();TreeItem<String> root=new TreeItem<>("Operations");root.setExpanded(true);Map<String,TreeItem<String>> groups=new TreeMap<>();
+        TreeItem<String> selected=null;operations.clear();TreeItem<String> root=new TreeItem<>("Operations");root.setExpanded(true);Map<String,TreeItem<String>> groups=new TreeMap<>();
         if(document!=null)for(var operation:document.operations()) {
             if(!operation.toString().toLowerCase(Locale.ROOT).contains(search.getText().toLowerCase(Locale.ROOT)))continue;
             String group=operation.pathTemplate().split("/",3).length>1?operation.pathTemplate().split("/",3)[1]:"/";
             var parent=groups.computeIfAbsent(group,key->{var item=new TreeItem<>("/"+key);item.setExpanded(true);return item;});
-            TreeItem<String> item=new TreeItem<>(operation+" [imported, not seen]");parent.getChildren().add(item);operations.put(item,operation);
+            TreeItem<String> item=new TreeItem<>(operation+" [imported, not seen]");parent.getChildren().add(item);operations.put(item,operation);if(operation==current)selected=item;
         }
-        root.getChildren().addAll(groups.values());tree.setRoot(root);
+        root.getChildren().addAll(groups.values());
+        // A new root clears the selection, which would drop the parameter values and the preview of the current operation.
+        rebuilding=true;
+        try{tree.setRoot(root);if(selected!=null)tree.getSelectionModel().select(selected);}finally{rebuilding=false;}
     }
     private void select(OpenApiImporter.Operation operation) {
-        current=operation;generated=null;long version=++selectionVersion;parameters.getItems().clear();preview.clear();
+        current=operation;generated=null;long version=++selectionVersion;parameters.getItems().clear();preview.clear();builtPreview="";
         if(operation==null)return;
         Thread.ofVirtual().name("openapi-operation-view").start(()->{
             List<ParameterRow> rows=operation.parameters().stream().map(p->new ParameterRow(p,new SimpleStringProperty(p.example()==null?"":p.example().isTextual()?p.example().asText():Json.write(p.example())))).toList();
             List<String> servers=operation.servers().stream().map(OpenApiImporter.Server::url).map(url->{try{URI uri=URI.create(url);return !uri.isAbsolute()&&source!=null?source.resolve(uri).toString():url;}catch(IllegalArgumentException ex){return url;}}).toList();
-            Platform.runLater(()->{if(version!=selectionVersion)return;rows.forEach(row->row.value().addListener((o,old,value)->invalidate()));parameters.getItems().setAll(rows);server.getItems().setAll(servers);server.getEditor().setText(servers.isEmpty()?(source==null?"":source.resolve("/").toString()):servers.getFirst());content.getItems().setAll(operation.bodies());content.setValue(operation.bodies().isEmpty()?null:operation.bodies().getFirst());});
+            Platform.runLater(()->{if(version!=selectionVersion)return;rows.forEach(row->row.value().addListener((o,old,value)->invalidate()));parameters.getItems().setAll(rows);showServers(servers);content.getItems().setAll(operation.bodies());content.setValue(operation.bodies().isEmpty()?null:operation.bodies().getFirst());});
         });
+    }
+    /** A server the user typed or picked stays: replacing it could send requests meant for staging to production. */
+    private void showServers(List<String> servers) {
+        String shown=server.getEditor().getText();
+        if(shown==null||shown.isBlank()||shown.equals(automaticServer))shown=automaticServer=servers.isEmpty()?(source==null?"":source.resolve("/").toString()):servers.getFirst();
+        server.getItems().setAll(servers);server.getEditor().setText(shown);
     }
     private void showBody(OpenApiImporter.RequestBody value) {
         invalidate();
@@ -101,7 +117,7 @@ final class OpenApiTab extends Tab {
         if(current==null){status.setText("Select an operation leaf.");return;}
         var operation=current;String base=server.getEditor().getText();var values=values();var media=content.getValue();String text=body.rawText();long version=selectionVersion, inputs=inputVersion;
         Thread.ofVirtual().name("openapi-request-build").start(()->{
-            try{var request=OpenApiResolver.resolve(operation,base,values,media,text.isEmpty()?null:text);var view=RawHttp.toView(request.wire(),false);Platform.runLater(()->{if(version!=selectionVersion||inputs!=inputVersion)return;generated=request;preview.showHeadAndBody(view.text(),view.bodyCharset());status.setText(request.warnings().isEmpty()?"Request prepared; not sent.":String.join(" · ",request.warnings()));});}
+            try{var request=OpenApiResolver.resolve(operation,base,values,media,text.isEmpty()?null:text);var view=RawHttp.toView(request.wire(),false);Platform.runLater(()->{if(version!=selectionVersion||inputs!=inputVersion)return;generated=request;preview.showHeadAndBody(view.text(),view.bodyCharset());builtPreview=preview.rawText();status.setText(request.warnings().isEmpty()?"Request prepared; not sent.":String.join(" · ",request.warnings()));});}
             catch(RuntimeException ex){Platform.runLater(()->status.setText("Could not build request: "+Ui.message(ex)));}
         });
     }
@@ -109,6 +125,8 @@ final class OpenApiTab extends Tab {
         var selected=tree.getSelectionModel().getSelectedItems().stream().map(operations::get).filter(Objects::nonNull).distinct().toList();
         if(selected.isEmpty()||selected.size()>100){status.setText("Select 1–100 operation leaves.");return;}
         String base=server.getEditor().getText();var values=values();var media=content.getValue();String text=body.rawText(),edited=preview.rawText();var active=current;var saved=generated;
+        // The edits belong to inputs that changed since: a fresh request would drop them, the edited one would ignore the change.
+        if(active!=null&&saved==null&&!edited.equals(builtPreview)){status.setText("The preview is outdated; build the request again. That replaces your edits in the preview, so copy what you need first.");return;}
         Thread.ofVirtual().name("openapi-request-templates").start(()->{
             try{
                 List<Entry> entries=new ArrayList<>();

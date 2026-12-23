@@ -66,7 +66,7 @@ final class FuzzerTab extends Tab {
 
     private final Engine engine;
     private final Path projectDir;
-    private final TextArea requestArea = Ui.mono(true);
+    private final RequestArea requestArea = new RequestArea();
     private final TextField host = new TextField();
     private final TextField port = new TextField();
     private final CheckBox tls = new CheckBox("HTTPS");
@@ -130,7 +130,7 @@ final class FuzzerTab extends Tab {
 
         var view = RawHttp.toView(source.request(), false);
         this.charset = view.bodyCharset();
-        requestArea.setText(view.text());      // never clipped: this text is what the attack sends
+        requestArea.setFullText(view.text());      // never clipped: this text is what the attack sends
         host.setText(source.host());
         port.setText(Integer.toString(source.port()));
         tls.setSelected(source.tls());
@@ -179,7 +179,7 @@ final class FuzzerTab extends Tab {
         exportResults.setOnAction(a -> exportCurrentResults());
         savedAttacks.valueProperty().addListener((o, old, value) -> {
             boolean noSelection = value == null || value.isBlank();
-            loadAttack.setDisable(noSelection);
+            updateLoad();
             deleteAttack.setDisable(noSelection);
         });
         loadAttack.setDisable(true);
@@ -333,6 +333,12 @@ final class FuzzerTab extends Tab {
         return choice.isPresent() && choice.get() == javafx.scene.control.ButtonType.OK;
     }
 
+    /** Not during an attack: loading clears the results and changes the request they belong to. */
+    private void updateLoad() {
+        String name = savedAttacks.getValue();
+        loadAttack.setDisable(attacking || name == null || name.isBlank());
+    }
+
     private void loadSelectedAttack() {
         String name = savedAttacks.getValue();
         if (name == null || name.isBlank()) {
@@ -346,7 +352,10 @@ final class FuzzerTab extends Tab {
                 throw new java.util.concurrent.CompletionException(e);
             }
         }).whenComplete((definition, error) -> Platform.runLater(() -> {
-            loadAttack.setDisable(false);
+            updateLoad();
+            if (attacking) {
+                return;     // started while the file was read: its rows belong to the request on screen
+            }
             if (error != null) {
                 Ui.showAlert(javafx.scene.control.Alert.AlertType.ERROR,
                         "Failed to load attack: " + rootMessage(error));
@@ -455,7 +464,7 @@ final class FuzzerTab extends Tab {
         List<FuzzerAttackDefinition.PayloadSource> sources = editors.stream()
                 .map(PayloadEditorBox::definition)
                 .toList();
-        return new FuzzerAttackDefinition(requestArea.getText(), charset, host.getText(),
+        return new FuzzerAttackDefinition(requestArea.fullText(), charset, host.getText(),
                 savedPort, tls.isSelected(), attackType.getValue(), sources, rulesEditor.rules().rules(),
                 savedConcurrency, applySessionRules.isSelected(), grepRegex.getText(), grepMode.getValue())
                 .withPipeline(applyRewrite.isSelected(), applyExtensions.isSelected());
@@ -464,7 +473,7 @@ final class FuzzerTab extends Tab {
     void restoreDefinition(FuzzerAttackDefinition definition) {
         charset = definition.charset();
         retainedEditors.clear();
-        requestArea.setText(definition.requestText());
+        requestArea.setFullText(definition.requestText());
         host.setText(definition.host());
         port.setText(Integer.toString(definition.port()));
         tls.setSelected(definition.tls());
@@ -496,7 +505,7 @@ final class FuzzerTab extends Tab {
         FuzzerTemplate t;
         // Explicit "apply environment" step: {{key}} in the template (not in payloads) before positions are read.
         String envName = environment.selected();
-        String templateText = requestArea.getText();
+        String templateText = requestArea.fullText();
         if (envName != null) {
             EnvironmentStore.Applied applied = engine.environments.applyText(templateText, envName);
             templateText = applied.text();
@@ -544,13 +553,14 @@ final class FuzzerTab extends Tab {
     /** One attack at a time: editing the request while one runs must not offer Start again. */
     private void updateStart() {
         start.setDisable(attacking || positionCount == 0);
+        updateLoad();
     }
 
     private void startAttack() {
         refreshPositions();     // the environment's values may have been edited since the request was typed
         String envName = environment.selected();
-        String templateText = envName == null ? requestArea.getText()
-                : engine.environments.applyText(requestArea.getText(), envName).text();
+        String templateText = envName == null ? requestArea.fullText()
+                : engine.environments.applyText(requestArea.fullText(), envName).text();
         FuzzerTemplate t;
         try {
             t = FuzzerTemplate.parse(templateText);

@@ -380,6 +380,25 @@ class CliTest {
     // ---- a relative export path cannot escape the project (item 5) ----
 
     @Test
+    void strictPlanRejectsUnknownKeysAndBadScopeRules(@TempDir Path dir) throws Exception {
+        record Case(String plan, String reason) { }
+        for (Case c : List.of(
+                new Case("{ \"budget\": 5, \"steps\": [ { \"type\":\"wait\" } ] }", "unknown key \"budget\""),
+                new Case("{ \"steps\": [ { \"type\":\"crawl\", \"url\":\"http://127.0.0.1/\", \"maxPage\":1 } ] }",
+                        "steps[0]: unknown key \"maxPage\""),
+                new Case("{ \"steps\": [ { \"type\":\"action\", \"action\":\"ADD_NOTE\", \"target\": { \"id\":1, \"hots\":\"a\" } } ] }",
+                        "steps[0].target: unknown key \"hots\""),
+                new Case("{ \"steps\": [ { \"type\":\"scope\", \"rules\":[\"127.0.0.1\", \"bad rule !!\"] } ] }",
+                        "steps[0].rules[1]: not a valid scope rule: \"bad rule !!\""),
+                new Case("{ \"steps\": [ { \"type\":\"scope\", \"rules\":[5] } ] }", "steps[0].rules[0]"))) {
+            err.reset();
+            assertEquals(2, run("run", "--plan", writePlan(dir, c.plan()).toString(), "--temp-project"), c.plan());
+            assertTrue(err.toString(StandardCharsets.UTF_8).contains(c.reason()), err.toString(StandardCharsets.UTF_8));
+        }
+        assertEquals("", stdout(), "nothing ran");
+    }
+
+    @Test
     void relativeExportPathCannotEscapeProject(@TempDir Path dir) throws Exception {
         Path project = dir.resolve("proj");
         Path plan = writePlan(dir, """

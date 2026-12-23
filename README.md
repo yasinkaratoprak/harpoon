@@ -375,7 +375,8 @@ Ordered steps with an optional per-step `timeoutMs` (cooperative, enforced at re
 that one step**: a step that times out ends with status `timeout` and later steps still run), a global
 `requestBudget`, and an optional `failOn`. The plan is a **strict contract**: `requestBudget` must be a non-negative
 integer (`0` = unlimited) and `timeoutMs`/`maxPages`/`maxDepth`/`ms` must be integers — a string or a fraction is a
-plan error (exit `2`), never a silent default.
+plan error (exit `2`), never a silent default. So are a key the plan, step or `target` does not have (a misspelled
+`maxPage`) and a scope rule that is not a domain, `*.domain`, IP address or CIDR block.
 
 ```json
 {

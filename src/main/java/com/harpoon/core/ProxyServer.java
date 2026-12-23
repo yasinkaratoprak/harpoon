@@ -388,8 +388,36 @@ public final class ProxyServer implements AutoCloseable {
             }
 
             req.headers().remove("Proxy-Connection");
+            withoutH2cUpgrade(req.headers());
             boolean keepAlive = HttpUtil.isKeepAlive(req);
             process(ctx, h, p, t, RawHttp.toWire(req), keepAlive);
+        }
+
+        /**
+         * Takes back an offer to continue in clear-text HTTP/2 ({@code curl --http2 http://...}). It is addressed to the
+         * next hop, which is Harpoon: a target that accepted it would switch to a protocol the client is not told about.
+         */
+        private static void withoutH2cUpgrade(HttpHeaders headers) {
+            if (!headers.containsValue(HttpHeaderNames.UPGRADE, "h2c", true)) {
+                return;
+            }
+            removeToken(headers, HttpHeaderNames.UPGRADE, "h2c");
+            headers.remove("HTTP2-Settings");
+            removeToken(headers, HttpHeaderNames.CONNECTION, "HTTP2-Settings");
+            if (!headers.contains(HttpHeaderNames.UPGRADE)) {
+                removeToken(headers, HttpHeaderNames.CONNECTION, "Upgrade");
+            }
+        }
+
+        /** Removes one element of a comma-separated header; the header goes when nothing else is left in it. */
+        private static void removeToken(HttpHeaders headers, CharSequence name, String token) {
+            java.util.List<String> kept = headers.getAll(name).stream().flatMap(value -> java.util.Arrays.stream(value.split(",")))
+                    .map(String::strip).filter(value -> !value.isEmpty() && !value.equalsIgnoreCase(token)).toList();
+            if (kept.isEmpty()) {
+                headers.remove(name);
+            } else {
+                headers.set(name, String.join(", ", kept));
+            }
         }
 
         private void connect(ChannelHandlerContext ctx, FullHttpRequest req) {

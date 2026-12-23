@@ -6,6 +6,10 @@ All notable changes to Harpoon are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Passive scan: error details (stack traces, PHP/.NET/SQL errors), directory listings, password forms and Basic authentication over HTTP, session tokens in URLs and mixed active content. A `--fail-on` run may report more than before.
+- Scan jobs and CLI plans can run the enabled custom checks (checkbox in the scan dialog, `"customChecks": true` on a scan step); active ones only when marked safe, on GET/HEAD, within the job's request budget.
+
 ### Fixed
 - The diagnostics log file is closed when the last engine using it closes, so a closed project folder can be moved or deleted on Windows.
 - A SQLite store whose database cannot be opened (for example a corrupt file) now closes the connection, so the file can be set aside.
@@ -22,9 +26,19 @@ All notable changes to Harpoon are listed here. The format follows
 - A rule that makes a message unsendable gives a 502 instead of a hanging browser.
 - HTTP/2 header lists up to 64 KiB are accepted from browsers and targets.
 - Requests above a target's HTTP/2 stream limit wait instead of failing.
+- Crawler: links resolve like in a browser (`&amp;`, `?query`, `<base>`, unquoted, spaces, non-ASCII), in-scope redirects are followed, and a form target that is also linked is visited.
+- Secret scan: finds secrets in JSON, temporary AWS keys and fine-grained GitHub tokens; no AWS false positive inside base64.
+- Active scan: probes always go into the right parameter.
+- Active scan: the traversal check requests real system files and ignores soft-404 pages.
+- Active scan: a target that does not answer is reported as an error instead of clean; the CLI honours the profile's skip pattern and body limit.
+- Passive scan: ineffective HSTS and X-Frame-Options values are reported, a CSP in a meta element counts, and redirects, 304s and deleted cookies are no longer flagged.
+- Fuzzer: a response regex that fails no longer leaves the run unfinished, and Stop sends no further request.
+- Access control and Identity Matrix: every header line of an overridden name is replaced.
 
 ### Changed
 - CI: the Windows job now fails the build like Linux and macOS.
+- Active scan: a reflected parameter is MEDIUM only when markup characters work where they land; encoded, non-HTML and header-only reflections are LOW.
+
 
 ## [0.1.0] - 2026-12-14
 

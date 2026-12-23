@@ -200,4 +200,11 @@ class HarInteropTest {
         assertEquals("%zz", query.get(2).path("value").asText());
         assertEquals(path, HarImporter.parse(json.getBytes(StandardCharsets.UTF_8)).getFirst().path());
     }
+
+    @Test void headersKeepTheirBytesWhenANonAsciiUrlGoesThroughExportAndImport() throws Exception {
+        Entry first = importEntries(browserEntry("https://app.test/\u015fehir", "HTTP/1.1",
+                "{\"name\":\"X-Ad\",\"value\":\"I\u015f\u0131k\"}", "", browserResponse("HTTP/1.1", 200, 2))).getFirst();
+        Entry again = HarImporter.parse(HarExporter.export(List.of(first), false).getBytes(StandardCharsets.UTF_8)).getFirst();
+        assertArrayEquals(first.request(), again.request());
+    }
 }

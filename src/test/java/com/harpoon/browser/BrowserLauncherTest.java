@@ -16,7 +16,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class BrowserLauncherTest {
     @TempDir Path temp;
 
+    private static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
+
+    /** A program that starts and keeps running. Windows cannot run a shell script, so it gets the JVM's own launcher. */
     private Path fakeExecutable(String name) throws IOException {
+        if (WINDOWS) return Path.of(ProcessHandle.current().info().command().orElseThrow());
         Path p = temp.resolve(name);
         Files.writeString(p, "#!/bin/sh\nexec sleep 60\n");
         assertTrue(p.toFile().setExecutable(true));
@@ -26,25 +30,27 @@ class BrowserLauncherTest {
     @Test void discoveryRespectsExplicitPathAndSearchesPath() throws Exception {
         Path first = Files.createDirectory(temp.resolve("one"));
         Path second = Files.createDirectory(temp.resolve("two"));
-        Path browser = Files.writeString(second.resolve("chromium"), "fake");
+        Path browser = Files.writeString(second.resolve(WINDOWS ? "chrome.exe" : "chromium"), "fake");
         assertTrue(browser.toFile().setExecutable(true));
-        assertEquals(browser.toAbsolutePath(), BrowserLauncher.searchCandidates(BrowserLauncher.Family.CHROMIUM, false, List.of(),
-                Map.of("PATH", first + ":" + second)));
+        assertEquals(browser.toAbsolutePath(), BrowserLauncher.searchCandidates(BrowserLauncher.Family.CHROMIUM, WINDOWS, List.of(),
+                Map.of("PATH", first + java.io.File.pathSeparator + second)));
         Path selected = fakeExecutable("selected");
         assertEquals(selected.toAbsolutePath(), BrowserLauncher.discover(BrowserLauncher.Family.CHROMIUM, selected.toString(), "test-os", Map.of("PATH", second.toString())));
         assertThrows(IOException.class, () -> BrowserLauncher.discover(BrowserLauncher.Family.CHROMIUM, temp.resolve("missing").toString(), "test-os", Map.of("PATH", second.toString())));
-        assertThrows(IOException.class, () -> BrowserLauncher.searchCandidates(BrowserLauncher.Family.FIREFOX, false, List.of(), Map.of("PATH", first.toString())));
+        assertThrows(IOException.class, () -> BrowserLauncher.searchCandidates(BrowserLauncher.Family.FIREFOX, WINDOWS, List.of(), Map.of("PATH", first.toString())));
     }
 
     @Test void commandsSetIsolatedProfilesProxyAndOptionalCaHash() {
         Path bin = Path.of("/browser"), profile = Path.of("/tmp/profile with spaces");
-        assertEquals(List.of("/browser", "--user-data-dir=/tmp/profile with spaces", "--proxy-server=127.0.0.1:18080",
+        // Path.toString() uses the platform's separator, so the expected strings come from the same Path objects.
+        String b = bin.toString(), pr = profile.toString();
+        assertEquals(List.of(b, "--user-data-dir=" + pr, "--proxy-server=127.0.0.1:18080",
                         "--proxy-bypass-list=<-loopback>", "--no-first-run", "--no-default-browser-check",
                         "--disable-background-networking", "--disable-sync", "about:blank"),
                 BrowserLauncher.command(BrowserLauncher.Family.CHROMIUM, bin, profile, 18080, null));
         assertTrue(BrowserLauncher.command(BrowserLauncher.Family.CHROMIUM, bin, profile, 18080, "abcdef=")
                 .contains("--ignore-certificate-errors-spki-list=abcdef="));
-        assertEquals(List.of("/browser", "-no-remote", "-profile", "/tmp/profile with spaces", "about:blank"),
+        assertEquals(List.of(b, "-no-remote", "-profile", pr, "about:blank"),
                 BrowserLauncher.command(BrowserLauncher.Family.FIREFOX, bin, profile, 18080, null));
     }
 

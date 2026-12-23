@@ -128,6 +128,9 @@ public final class HistoryStore implements AutoCloseable {
             s.execute("CREATE INDEX IF NOT EXISTS meta_ts ON meta(ts)");
             s.execute("CREATE INDEX IF NOT EXISTS meta_host ON meta(host)");
             s.execute("CREATE INDEX IF NOT EXISTS meta_status ON meta(status)");
+        } catch (SQLException | RuntimeException e) {
+            SqlConnections.closeAfterFailure(db, e);
+            throw e;
         }
         try (Statement s = db.createStatement()) {
             java.util.Set<String> columns = new java.util.HashSet<>();

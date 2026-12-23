@@ -133,6 +133,10 @@ class CliTest {
 
     @Test
     void sigtermWritesPartialArtifactAndEmitsPlanEnd(@TempDir Path dir) throws Exception {
+        // Windows has no SIGTERM: Process.destroy() there is TerminateProcess, which runs no shutdown hooks,
+        // so the behaviour under test (hooks writing the partial artifact) cannot happen on that platform.
+        org.junit.jupiter.api.Assumptions.assumeFalse(System.getProperty("os.name", "").startsWith("Windows"),
+                "needs a POSIX signal; Windows terminates the process without running shutdown hooks");
         // A slow server with many links so the crawl is still running when the signal arrives.
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", ex -> {

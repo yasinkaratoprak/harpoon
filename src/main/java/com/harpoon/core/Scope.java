@@ -100,7 +100,7 @@ public final class Scope {
             if (file.getParent() != null) {
                 Files.createDirectories(file.getParent());
             }
-            Files.write(file, persistent, StandardCharsets.UTF_8);
+            TextLines.write(file, persistent);
         } catch (IOException e) {
             // kalıcılık kritik değil
         }

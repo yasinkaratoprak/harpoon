@@ -84,6 +84,9 @@ final class HistoryOpen {
                     }
                 }
                 Platform.runLater(() -> {
+                    if (history.storedWindowCleared()) {
+                        return;
+                    }
                     history.prependOlder(asc);
                     asc.forEach(siteMap);
                     found.forEach((e, list) -> issues.accept(list, e));

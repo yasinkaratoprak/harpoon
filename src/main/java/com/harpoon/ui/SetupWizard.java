@@ -215,7 +215,7 @@ final class SetupWizard {
             return status;
         }
         status.setText("Optional: start a browser with a fresh temporary profile that already uses Harpoon's proxy. "
-                + "It does not trust the CA by itself and nothing is installed into your system.");
+                + "Chrome and other Chromium browsers trust the CA there by themselves; nothing is installed into your system.");
         Button launch = new Button("Launch isolated browser");
         launch.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
         launch.setOnAction(e -> launchBrowser.accept(status::setText));

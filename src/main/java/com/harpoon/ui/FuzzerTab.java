@@ -179,7 +179,7 @@ final class FuzzerTab extends Tab {
         exportResults.setOnAction(a -> exportCurrentResults());
         savedAttacks.valueProperty().addListener((o, old, value) -> {
             boolean noSelection = value == null || value.isBlank();
-            loadAttack.setDisable(noSelection);
+            updateLoad();
             deleteAttack.setDisable(noSelection);
         });
         loadAttack.setDisable(true);
@@ -333,6 +333,12 @@ final class FuzzerTab extends Tab {
         return choice.isPresent() && choice.get() == javafx.scene.control.ButtonType.OK;
     }
 
+    /** Not during an attack: loading clears the results and changes the request they belong to. */
+    private void updateLoad() {
+        String name = savedAttacks.getValue();
+        loadAttack.setDisable(attacking || name == null || name.isBlank());
+    }
+
     private void loadSelectedAttack() {
         String name = savedAttacks.getValue();
         if (name == null || name.isBlank()) {
@@ -346,7 +352,10 @@ final class FuzzerTab extends Tab {
                 throw new java.util.concurrent.CompletionException(e);
             }
         }).whenComplete((definition, error) -> Platform.runLater(() -> {
-            loadAttack.setDisable(false);
+            updateLoad();
+            if (attacking) {
+                return;     // started while the file was read: its rows belong to the request on screen
+            }
             if (error != null) {
                 Ui.showAlert(javafx.scene.control.Alert.AlertType.ERROR,
                         "Failed to load attack: " + rootMessage(error));
@@ -544,6 +553,7 @@ final class FuzzerTab extends Tab {
     /** One attack at a time: editing the request while one runs must not offer Start again. */
     private void updateStart() {
         start.setDisable(attacking || positionCount == 0);
+        updateLoad();
     }
 
     private void startAttack() {

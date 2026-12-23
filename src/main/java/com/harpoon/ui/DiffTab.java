@@ -69,8 +69,8 @@ final class DiffTab extends Tab {
             suppressListener = true;
             rawA = "";
             rawB = "";
-            a.clear();
-            b.clear();
+            show(a, "");
+            show(b, "");
             suppressListener = false;
             unifiedView.getItems().clear();
             sideLeftView.getItems().clear();
@@ -160,15 +160,22 @@ final class DiffTab extends Tab {
     void setA(String text) {
         rawA = text == null ? "" : text;
         suppressListener = true;
-        a.setText(Ui.clip(rawA));
+        show(a, rawA);
         suppressListener = false;
     }
 
     void setB(String text) {
         rawB = text == null ? "" : text;
         suppressListener = true;
-        b.setText(Ui.clip(rawB));
+        show(b, rawB);
         suppressListener = false;
+    }
+
+    /** A shortened text is read-only: an edit of it would replace the full text that is compared. */
+    private static void show(TextArea box, String text) {
+        String shown = Ui.clip(text);
+        box.setText(shown);
+        box.setEditable(shown.equals(text));
     }
 
     /** Load an experiment pair and reuse the existing background diff implementation. */

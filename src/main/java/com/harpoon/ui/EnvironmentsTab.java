@@ -1,6 +1,7 @@
 package com.harpoon.ui;
 
 import com.harpoon.core.EnvironmentStore;
+import javafx.application.Platform;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
@@ -47,7 +48,7 @@ final class EnvironmentsTab extends Tab {
     private final EnvironmentStore store;
     private final java.util.function.Supplier<java.util.concurrent.CompletableFuture<java.nio.file.Path>> backup;
     private final ListView<String> names = new ListView<>();
-    private final ObservableList<Row> rows = FXCollections.observableArrayList();
+    private final ObservableList<Row> rows = FXCollections.observableArrayList(r -> new javafx.beans.Observable[] {r.secret});
     private final TableView<Row> table = new TableView<>(rows);
     private final Label status = new Label();
     private final Button save = new Button("Save");
@@ -73,6 +74,13 @@ final class EnvironmentsTab extends Tab {
         left.setPadding(new Insets(6));
 
         table.setEditable(true);
+        rows.addListener((javafx.collections.ListChangeListener<Row>) c -> {
+            while (c.next()) {
+                if (c.wasUpdated()) {
+                    table.refresh();        // the Secret box changed: the value cell shows the mask or the value
+                }
+            }
+        });
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         table.setPlaceholder(Ui.placeholder("Select an environment, then add variables."));
         TableColumn<Row, String> keyCol = new TableColumn<>("Key");
@@ -254,19 +262,6 @@ final class EnvironmentsTab extends Tab {
 
     /** Value cell: plain text is edited in place; a secret shows the mask and is changed in a password prompt. */
     private final class ValueCell extends TableCell<Row, String> {
-        ValueCell() {
-            setOnMouseClicked(e -> {
-                Row row = rowOrNull();
-                if (row != null && e.getClickCount() == 2) {
-                    if (row.secret.get()) {
-                        promptSecret(row);
-                    } else {
-                        startEdit();
-                    }
-                }
-            });
-        }
-
         private Row rowOrNull() {
             return getTableRow() == null ? null : getTableRow().getItem();
         }
@@ -275,10 +270,16 @@ final class EnvironmentsTab extends Tab {
         public void startEdit() {
             Row row = rowOrNull();
             if (row != null && row.secret.get()) {
-                promptSecret(row);
+                Platform.runLater(() -> {
+                    table.edit(-1, null);       // nothing is edited in place, and the next double-click counts again
+                    promptSecret(row);
+                });
                 return;
             }
             super.startEdit();
+            if (!isEditing()) {
+                return;
+            }
             setText(null);
             javafx.scene.control.TextField field = new javafx.scene.control.TextField(getItem());
             field.setOnAction(e -> commitEdit(field.getText()));

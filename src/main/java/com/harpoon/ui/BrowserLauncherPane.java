@@ -32,7 +32,7 @@ final class BrowserLauncherPane extends VBox {
     private final ComboBox<BrowserLauncher.Family> family = new ComboBox<>(
             FXCollections.observableArrayList(BrowserLauncher.Family.values()));
     private final TextField executable = new TextField();
-    private final CheckBox spki = new CheckBox("Advanced: allow Harpoon CA SPKI certificate bypass (Chromium only)");
+    private final CheckBox spki = new CheckBox("Trust Harpoon's certificate in this browser (Chromium; its temporary profile only)");
     private final TextArea preview = new TextArea();
     private final Label resolved = new Label("Executable: not resolved yet.");
     private final Label status = new Label("Open Settings to prepare a browser command.");
@@ -55,6 +55,7 @@ final class BrowserLauncherPane extends VBox {
         resolved.setWrapText(true);
         status.setWrapText(true);
         spki.setMinWidth(Region.USE_PREF_SIZE);
+        spki.setSelected(true);
         Button refresh = new Button("Update preview");
         for (Button button : List.of(refresh, launch, close)) button.setMinWidth(Region.USE_PREF_SIZE);
         launch.setDisable(true);
@@ -62,7 +63,7 @@ final class BrowserLauncherPane extends VBox {
         launch.setOnAction(e -> launch());
         close.setOnAction(e -> closeBrowsers());
         family.valueProperty().addListener((o, before, after) -> {
-            if (after == BrowserLauncher.Family.FIREFOX) spki.setSelected(false);
+            spki.setSelected(after == BrowserLauncher.Family.CHROMIUM);
             spki.setDisable(after == BrowserLauncher.Family.FIREFOX);
             if (initialized) refresh();
         });
@@ -70,9 +71,9 @@ final class BrowserLauncherPane extends VBox {
         getChildren().addAll(new Label("Isolated browser:"),
                 new FlowPane(8, 6, family, executable, refresh), resolved, spki,
                 Ui.hint("A new temporary profile is used for each launch; your normal browser profile is untouched. "
-                        + "Chromium does not trust Harpoon's CA by default. Manual CA trust may affect your OS or user "
-                        + "trust store. The optional SPKI flag weakens certificate verification when a matching key "
-                        + "appears in the certificate chain; enable it only for testing."),
+                        + "Chromium accepts certificates signed by Harpoon's own CA key through a command line option, so "
+                        + "HTTPS sites open without a warning and nothing is installed into your system. Firefox gets the "
+                        + "CA in its profile when certutil is installed."),
                 new Label("Command preview (editable; one argument per line):"), preview,
                 Ui.hint("The executable, isolated profile and proxy settings are protected. Only supported additional "
                         + "browser options can be edited. After changing the browser path, update the preview."),
@@ -172,8 +173,8 @@ final class BrowserLauncherPane extends VBox {
     }
 
     /**
-     * Launches a browser with the current family and executable choice and the default, unedited command (never the
-     * SPKI bypass). Used by the setup wizard; the browser is tracked like any other, so "Close browser" and shutdown
+     * Launches a browser with the current family and executable choice and the default, unedited command. It trusts
+     * Harpoon's CA. Used by the Traffic tabs and the setup wizard; the browser is tracked like any other, so "Close browser" and shutdown
      * end it and delete its temporary profile. Call on the FX thread; {@code report} is also called on it.
      */
     void launchDefault(java.util.function.Consumer<String> report) {
@@ -183,16 +184,17 @@ final class BrowserLauncherPane extends VBox {
             report.accept("Harpoon's proxy is not running. Start it in Settings, then launch the browser.");
             return;
         }
-        BrowserLauncher.Request request = new BrowserLauncher.Request(family.getValue(), executable.getText().strip(), port, false);
-        report.accept("Launching isolated browser…");
+        BrowserLauncher.Request request = new BrowserLauncher.Request(family.getValue(), executable.getText().strip(), port,
+                family.getValue() == BrowserLauncher.Family.CHROMIUM);
+        report.accept(BrowserButton.STARTING);
         worker.execute(() -> {
             String outcome;
             try {
                 BrowserLauncher.Plan ready = launcher.prepare(request);
                 try { launcher.launch(ready, ready.command()); }
                 catch (Exception error) { discardQuietly(ready); throw error; }
-                outcome = "Browser launched with a temporary profile through 127.0.0.1:" + port + " (" + ready.executable()
-                        + "). " + ready.warning();
+                outcome = "Browser opened through 127.0.0.1:" + port + " with a temporary profile. "
+                        + (request.trustSpki() ? "It trusts Harpoon's certificate." : ready.warning());
             } catch (Exception error) {
                 outcome = "Cannot launch a browser: " + message(error) + " Set the browser up manually, or choose an executable in Settings.";
             }

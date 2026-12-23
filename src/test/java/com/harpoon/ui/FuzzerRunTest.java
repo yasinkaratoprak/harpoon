@@ -104,7 +104,11 @@ class FuzzerRunTest {
         Button stop = field(tab, "stop");
         TextArea request = field(tab, "requestArea");
         startAndWaitForTheFirstRequest(tab);
+        javafx.scene.control.ComboBox<String> saved = field(tab, "savedAttacks");
+        Button load = field(tab, "loadAttack");
         fx(() -> {
+            saved.setValue("other");
+            assertTrue(load.isDisabled(), "loading would mix the results of two attacks");
             assertTrue(start.isDisabled());
             request.appendText("x");
             assertTrue(start.isDisabled(), "a second attack could start and the first one no longer be stopped");
@@ -113,6 +117,7 @@ class FuzzerRunTest {
         });
         release.countDown();
         await("Start to be enabled again", () -> !start.isDisabled());
+        assertFalse(fx(load::isDisabled));
         assertEquals("Stopped: 0 / 3", fx(() -> ((Label) field(tab, "progress")).getText()));
     }
 

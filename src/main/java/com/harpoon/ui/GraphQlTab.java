@@ -25,7 +25,7 @@ import java.util.function.Consumer;
 
 /** Local schema browser and explicit, cancellable network actions. */
 final class GraphQlTab extends Tab {
-    private record Node(String label, String operation, List<String> path) {
+    record Node(String label, String operation, List<String> path) {
         @Override public String toString() { return label; }
     }
     private final Engine engine;
@@ -254,23 +254,32 @@ final class GraphQlTab extends Tab {
     private static boolean matches(GraphQlSchema.Type type,String query) {
         return query.isEmpty() || (type.name()+" "+type.description()+" "+type.fields()+" "+type.inputFields()+" "+type.enumValues()).toLowerCase(Locale.ROOT).contains(query);
     }
-    private static TreeItem<Node> operationTree(GraphQlSchema schema,String op,String filter) {
+    static TreeItem<Node> operationTree(GraphQlSchema schema,String op,String filter) {
         TreeItem<Node> item=new TreeItem<>(new Node(op.equals("query") ? "Query selections" : "Mutation selections",op,List.of()));
         item.setExpanded(true);
-        addFields(item,schema,schema.root(op),op,List.of(),filter,0,new int[]{1000});
+        addFields(item,schema,schema.root(op),op,List.of(),filter,0,new int[]{5000});
         return item;
     }
     private static void addFields(TreeItem<Node> parent,GraphQlSchema schema,GraphQlSchema.Type type,String op,
                                   List<String> path,String filter,int depth,int[] budget) {
+        List<Runnable> below=new ArrayList<>();
         for (var field:type.fields()) {
-            if (budget[0]--<=0) break;
+            if (depth>0 && budget[0]--<=0) break;     // the operations themselves are always listed
             if (depth==0 && !filter.isEmpty() && !(field.toString()+" "+type.name()).toLowerCase(Locale.ROOT).contains(filter)) continue;
             List<String> selected=new ArrayList<>(path); selected.add(field.name());
             TreeItem<Node> item=new TreeItem<>(new Node(field.name()+": "+field.type().syntax(),op,List.copyOf(selected)));
             for (var arg:field.args().stream().limit(50).toList()) item.getChildren().add(new TreeItem<>(new Node("arg "+arg.name()+": "+arg.type().syntax(),"",List.of())));
             var target=schema.types().get(field.type().namedType());
-            if (target!=null && depth<2) addFields(item,schema,target,op,selected,"",depth+1,budget);
             parent.getChildren().add(item);
+            if (target==null || depth>=2) continue;
+            if (depth>0) { addFields(item,schema,target,op,selected,"",depth+1,budget); continue; }
+            int before=below.size();
+            below.add(() -> {     // an equal share of what is left for each operation, so that the first does not use it all
+                int[] share={budget[0]/(below.size()-before)}; int given=share[0];
+                addFields(item,schema,target,op,selected,"",1,share);
+                budget[0]-=given-Math.max(0,share[0]);
+            });
         }
+        below.forEach(Runnable::run);
     }
 }

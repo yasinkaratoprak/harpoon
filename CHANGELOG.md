@@ -73,7 +73,15 @@ All notable changes to Harpoon are listed here. The format follows
 - HAR import: decoded request bodies are no longer sent with the `Content-Encoding`, `Transfer-Encoding` and length of the encoded ones, IPv6 hosts match recorded ones, and `http/1.1` is written as `HTTP/1.1`. URLs of IPv6 hosts are shown and exported with brackets.
 - OpenAPI import: repeated YAML aliases can no longer fill the memory, and a media type with line breaks cannot add headers.
 - GraphQL: plain HTTP requests with `{ }` in the query can be opened.
+- **Open browser** in History and Intercept (also in the command palette): starts a browser with a temporary profile that uses Harpoon's proxy. The browsers Harpoon starts now trust its certificate by themselves (Firefox when `certutil` is installed).
 - The command palette opens more than once per session.
+- "Clear history" while older rows are still loading no longer brings deleted rows back.
+- Intercept: the auto-forward time is taken on Enter or when the field is left, not after each digit.
+- Fuzzer: a saved attack cannot be loaded into a running one.
+- Checks: one request that cannot be read is skipped and no longer ends the run.
+- GraphQL: all operations of a large schema are listed.
+- Diff: a text shown shortened is read-only, so an edit no longer drops its hidden rest.
+- Environments: a value is masked as soon as it is marked secret, and a double-click asks for it once.
 - The body of the HTTP/2 editor can be changed in Raw only; what was typed in Pretty or Hex was lost.
 - AI prompts and the diagnostics log mask passwords and tokens in nested JSON to their end, also when they contain quotes or backslashes.
 - Notes proposed by the AI assistant keep `*` and backticks.

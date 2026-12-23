@@ -73,6 +73,7 @@ final class HistoryTab extends Tab {
     /** Büyük projelerde History yalnızca en yeni bir pencereyi bellekte tutar; eskileri "Load older" getirir. */
     private final javafx.scene.control.Label windowInfo = new javafx.scene.control.Label();
     private final Button loadOlder = new Button("Load older");
+    private final BrowserButton browserButton = new BrowserButton();
     private com.harpoon.core.HistoryStore store;
     /**
      * The window is contiguous: every stored entry with an id at or above {@code olderCursor} (and at or below
@@ -158,7 +159,7 @@ final class HistoryTab extends Tab {
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setTableMenuButtonVisible(true);
         table.setPlaceholder(Ui.filteredPlaceholder(all, "No HTTP traffic recorded yet. Send your browser through the "
-                + "proxy: its address is in Settings, or launch a prepared browser from the Browser tab."));
+                + "proxy: its address is in Settings, or click Open browser above."));
         SortedList<Entry> sorted = new SortedList<>(shown);
         sorted.comparatorProperty().bind(table.comparatorProperty());
         table.setItems(sorted);
@@ -259,11 +260,7 @@ final class HistoryTab extends Tab {
             clear.setDisable(true);
             engine.history.clearAsync().whenComplete((ignored, error) -> Platform.runLater(() -> {
                 clear.setDisable(false);
-                if (error == null) {
-                    all.clear();
-                    olderRemaining = 0;
-                    updateWindowInfo();
-                }
+                if (error == null) cleared();
                 else Ui.showAlert(Alert.AlertType.ERROR, "Backup or clear failed. History was not cleared if its backup failed.");
             }));
         });
@@ -279,7 +276,7 @@ final class HistoryTab extends Tab {
         windowInfo.getStyleClass().add("hint-label");
         windowInfo.setVisible(false);
         windowInfo.setManaged(false);
-        HBox bar = new HBox(8, filter, savedFilterCombo, saveFilterButton, deleteFilterButton, scopeOnly, clear);
+        HBox bar = new HBox(8, browserButton, filter, savedFilterCombo, saveFilterButton, deleteFilterButton, scopeOnly, clear);
         graphqlBadge.setWrapText(true);
         bar.setPadding(new Insets(6));
         bar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
@@ -296,7 +293,7 @@ final class HistoryTab extends Tab {
         HBox windowBar = new HBox(8, windowInfo, loadOlder);
         windowBar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         windowBar.setPadding(new Insets(0, 6, 0, 6));
-        root.setTop(new VBox(4,bar,windowBar,tagFilter,queryFilter.hintLabel(),graphqlBadge));
+        root.setTop(new VBox(4,bar,browserButton.status(),windowBar,tagFilter,queryFilter.hintLabel(),graphqlBadge));
         setContent(root);
     }
 
@@ -490,6 +487,24 @@ final class HistoryTab extends Tab {
                     com.harpoon.core.Severity.MEDIUM, "")));
         });
         return item;
+    }
+
+    /** The project's rows were deleted; those a loader has read already must not come back. */
+    void cleared() {
+        all.clear();
+        olderRemaining = 0;
+        olderCursor = 0;        // every stored id is above it, so prependOlder skips the late rows
+        updateWindowInfo();
+    }
+
+    /** True once the rows a stored window is loading were deleted. */
+    boolean storedWindowCleared() {
+        return olderCursor == 0;
+    }
+
+    /** "Open browser" in the toolbar. */
+    BrowserButton browserButton() {
+        return browserButton;
     }
 
     /** The row currently selected in the table, or {@code null}. */

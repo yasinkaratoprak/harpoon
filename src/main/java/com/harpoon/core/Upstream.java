@@ -499,6 +499,13 @@ public final class Upstream implements RequestSender {
 
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, FullHttpResponse res) {
+            if (res.decoderResult().isFailure()) {
+                // The decoder stops at the damage, so what it hands over (a 200 without a body, say) is not the answer.
+                result.completeExceptionally(new IOException("Malformed upstream response: "
+                        + res.decoderResult().cause().getMessage(), res.decoderResult().cause()));
+                ctx.close();
+                return;
+            }
             int code = res.status().code();
             if (code >= 100 && code < 200 && code != 101) {
                 // 100 Continue / 102 Processing / 103 Early Hints gibi ara bilgilendirme yanıtlarını atla;

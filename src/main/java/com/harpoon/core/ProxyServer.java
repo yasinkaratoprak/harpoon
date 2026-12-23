@@ -474,7 +474,7 @@ public final class ProxyServer implements AutoCloseable {
         /** Installs one request handler per HTTP/2 stream, preserving the existing proxy pipeline. */
         private void configureHttp2(ChannelHandlerContext ctx, String hostName, int portNumber) {
             var pipe = ctx.pipeline();
-            pipe.addLast(Http2FrameCodecBuilder.forServer().build());
+            pipe.addLast(Http2FrameCodecBuilder.forServer().initialSettings(Upstream.http2Settings()).build());
             pipe.addLast(new Http2MultiplexHandler(new ChannelInitializer<Channel>() {
                 @Override protected void initChannel(Channel stream) {
                     var streamPipe = stream.pipeline();

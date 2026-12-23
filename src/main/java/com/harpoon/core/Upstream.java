@@ -17,6 +17,7 @@ import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http2.Http2FrameCodecBuilder;
 import io.netty.handler.codec.http2.Http2GoAwayFrame;
 import io.netty.handler.codec.http2.Http2MultiplexHandler;
+import io.netty.handler.codec.http2.Http2Settings;
 import io.netty.handler.codec.http2.Http2StreamChannelBootstrap;
 import io.netty.handler.codec.http2.Http2StreamFrameToHttpObjectCodec;
 import io.netty.handler.proxy.HttpProxyHandler;
@@ -41,6 +42,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Upstream implements RequestSender {
 
     static final int MAX_BODY = 64 * 1024 * 1024;
+    /**
+     * HTTP/2 settings for both sides of the proxy. Netty's default header list limit of 8 KiB is below what browsers and
+     * targets send (large cookies, tokens, CSP); an over-long list ends the stream or the whole connection.
+     */
+    static Http2Settings http2Settings() {
+        return Http2Settings.defaultSettings().maxHeaderListSize(65_536);
+    }
+
     private static final int DEFAULT_READ_TIMEOUT_SECONDS = 60;
 
     private final EventLoopGroup group;
@@ -435,7 +444,7 @@ public final class Upstream implements RequestSender {
     private void configureHttp2Client(ChannelHandlerContext ctx, H2Key key, CompletableFuture<Channel> ready,
                                       FullHttpRequest request, CompletableFuture<byte[]> result, Runnable retry) {
         var parent = ctx.channel();
-        parent.pipeline().addLast(Http2FrameCodecBuilder.forClient().build());
+        parent.pipeline().addLast(Http2FrameCodecBuilder.forClient().initialSettings(http2Settings()).build());
         // GOAWAY mevcut stream'lerin bitmesine izin verir ama yeni stream kabul edilmez. Bu parent'ı
         // havuzdan anında çıkarıyoruz; böylece sonraki istek yeni bir h2 bağlantısına gider.
         parent.pipeline().addLast(new SimpleChannelInboundHandler<Http2GoAwayFrame>() {

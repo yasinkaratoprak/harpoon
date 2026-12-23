@@ -48,6 +48,9 @@ public final class DiagnosticsRedactor {
     private static final Pattern GENERIC_CREDENTIAL = Pattern.compile(
             "(?i)(?<![A-Za-z0-9])(" + CREDENTIAL_NAME + "\\s*[:=]\\s*)(?:" + QUOTED_VALUE + "|[\"']?[^\\s\"',;]+[\"']?)");
 
+    private static final Pattern BEFORE_QUOTED = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])(?:" + CREDENTIAL_NAME + "|token)[\"']?\\s{0,20}[:=]\\s{0,20}\"");
+
     // PEM formatında özel anahtar blokları
     private static final Pattern PEM_PRIVATE_KEY = Pattern.compile(
             "-----BEGIN (?:[A-Z0-9 ]+)?PRIVATE KEY-----[\\s\\S]*?-----END (?:[A-Z0-9 ]+)?PRIVATE KEY-----");
@@ -83,6 +86,7 @@ public final class DiagnosticsRedactor {
         s = BEARER_TOKEN.matcher(s).replaceAll("$1[REDACTED]");
 
         // 6. Anahtar=Değer kimlik bilgileri
+        s = LongQuotedValues.mask(s, BEFORE_QUOTED, "[REDACTED]");
         s = JSON_CREDENTIAL.matcher(s).replaceAll("$1$2[REDACTED]$2");
         s = GENERIC_CREDENTIAL.matcher(s).replaceAll("$1[REDACTED]");
 

@@ -371,12 +371,13 @@ public final class RequesterCollections {
                     + " name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, tls INTEGER NOT NULL,"
                     + " apply_session INTEGER NOT NULL, request BLOB NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS pinned(tab_id INTEGER NOT NULL, position INTEGER NOT NULL, response BLOB NOT NULL)");
-            try (ResultSet rs = s.executeQuery("PRAGMA user_version")) {
-                int version = rs.next() ? rs.getInt(1) : 0;
-                if (version < 2) {
+            if (userVersion(s) < 2) {
+                // The write lock first, then the version again: another connection may be upgrading the same file.
+                s.execute("BEGIN IMMEDIATE");
+                if (userVersion(s) < 2) {
                     // v2: the Requester tab's pipeline toggles (off for everything saved before)
                     java.util.Set<String> columns = new java.util.HashSet<>();
-                    try (java.sql.Statement info = db.createStatement(); ResultSet cols = info.executeQuery("PRAGMA table_info(tabs)")) {
+                    try (ResultSet cols = s.executeQuery("PRAGMA table_info(tabs)")) {
                         while (cols.next()) {
                             columns.add(cols.getString("name"));
                         }
@@ -388,12 +389,19 @@ public final class RequesterCollections {
                     }
                     s.execute("PRAGMA user_version=" + SCHEMA_VERSION);
                 }
+                s.execute("COMMIT");
             }
         } catch (SQLException | RuntimeException e) {
             SqlConnections.closeAfterFailure(db, e);
             throw e;
         }
         return db;
+    }
+
+    private static int userVersion(Statement s) throws SQLException {
+        try (ResultSet rs = s.executeQuery("PRAGMA user_version")) {
+            return rs.next() ? rs.getInt(1) : 0;
+        }
     }
 
     private void loadNow() {

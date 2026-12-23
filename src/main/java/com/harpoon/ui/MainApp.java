@@ -251,6 +251,7 @@ public final class MainApp extends Application {
         });
 
         IssuesTab issuesTab = new IssuesTab(engine.findings, engine::backupBeforeDestructive);
+        issuesTab.setOnCleared(passiveScan::discardPending);
         issuesRef[0] = issuesTab;
         ScansTab scansTab = new ScansTab(engine.scans);
         // ADD_ISSUE yeteneği onaylanmış eklentilerin bulguları da workbench'e düşer (FX thread'inde).

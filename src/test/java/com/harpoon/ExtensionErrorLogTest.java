@@ -145,6 +145,23 @@ class ExtensionErrorLogTest {
         assertFalse(enabled(manager, "Conditional"));
     }
 
+    /** Every exchange also runs the default, successful onResponse; that must not hide an onRequest that always fails. */
+    @Test
+    void aWorkingHookDoesNotKeepAnotherFailingHookOutOfQuarantine(@TempDir Path dir) throws Exception {
+        try (ExtensionManager manager = new ExtensionManager(3)) {
+            manager.load(write(dir, "Flaky", FLAKY_SRC));
+            for (int i = 0; i < 2; i++) {
+                manager.applyRequest(WIRE);
+                manager.applyResponse(WIRE);
+            }
+            assertTrue(enabled(manager, "Flaky"));
+            assertEquals(2, health(manager, "Flaky").consecutiveFailures());
+            manager.applyRequest(WIRE);
+            assertFalse(enabled(manager, "Flaky"), "onRequest failed three times in a row");
+            assertTrue(health(manager, "Flaky").autoDisableReason().contains("3 consecutive"));
+        }
+    }
+
     @Test
     void reEnableResetsCounterAndKeepsHistory(@TempDir Path dir) throws Exception {
         ExtensionManager manager = new ExtensionManager(2);

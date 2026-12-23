@@ -92,6 +92,14 @@ class ReportGeneratorTest {
         String masked = ReportGenerator.html(ReportMapper.map(List.of(f), "Test", DATE, false));
         for (String secret : List.of("json-secret", "api-secret", "private-pass", "url-secret")) assertFalse(masked.contains(secret), secret);
     }
+    @Test void aLineOfEqualsSignsDoesNotTurnTextIntoAHeading() {
+        Finding base = fixture().get(1);
+        Finding f = new Finding(base.id(), base.dedupeKey(), base.ruleId(), base.title(), base.severity(), base.confidence(), base.status(),
+                "The page says a=b:\nInjected title\n  =====\nend", base.remediation(), base.instances(), List.of(), List.of(), List.of(),
+                base.classification(), 0, 0);
+        String markdown = ReportGenerator.markdown(ReportMapper.map(List.of(f), "Test", DATE, false));
+        assertTrue(markdown.contains("The page says a=b:\nInjected title\n  \\=====\nend"), markdown);
+    }
     @Test void eachSnapshotIsListedWithItsRole() {
         Finding base = fixture().get(1);
         Finding.Evidence baseline = new Finding.Evidence(4, wire("GET /a HTTP/1.1\r\nHost: app.example\r\n\r\n"),

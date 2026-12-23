@@ -96,6 +96,8 @@ public final class EnvironmentStore {
     private final Map<String, Environment> envs = new LinkedHashMap<>();
     private final List<Runnable> hooks = new CopyOnWriteArrayList<>();
     private final Path jsonFile;
+    /** Set when a file could not be read although it may be intact: saving would replace what it holds. */
+    private boolean savingSuspended;
     private final Path secretsFile;
     private final ExecutorService writer = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "harpoon-environments-save");
@@ -367,7 +369,7 @@ public final class EnvironmentStore {
     }
 
     private synchronized void scheduleSave() {
-        if (jsonFile == null) {
+        if (jsonFile == null || savingSuspended) {
             return;
         }
         Snapshot snap = snapshot();
@@ -460,8 +462,8 @@ public final class EnvironmentStore {
                 envs.put(name.toLowerCase(Locale.ROOT), new Environment(name, vars));
             }
         } catch (IOException | RuntimeException e) {
-            envs.clear();   // damaged file: start empty rather than failing the project open
-            keepAside(jsonFile, e);
+            envs.clear();   // unreadable file: start empty rather than failing the project open
+            unreadable(jsonFile, e);
         }
     }
 
@@ -473,20 +475,34 @@ public final class EnvironmentStore {
         try {
             return Json.parse(Files.readAllBytes(secretsFile));
         } catch (IOException | RuntimeException e) {
-            keepAside(secretsFile, e);
+            unreadable(secretsFile, e);
             return null;
         }
     }
 
-    /** Renames a file that could not be read, because the next change writes a new one in its place. */
+    private void unreadable(Path file, Exception problem) {
+        if (problem instanceof IOException) {   // no access right now; damaged content is a RuntimeException
+            savingSuspended = true;
+            LOGGER.warn("An environments file could not be opened ({}); environment changes are not saved until the "
+                    + "project is opened again", problem.getClass().getSimpleName());
+        } else {
+            keepAside(file, problem);
+        }
+    }
+
+    /**
+     * Renames a file that could not be read, because the next change writes a new one in its place. Only the kind of
+     * error is logged, so the log cannot depend on what a secrets file contains.
+     */
     private static void keepAside(Path file, Exception problem) {
-        Path aside = file.resolveSibling(file.getFileName() + ".corrupt-" + System.currentTimeMillis());
+        String suffix = ".corrupt-" + System.currentTimeMillis();
+        String kind = problem.getClass().getSimpleName();
         try {
-            Files.move(file, aside);
-            LOGGER.warn("{} could not be read ({}); it was moved to {}", file, problem.getMessage(), aside.getFileName());
+            Files.move(file, file.resolveSibling(file.getFileName() + suffix));
+            LOGGER.warn("An environments file could not be read ({}); it was kept with the suffix {}", kind, suffix);
         } catch (IOException moveFailed) {
-            problem.addSuppressed(moveFailed);
-            LOGGER.warn("{} could not be read", file, problem);
+            LOGGER.warn("An environments file could not be read ({}) or moved aside ({})", kind,
+                    moveFailed.getClass().getSimpleName());
         }
     }
 }

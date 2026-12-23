@@ -66,6 +66,7 @@ final class IssuesTab extends Tab {
     private static final String ALL = "All";
 
     private final FindingStore store;
+    private Runnable onCleared = () -> { };
     private final java.util.function.Supplier<java.util.concurrent.CompletableFuture<java.nio.file.Path>> backup;
     private final ObservableList<Finding> all = FXCollections.observableArrayList();
     private final FilteredList<Finding> shown = new FilteredList<>(all);
@@ -555,7 +556,13 @@ final class IssuesTab extends Tab {
         });
     }
 
+    /** @param action runs when all findings are cleared */
+    void setOnCleared(Runnable action) {
+        onCleared = action;
+    }
+
     void clearIssues() {
+        onCleared.run();
         store.clear();
         refresh();
         show(null);

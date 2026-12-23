@@ -63,7 +63,7 @@ public final class OpenApiResolver {
             if(text==null&&selectedBody.example()!=null) {
                 JsonNode example=selectedBody.example();
                 if(selectedBody.mediaType().equals("application/x-www-form-urlencoded")&&example.isObject()) {
-                    List<String> fields=new ArrayList<>();example.properties().forEach(f->fields.add(enc(f.getKey())+"="+enc(scalar(f.getValue()))));text=String.join("&",fields);
+                    List<String> fields=new ArrayList<>();example.properties().forEach(f->formField(fields,f.getKey(),f.getValue()));text=String.join("&",fields);
                 } else text=selectedBody.mediaType().contains("json")?Json.writeIndented(example):example.isTextual()?example.asText():null;
             }
             if(text==null&&selectedBody.required()){text="__REQUIRED_REQUEST_BODY__";warnings.add("Fill required request body using the declared schema");}
@@ -83,9 +83,18 @@ public final class OpenApiResolver {
         return new Request(host,port,tls,path,wire,warnings);
     }
     private static JsonNode value(String text,JsonNode schema) {
-        String type=schema.path("type").asText();
-        if(type.equals("array")||type.equals("object"))return text.isBlank()?null:Json.parse(text);
+        // OpenAPI 3.1 may list types, usually ["array","null"]; a list that also allows a scalar keeps the text as typed.
+        Set<String> types=new HashSet<>();
+        if(schema.path("type").isArray())schema.path("type").forEach(type->types.add(type.asText()));else types.add(schema.path("type").asText());
+        types.remove("null");
+        if(!types.isEmpty()&&Set.of("array","object").containsAll(types))return text.isBlank()?null:Json.parse(text);
         return com.fasterxml.jackson.databind.node.TextNode.valueOf(text);
+    }
+    /** The default encoding of a form body is style=form with explode=true: an array repeats its field. */
+    private static void formField(List<String> fields,String name,JsonNode value) {
+        boolean list=value.isArray()&&value.valueStream().noneMatch(JsonNode::isContainerNode);
+        if(list)value.forEach(item->fields.add(enc(name)+"="+enc(scalar(item))));
+        else fields.add(enc(name)+"="+enc(scalar(value)));
     }
     private static String marker(String location,String name){return "__REQUIRED_"+location.toUpperCase(Locale.ROOT)+"_"+name.replaceAll("[^A-Za-z0-9_]","_")+"__";}
     private static String scalar(JsonNode value){return value.isTextual()?value.asText():Json.write(value);}
@@ -116,7 +125,8 @@ public final class OpenApiResolver {
             if(p.explode()&&value.isArray())for(String val:elements(value,false,true))out.add(name+"="+val);
             else if(p.explode()&&value.isObject())out.addAll(elements(value,true,true));
             else out.add(name+"="+joined(value,false,",",true));
-        } else if(!cookie&&p.style().equals("deepObject")&&value.isObject()&&p.explode()) {
+        } else if(!cookie&&p.style().equals("deepObject")&&value.isObject()) {
+            // explode defaults to false for every style but form and means nothing for deepObject, so documents omit it.
             for(var f:value.properties()){if(f.getValue().isContainerNode())throw new UnsupportedOperationException();out.add(name+"%5B"+enc(f.getKey())+"%5D="+enc(scalar(f.getValue())));}
         } else if(!cookie&&value.isArray()&&(p.style().equals("spaceDelimited")||p.style().equals("pipeDelimited")))
             out.add(name+"="+joined(value,false,p.style().equals("spaceDelimited")?"%20":"%7C",true));

@@ -242,4 +242,13 @@ class AiAssistantTest {
         assertEquals(harmless, redactor.redact(harmless).text());
         assertTrue(redactor.redact("{\"password\":\"a\\\"b\",\"ok\":\"kept\"}").text().contains("\"ok\":\"kept\""));
     }
+
+    @Test void masksLongHeavilyEscapedValuesCompletely() {
+        String value = "a\\\" b".repeat(5000) + " LEAK";
+        for (String key : List.of("password", "db_token", "pwd")) {
+            var r = new AiRedactor(List.of()).redact("{\"" + key + "\":\"" + value + "\",\"ok\":\"kept\"}");
+            assertFalse(r.text().contains("LEAK"), key);
+            assertTrue(r.text().contains("\"ok\":\"kept\""), key);
+        }
+    }
 }
